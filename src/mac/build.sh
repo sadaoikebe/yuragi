@@ -5,14 +5,16 @@ cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
 PYTHON=${PYTHON:-$ROOT/.venv/bin/python}
 APP=out/Yuragi.app
+# The oldest macOS the programs run on: the same as LSMinimumSystemVersion in the two Info.plist.
+TARGET="-target arm64-apple-macos13.0"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 (cd "$ROOT" && "$PYTHON" -m yuragi.ime.keymap src/mac/out/default_keymap.h)
-clang++ -std=c++17 -fobjc-arc -O2 -I../tip -Iout -c logic.mm -o out/logic.o
-clang++ -std=c++17 -O2 -c ../broker/broker_core.cpp -o out/broker_core.o
-swiftc -O -swift-version 5 -import-objc-header logic.h main.swift Candidates.swift Controller.swift Engine.swift Launch.swift Peers.swift Keys.swift KeyOrder.swift KeyTap.swift Log.swift SentKeys.swift \
+clang++ $TARGET -std=c++17 -fobjc-arc -O2 -I../tip -Iout -c logic.mm -o out/logic.o
+clang++ $TARGET -std=c++17 -O2 -c ../broker/broker_core.cpp -o out/broker_core.o
+swiftc $TARGET -O -swift-version 5 -import-objc-header logic.h main.swift Candidates.swift Controller.swift Engine.swift Launch.swift Peers.swift Keys.swift KeyOrder.swift KeyTap.swift Log.swift SentKeys.swift \
     out/logic.o out/broker_core.o -lc++ -o "$APP/Contents/MacOS/Yuragi"
-swiftc -O -swift-version 5 ctl.swift -o out/ctl
+swiftc $TARGET -O -swift-version 5 ctl.swift -o out/ctl
 swiftc -O -swift-version 5 icon.swift -o out/icon
 out/icon ゆ "$APP/Contents/Resources/hira.tiff"
 out/icon Y "$APP/Contents/Resources/roman.tiff"
@@ -21,7 +23,7 @@ cp -R strings/en.lproj strings/ja.lproj "$APP/Contents/Resources/"
 # The settings window: an application of its own inside the bundle (settings/).
 SETTINGS="$APP/Contents/Helpers/Yuragi Settings.app"
 mkdir -p "$SETTINGS/Contents/MacOS" "$SETTINGS/Contents/Resources"
-swiftc -O -swift-version 5 -parse-as-library settings/*.swift Launch.swift Keys.swift -o "$SETTINGS/Contents/MacOS/YuragiSettings"
+swiftc $TARGET -O -swift-version 5 -parse-as-library settings/*.swift Launch.swift Keys.swift -o "$SETTINGS/Contents/MacOS/YuragiSettings"
 cp settings/Info.plist "$SETTINGS/Contents/Info.plist"
 rm -rf out/yuragi.iconset
 mkdir -p out/yuragi.iconset
