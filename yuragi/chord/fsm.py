@@ -312,11 +312,13 @@ class ChordFsm:
     # -- events (JIS-FSM.md §7) ------------------------------------------
 
     def on_down(self, kind: str, key: str, now: int) -> list[Token]:
+        # A key that is down cannot go down: it went up first.
+        out = self.on_up(kind, key, now) if key in self.held or key in self.pressed_at else []
         if kind == "M":
             self.pressed_at[key] = now
-            out = self._m_down(key, now)
-        elif kind == "O" and key not in self.held:
-            out = self._o_down(key, now)
+            out += self._m_down(key, now)
+        elif kind == "O":
+            out += self._o_down(key, now)
         else:
             return []
         self._set_timer()
