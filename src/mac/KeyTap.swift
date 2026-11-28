@@ -23,19 +23,21 @@ final class KeyTap {
     private var order = KeyOrder()
     private var outgoing: [KeyOrder.Up] = []  // ups the tap's thread found, until the main thread sends them
     private var tracked = false
+    private weak var owner: AnyObject?
 
-    /// Keys are tracked only while an input field has this input method in its kana mode.
-    var listening: Bool {
-        get {
-            state.lock()
-            defer { state.unlock() }
-            return tracked
-        }
-        set {
-            state.lock()
-            tracked = newValue
-            if !newValue { order.clear() }
-            state.unlock()
+    /// Keys are tracked only while an input field has this input method in its kana mode. The
+    /// field that asked last owns it: when the focus moves, the new field may be activated before
+    /// the old one is deactivated, and the old one's "off" must not undo the new one's "on".
+    func listen(_ field: AnyObject, _ on: Bool) {
+        state.lock()
+        defer { state.unlock() }
+        if on {
+            owner = field
+            tracked = true
+        } else if owner == nil || owner === field {
+            owner = nil
+            tracked = false
+            order.clear()
         }
     }
 

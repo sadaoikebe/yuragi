@@ -393,12 +393,12 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         noticed = false
         Engine.shared.start()
         KeyTap.shared.start(ask: true)
-        KeyTap.shared.listening = !roman
+        KeyTap.shared.listen(self, !roman)
         super.activateServer(sender)
     }
 
     override func deactivateServer(_ sender: Any!) {
-        KeyTap.shared.listening = false
+        KeyTap.shared.listen(self, false)
         commitComposition(sender)
         super.deactivateServer(sender)
     }
@@ -408,7 +408,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
             let nowRoman = mode == "com.apple.inputmethod.Roman"
             if nowRoman && !roman { commitComposition(sender) }
             roman = nowRoman
-            KeyTap.shared.listening = !roman
+            KeyTap.shared.listen(self, !roman)
         }
         super.setValue(value, forTag: tag, client: sender)
     }
