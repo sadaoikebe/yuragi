@@ -116,7 +116,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
                             phase: phase, unsettled: !waiting.isEmpty || timer != nil) else { return nil }
         let seq = engine.nextSeq()
         var request: [String: Any] = ["seq": seq, "op": "down", "vk": vk,
-                                      "t": real ?? UInt64(event.timestamp * 1000), "mods": Keys.mods(flags)]
+                                      "t": real ?? nowMs(),"mods": Keys.mods(flags)]
         if flags.contains(.capsLock) { request["caps_lock"] = true }
         if phase == .empty { addContext(&request) }
         waiting.append(seq)
