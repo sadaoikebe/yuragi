@@ -17,6 +17,7 @@ let waitingMark = "\u{200B}"
 final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     private var sid = 0
     private var phase = YRPhase.empty
+    private var idle = true  // the engine holds no key whose chord is still being judged
     private var shown = ""  // the marked text on screen
     private var placeholder = false  // shown is only `waitingMark`
     private var commits = 0  // the replies that committed text: handle() tells that one did since it began
@@ -224,6 +225,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         let mine = applied
         if m.error {
             phase = .empty
+            idle = true
             CandidateWindow.shared.hide()
             commitShown(field)
             return
@@ -243,6 +245,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
             placeholder = false
         }
         if m.hasPhase { phase = m.phase }
+        idle = m.fsmIdle
         setSuggestTimer(m.hasSuggestAt ? m.suggestAt : nil)
         setTimer(m.hasTimer && !m.pending ? m.timer : nil)
 
@@ -297,6 +300,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         setSuggestTimer(nil)
         CandidateWindow.shared.hide()
         phase = .empty
+        idle = true
         if let field = field { commitShown(field) }
     }
 
@@ -383,13 +387,15 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     /// The OS ends the input (a click, another field, another input source): what is on screen is
     /// committed as it is, and the engine starts afresh.
     override func commitComposition(_ sender: Any!) {
-        if Log.debug { Log.write("commitComposition shown \(shown.count) phase \(phase.rawValue)") }
+        if Log.debug { Log.write("commitComposition shown \(shown.count) phase \(phase.rawValue) idle \(idle)") }
         applied += 1
         CandidateWindow.shared.hide()
         setSuggestTimer(nil)
-        if phase != .empty || !waiting.isEmpty {
+        // A first key whose chord is being judged shows nothing yet, and the engine holds it.
+        if phase != .empty || !idle || !waiting.isEmpty {
             setTimer(nil)
             phase = .empty
+            idle = true
             request("reset")
             ignoreBefore = waiting.last ?? ignoreBefore
         }

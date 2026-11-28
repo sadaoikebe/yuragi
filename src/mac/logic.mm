@@ -69,6 +69,7 @@ static NSString *Text(const std::string &s) {
     out->_pending = m.pending;
     out->_eatPending = m.eat_pending;
     out->_again = m.again;
+    out->_fsmIdle = m.fsm_idle;
     out->_error = m.error;
     out->_suggestionOnly = m.suggestion_only;
     out->_hasPhase = m.phase.has_value();
