@@ -50,6 +50,14 @@ static NSString *Text(const std::string &s) {
 }
 @end
 
+@implementation YRResolvedKey {
+    @public
+    long long _seq;
+    BOOL _eat;
+    NSString *_global;
+}
+@end
+
 @implementation YRMessage
 + (YRMessage *)parse:(NSString *)line {
     const std::string text(line.UTF8String ?: "");
@@ -69,6 +77,15 @@ static NSString *Text(const std::string &s) {
     out->_pending = m.pending;
     out->_eatPending = m.eat_pending;
     out->_again = m.again;
+    NSMutableArray *resolved = [NSMutableArray new];
+    for (const auto &r : v.Get("resolved_keys").array) {
+        YRResolvedKey *key = [YRResolvedKey new];
+        r.Get("seq").Int(key->_seq);
+        key->_eat = r.Get("eat").boolean;
+        key->_global = Text(r.Get("global").text);
+        [resolved addObject:key];
+    }
+    out->_resolvedKeys = resolved;
     out->_fsmIdle = m.fsm_idle;
     out->_error = m.error;
     out->_suggestionOnly = m.suggestion_only;

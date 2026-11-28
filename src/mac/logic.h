@@ -25,6 +25,13 @@ typedef NS_ENUM(NSInteger, YRPhase) {
 + (uint32_t)sentVk:(NSString *)command;
 @end
 
+// A down that was answered with eat_pending, decided now (DESIGN「返事の項目」 resolved_keys).
+@interface YRResolvedKey : NSObject
+@property(readonly) long long seq;
+@property(readonly) BOOL eat;
+@property(readonly) NSString *global;  // the command it was, or empty
+@end
+
 // One line from the watcher to a session (tip_logic::Message; DESIGN「返事の項目」).
 @interface YRMessage : NSObject
 @property(readonly) NSString *event;  // "state", "reset", "keymap", "lm_done", or empty
@@ -34,6 +41,7 @@ typedef NS_ENUM(NSInteger, YRPhase) {
 @property(readonly, nullable) YRKeyTable *keymap;
 @property(readonly) NSString *composition, *commit, *global;
 @property(readonly) BOOL pending, eatPending, again, fsmIdle, error, suggestionOnly, hasPhase, hasEat, eat;
+@property(readonly) NSArray<YRResolvedKey *> *resolvedKeys;
 @property(readonly) YRPhase phase;
 @property(readonly) NSInteger focus, caret;  // -1: none
 @property(readonly) BOOL hasTimer;

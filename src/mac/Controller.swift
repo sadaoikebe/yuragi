@@ -26,6 +26,9 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     // an outer handle() waits): each one's down and its answer are kept by request number.
     private var asked: Set<Int> = []  // the downs handle() is waiting for
     private var answers: [Int: (eat: Bool, again: Bool)] = [:]  // what their replies said
+    // The downs the engine has not decided. One it decides later (eat_pending) was eaten: it is sent
+    // to the application if the engine passes it then (resolved_keys).
+    private var undecided: [Int: (vk: UInt32, flags: NSEvent.ModifierFlags)] = [:]
     private var applied = 0  // the changes of what is shown: a newer one ends the calls of an older one
     private var ignoreBefore = 0  // replies to requests older than this change nothing (a reset followed)
     private var roman = false
@@ -117,6 +120,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         if flags.contains(.capsLock) { request["caps_lock"] = true }
         if phase == .empty { addContext(&request) }
         waiting.append(seq)
+        undecided[seq] = (vk, flags)
         lastSent = seq
         engine.send(sid, request)
         if Log.debug {
@@ -220,6 +224,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         }
         if m.hasEat {
             let eat = m.eat || m.eatPending
+            if !m.eatPending { undecided[seq] = nil }
             if asked.contains(seq) { answers[seq] = (eat, m.again) } else if !eat { Log.write("a late reply passed its key: lost") }
         }
         if seq < ignoreBefore { return }
@@ -273,6 +278,10 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         }
         if mine == applied { showCandidates(m, field, mine) }
         if !m.global.isEmpty { run(m.global, field) }
+        for key in m.resolvedKeys {
+            guard let down = undecided.removeValue(forKey: Int(key.seq)) else { continue }
+            if !key.global.isEmpty { run(key.global, field) } else if !key.eat { Keys.send(down.vk, down.flags) }
+        }
     }
 
     private func showCandidates(_ m: YRMessage, _ field: IMKTextInput, _ mine: Int) {
@@ -312,6 +321,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     private func engineLost() {
         applied += 1
         waiting.removeAll()
+        undecided.removeAll()
         setTimer(nil)
         setSuggestTimer(nil)
         CandidateWindow.shared.hide()
@@ -413,6 +423,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
             phase = .empty
             idle = true
             request("reset")
+            undecided.removeAll()
             ignoreBefore = waiting.last ?? ignoreBefore
         }
         // Last: it calls the application.
