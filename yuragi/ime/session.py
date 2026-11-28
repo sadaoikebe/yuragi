@@ -577,7 +577,6 @@ class ImeSession:
         self.key_eat = command.key == "eat" and command.where == "engine"
         if command.where == "tip":
             self.key_global = command.id
-        self._forget_fsm_down(vk)
         if command.key == "pass" and self.phase == "empty":
             self._pass_empty_key(chord)
         return self._run_command(command)
@@ -601,13 +600,11 @@ class ImeSession:
         if self._alnum_held and self.converted and not self.editing and vk != VK_SPACE:
             # MS-IME commits the conversion and drops the character: the IME is off.
             pending = self._finish_pending()
-            self._forget_fsm_down(vk)
             return self._after(pending, self._commit)
         if self.input_mode == "full_alnum" and not self._alnum_held and chord == SPACE:
             return self._after(self._finish_pending(), lambda: self._space_in_alnum(Literal("　")))
         if alnum and chord == SPACE:
             pending = self._finish_pending()
-            self._forget_fsm_down(vk)
             if self._alnum_held:
                 return self._after(pending, lambda: self._space_in_alnum(Literal(" ", alnum=True)))
             return self._after(pending, lambda: self._ingest([ThumbTap()]))
@@ -621,11 +618,9 @@ class ImeSession:
         if literal == "":
             # A key or face with nothing on it (JIS :, Shift+0): eaten, the input stays.
             pending = self._finish_pending()
-            self._forget_fsm_down(vk)
             return self._after(pending, lambda: None)
         if literal is not None:
             pending = self._finish_pending()
-            self._forget_fsm_down(vk)
             continues = alnum or (alnum_key and literal.isascii() and literal.isalpha())
             faces = keyboard.width_faces(vk) if not shift else None
             return self._after(pending, lambda: self._ingest([Literal(literal, alnum=continues, faces=faces)]))
@@ -643,12 +638,6 @@ class ImeSession:
         if command == default_keymap().lookup(self.phase, SPACE):
             return self._ingest([literal])
         return self._run_command(command)
-
-    def _forget_fsm_down(self, vk: int) -> None:
-        if vk in self._fsm_down:
-            self._fsm_down.remove(vk)
-            _, key = self.keyboard.classify(vk)
-            self.fsm.forget(key)
 
     def _run_command(self, command: Command | None) -> str | None:
         if command is None or command.run is None:

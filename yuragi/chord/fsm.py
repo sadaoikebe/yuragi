@@ -184,11 +184,6 @@ class ChordFsm:
         self.stroke = None
         self.pressed_at.clear()
 
-    def forget(self, key: str) -> None:
-        """After reset: a key whose release will not be passed here."""
-        self.pressed_at.pop(key, None)
-        self.held.pop(key, None)
-
     # -- procedures (JIS-FSM.md §6) --------------------------------------
 
     def _hold(self, key: str, now: int) -> None:
