@@ -48,20 +48,20 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event = event, event.type == .keyDown else { return false }
+        if Keys.takeSent(event) { return false }  // a send_* key: to the application as it is
         let tap = KeyTap.shared
         // Every down the tap saw is answered here, also the ones that are not sent on.
-        let real = event.isARepeat ? nil : tap.arrive(event.keyCode)
+        let real = tap.arrive(event.keyCode)
         guard let (seq, vk) = send(event, at: real) else {
+            tap.settle(event.keyCode, vk: 0, sentTo: nil)
+            if runGlobal(event) { return true }
             if Log.debug { Log.write("passed \(event.keyCode)") }
             notice(event)
-            if !event.isARepeat { tap.settle(event.keyCode, vk: 0, sentTo: nil) }
             return false
         }
-        if !event.isARepeat {
-            tap.settle(event.keyCode, vk: vk, sentTo: real != nil ? self : nil)
-            // A key the tap did not see was made by a program: it is not held.
-            if real == nil { request("up", ["vk": vk, "mods": [String]()]) }
-        }
+        tap.settle(event.keyCode, vk: vk, sentTo: real != nil ? self : nil)
+        // A key the tap did not see was made by a program: it is not held.
+        if real == nil { request("up", ["vk": vk, "mods": [String]()]) }
         asked.insert(seq)
         let commitsBefore = commits
         let hadText = !shown.isEmpty
@@ -107,6 +107,38 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
                       + " late \(real.map { Int(nowMs()) - Int($0) } ?? -1)")
         }
         return (seq, vk)
+    }
+
+    /// A key that does not go to the engine and has a 「常時」 command (KEYBIND §7.5): the command
+    /// runs here and the key is eaten. false: no such command, or it could not run; the key passes.
+    private func runGlobal(_ event: NSEvent) -> Bool {
+        guard let table = Engine.shared.table, let vk = Keys.vk[event.keyCode], let field = field else { return false }
+        let flags = event.modifierFlags
+        let command = table.globalVk(vk, shift: flags.contains(.shift), ctrl: flags.contains(.control),
+                                     alt: flags.contains(.option), win: flags.contains(.command),
+                                     phase: roman ? .direct : phase)
+        if command.isEmpty { return false }
+        if Log.debug { Log.write("global \(command) for \(event.keyCode)") }
+        let sent = YRKeyTable.sentVk(command)
+        if sent == 0 { return run(command, field) }
+        guard Keys.canSend(sent) else { return false }
+        // An application that runs its own command for an eaten key that changed nothing gets the
+        // waiting mark, as in handle(). The mark goes, and the key is sent, once this key is answered.
+        if shown.isEmpty, field.length() == 0, shown.isEmpty {
+            shown = waitingMark
+            placeholder = true
+            applied += 1
+            field.setMarkedText(waitingMark, selectionRange: NSRange(location: 1, length: 0),
+                                replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+        }
+        DispatchQueue.main.async {
+            if self.placeholder, let field = self.field {
+                self.applied += 1
+                self.commitShown(field)
+            }
+            Keys.send(sent)
+        }
+        return true
     }
 
     /// DESIGN「通信」: the text left of the caret when an input starts, and the commit it follows.
@@ -235,18 +267,27 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
                           hasNextPage: m.hasNextPage, suggesting: m.suggesting), at: caret)
     }
 
-    /// A command the engine leaves to the input program (KEYBIND §7.5).
-    private func run(_ command: String, _ field: IMKTextInput) {
+    /// A 「常時」 command the input program runs itself (KEYBIND §7.5): from the engine's reply, or
+    /// for a key that did not go to the engine. false: it did not run.
+    @discardableResult
+    private func run(_ command: String, _ field: IMKTextInput) -> Bool {
+        let kana = "com.apple.inputmethod.Japanese", off = "com.apple.inputmethod.Roman"  // MACOS.md §4.3
         switch command {
-        case "ime_off", "ime_toggle":
-            field.selectMode("com.apple.inputmethod.Roman")  // the kana mode off is the Roman mode (MACOS.md §4.3)
-        case "mode_hiragana": request("set_mode", ["mode": "hiragana"])
-        case "mode_katakana": request("set_mode", ["mode": "katakana"])
-        case "mode_full_alnum": request("set_mode", ["mode": "full_alnum"])
+        case "ime_toggle": field.selectMode(roman ? kana : off)
+        case "ime_on": if roman { field.selectMode(kana) }
+        case "ime_off": if !roman { field.selectMode(off) }
+        case "mode_hiragana", "mode_katakana", "mode_full_alnum":
+            if roman { field.selectMode(kana) }
+            request("set_mode", ["mode": String(command.dropFirst("mode_".count))])
         case "open_settings": Engine.shared.openSettings()
         case "open_word_register": Engine.shared.openSettings(pane: "words")
-        default: Log.write("command \(command) not handled yet")
+        default:
+            let vk = YRKeyTable.sentVk(command)
+            if vk != 0 { return Keys.send(vk) }
+            Log.write("command \(command) not handled yet")
+            return false
         }
+        return true
     }
 
     private func engineLost() {

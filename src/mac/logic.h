@@ -16,6 +16,13 @@ typedef NS_ENUM(NSInteger, YRPhase) {
 // tip_logic::WantKey: true when the key goes to the engine. unsettled: a reply is awaited.
 - (BOOL)sendsVk:(uint32_t)vk shift:(BOOL)shift ctrl:(BOOL)ctrl alt:(BOOL)alt win:(BOOL)win
           phase:(YRPhase)phase unsettled:(BOOL)unsettled;
+// The 「常時」 command the input program runs itself for a key that does not go to the engine
+// (KEYBIND §7.5), or "". phase: YRPhaseDirect in the Roman mode, where only the commands that
+// work with the keyboard closed are given.
+- (NSString *)globalVk:(uint32_t)vk shift:(BOOL)shift ctrl:(BOOL)ctrl alt:(BOOL)alt win:(BOOL)win
+                 phase:(YRPhase)phase;
+// The Win32 virtual key a send_* command sends, or 0.
++ (uint32_t)sentVk:(NSString *)command;
 @end
 
 // One line from the watcher to a session (tip_logic::Message; DESIGN「返事の項目」).

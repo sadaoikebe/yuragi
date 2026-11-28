@@ -42,7 +42,7 @@ struct KeyOrder {
         early.removeAll()
     }
 
-    /// The tap saw a key (not a repeat) at t. nil: a down handle() has had already; else the ups to send.
+    /// The tap saw a key at t. nil: a down handle() has had already; else the ups to send.
     mutating func seen(_ code: UInt16, t: UInt64, down: Bool) -> [Up]? {
         if down, let at = early[code] {
             early[code] = nil
@@ -52,7 +52,7 @@ struct KeyOrder {
         return flush()
     }
 
-    /// handle() has a key down (not a repeat). The ups that happened before it go to the engine
+    /// handle() has a key down. The ups that happened before it go to the engine
     /// first; t is the time the key really went down, or nil when the tap has not seen it.
     /// tracking: the tap is seeing keys, so it will see this one later.
     mutating func arrive(_ code: UInt16, now: UInt64, tracking: Bool) -> (t: UInt64?, ups: [Up]) {

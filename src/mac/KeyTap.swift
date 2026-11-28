@@ -83,8 +83,7 @@ final class KeyTap {
             if let port = port { CGEvent.tapEnable(tap: port, enable: true) }
             return
         }
-        guard type == .keyDown || type == .keyUp,
-              event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
+        guard type == .keyDown || type == .keyUp, !Keys.made(event) else { return }
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let t = event.timestamp / 1_000_000
         let down = type == .keyDown
@@ -106,7 +105,7 @@ final class KeyTap {
         }
     }
 
-    /// handle() has a key down (not a repeat). The ups that happened before it go to the engine
+    /// handle() has a key down. The ups that happened before it go to the engine
     /// first; the result is the time the key really went down, or nil when the tap has not seen it.
     func arrive(_ code: UInt16) -> UInt64? {
         state.lock()

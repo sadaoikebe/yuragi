@@ -26,6 +26,28 @@ static NSString *Text(const std::string &s) {
     local.unsettled = unsettled;
     return tip_logic::WantKey(tip_logic::NormalizeKey(vk, mods), local, _table) == tip_logic::Take::Send;
 }
+- (NSString *)globalVk:(uint32_t)vk shift:(BOOL)shift ctrl:(BOOL)ctrl alt:(BOOL)alt win:(BOOL)win
+                 phase:(YRPhase)phase {
+    if (win) return @"";
+    tip_logic::Mods mods;
+    mods.shift = shift; mods.ctrl = ctrl; mods.alt = alt;
+    const auto at = (tip_logic::Phase)phase;
+    const auto code = tip_logic::NormalizeKey(vk, mods).Code();
+    const auto command = _table.GlobalAt(at, code);
+    if (command == tip_logic::GlobalCommand::None ||
+        (at == tip_logic::Phase::Direct && !tip_logic::WorksClosed(command))) return @"";
+    // The id is not kept: it is the one that reads as this command.
+    static const char *const ids[] = {"ime_toggle", "ime_on", "ime_off", "mode_hiragana", "mode_katakana",
+                                      "mode_full_alnum", "open_settings", "open_word_register", "open_menu"};
+    for (const char *id : ids)
+        if (tip_logic::ParseGlobal(id) == command) return @(id);
+    if (auto sent = tip_logic::SentKeyOf(command)) return @(sent->id);
+    return @"";
+}
++ (uint32_t)sentVk:(NSString *)command {
+    auto sent = tip_logic::SentKeyOf(tip_logic::ParseGlobal(command.UTF8String ?: ""));
+    return sent ? sent->vk : 0;
+}
 @end
 
 @implementation YRMessage
