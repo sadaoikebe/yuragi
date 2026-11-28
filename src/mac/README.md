@@ -12,7 +12,7 @@ InputMethodKit の入力プログラム（`Yuragi.app`）。方針は [docs/MACO
 | `Launch.swift` | `engine.json` から Python のプロセスを作る。エンジン（`args`）と、設定ウィンドウの処理（`admin_args`）。入力プログラムと設定ウィンドウの両方が使う |
 | `settings/` | 設定ウィンドウ（SwiftUI）。バンドルの中の別のアプリ（`Contents/Helpers/Yuragi Settings.app`）になる。`App.swift`（窓とサイドバー）、`Panes.swift`（一般・単語登録・学習・状態）、`KeyPane.swift`（キー）、`Model.swift`（表示するもの）、`Service.swift`（処理を頼む相手 `yuragi/ime/admin_service.py` との 1 行 1 JSON） |
 | `Peers.swift` | 設定ウィンドウとの通信口。この利用者だけが開ける Unix ソケット（`~/Library/Application Support/yuragi-ime/broker.sock`）。相手は `yuragi/ime/broker_client.py` |
-| `KeyTap.swift` | イベントの監視。押下の実際の時刻と解放を採り、起きた順にエンジンへ渡す |
+| `KeyTap.swift` | イベントの監視。専用のスレッドで押下の実際の時刻と解放を採り、起きた順に、メインスレッドからエンジンへ渡す |
 | `KeyOrder.swift` | 監視が見たキーの順序の判断（解放をいつエンジンへ送れるか、押下の実際の時刻）。OS の部品を使わない。試験は `tests/KeyOrderTests.swift` |
 | `Keys.swift` | macOS のキーコードから、エンジンが使う Win32 の仮想キーへの表（US キーボード） |
 | `logic.h`・`logic.mm` | `src/tip/tip_logic.h` の判断（返事の解釈、食べる表）と `broker_core` の見張りを Swift から使うための層 |
@@ -53,6 +53,9 @@ src/mac/dev-uninstall.sh      # 消す。利用者のデータ（~/.yuragi-ime�
 | 食べたキーで何も表示しないときは、文書の長さが 0 のアプリに限り、ゼロ幅の空白を変換中の文字として置く | Chromium 系は、変換中の文字も挿入も無いと、キーの文字を自分で入れる（MACOS.md §6.4） |
 | 記録とエンジンの出力の読み書きは、失敗を返す呼び出し（`write(contentsOf:)`、`read(2)`）で行う | `FileHandle` の古い呼び出し（`write(_:)`、`availableData`、`seekToEndOfFile`）は、失敗すると Swift で捕まえられない例外を投げ、入力プログラムが落ちる（ディスクが一杯のとき） |
 | 解放は、それより前の押下が `handle` に届くまでエンジンに送らない（`KeyOrder.swift`） | イベントの監視は押下を InputMethodKit より先に見る。解放を先に送ると、エンジンに届く順序が実際と変わる |
+| 返事の反映（`Controller.receive`）は、コントローラの状態を全部書き換えてから、アプリを呼ぶ（`insertText`、`setMarkedText`、文字の位置の問い合わせ）。呼ぶたびに、その間に新しい反映があったかを見て、あれば残りをやめる | アプリを呼んでいる間に、OS が次の打鍵の `handle` を呼ぶ。その `handle` と返事は、書き換えた後の状態を見る。古い反映が新しい表示を上書きしない |
+| 返事を待つ `handle` は、配っている途中でも、届いた行を自分で配る（`Engine.wait`）。エンジンから届いたものは 1 つずつ取り出す | 配っている途中に入り直した `handle` に返事が届かないと、`KEY_BUDGET_MS` いっぱい止まる |
+| イベントの監視は専用のスレッドで動かす。監視がまだ見ていない押下が `handle` に届いたら、`KeyTap.confirmMs`（20 ミリ秒）だけ監視を待ち、それでも見ていなければプログラムが作ったキーとして扱う | メインスレッドは、返事を待つ間とアプリを呼ぶ間、止まる。その間に打ったキーを監視が見ていないと、人の打鍵をプログラムが作ったキーと見なし、押下の直後に解放を送る。同時打鍵が成り立たない |
 | 入力メニュー（`menu()`）は、項目の無いメニューを返さない | 空のメニューを返すと、変換中の文字が変わるたびに OS が入力を打ち切る（`commitComposition` が呼ばれ、文字は入らない） |
 | 設定ウィンドウに出す文言と、できる・できないの判断は、Python（`admin_service.py`）で決める | Windows 版の窓と同じ規則・同じ文言になる。Swift の側に写しを持つと、片方だけ変わる |
 | 入力メニューに出る名前は、`strings/` の `InfoPlist.strings` に、バンドルの名前（`CFBundleName`）とモードの ID の両方を書く | 無い項目は、OS がキーの名前（`CFBundleName`、`com.apple.inputmethod.Japanese`）をそのまま出す |

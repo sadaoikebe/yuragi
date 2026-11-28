@@ -83,9 +83,12 @@ final class Engine: NSObject, YRWatcherPlatform {
     }
 
     /// Waits on the main thread until done() or the deadline, handling replies as they arrive.
+    /// handle() may be waiting here inside a delivery (the application was being called when the
+    /// OS gave the next key): the lines are delivered here then, or its reply would not come.
     func wait(until deadline: Date, done: () -> Bool) -> Bool {
         while true {
             drain()
+            deliver()
             if done() { return true }
             arrived.lock()
             let more = !items.isEmpty || arrived.wait(until: deadline)
@@ -108,6 +111,14 @@ final class Engine: NSObject, YRWatcherPlatform {
         body()
         guard !delivering else { return }  // the outer call delivers what this one added
         delivering = true
+        deliver()
+        delivering = false
+        schedule()
+    }
+
+    /// The watcher's lines to their sessions, oldest first. A session may be entered again while
+    /// it calls its application (wait()): each line is taken before it is handed over.
+    private func deliver() {
         while !outbox.isEmpty {
             let (sid, line) = outbox.removeFirst()
             guard let session = sessions[sid] else { Peers.shared.write(sid, line); continue }
@@ -115,8 +126,6 @@ final class Engine: NSObject, YRWatcherPlatform {
             if let keymap = m.keymap { table = keymap }
             session()?.receive(m)
         }
-        delivering = false
-        schedule()
     }
 
     private func schedule() {
@@ -131,24 +140,22 @@ final class Engine: NSObject, YRWatcherPlatform {
         source.resume()
     }
 
-    /// Handles what arrived from the engine, in order.
+    /// Handles what arrived from the engine, in order. One at a time: this is entered again from
+    /// wait() while a line is being delivered, and that one goes on with the next.
     private func drain() {
         while true {
             arrived.lock()
-            let batch = items
-            items.removeAll()
+            let item = items.isEmpty ? nil : items.removeFirst()
             arrived.unlock()
-            if batch.isEmpty { return }
-            for item in batch {
-                switch item {
-                case .line(let line): call { watcher.engineLine(line) }
-                case .fatal(let line): watcher.engineStderrLine(line)
-                case .exit(let code):
-                    Darwin.close(input)
-                    input = -1
-                    process = nil
-                    call { watcher.engineExit(code) }
-                }
+            guard let item = item else { return }
+            switch item {
+            case .line(let line): call { watcher.engineLine(line) }
+            case .fatal(let line): watcher.engineStderrLine(line)
+            case .exit(let code):
+                Darwin.close(input)
+                input = -1
+                process = nil
+                call { watcher.engineExit(code) }
             }
         }
     }

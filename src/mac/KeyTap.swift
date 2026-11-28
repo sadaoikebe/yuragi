@@ -1,19 +1,42 @@
 // The keys as the OS sees them (MACOS.md §6.1): InputMethodKit gives the downs late and no ups, so
 // an event tap (it needs the "Input Monitoring" permission) supplies the real time of each down
 // and the ups. It only listens; whether a key is eaten is still answered in handle().
-// The order the engine gets them in is KeyOrder's; this file owns the tap and the timer.
+// The order the engine gets them in is KeyOrder's; this file owns the tap, its thread and the timer.
+//
+// The tap has a thread of its own: the main thread stops while handle() waits for the engine and
+// while the application is called, and a key pressed then must still be seen here before handle()
+// gets it. What the tap saw is kept under `state`; the ups go to the engine on the main thread.
 import Cocoa
 
 final class KeyTap {
     static let shared = KeyTap()
 
+    /// How long handle() waits for the tap to see a down it has not seen yet (ms). The tap sees a
+    /// key first; one it has not seen after this was made by a program.
+    static let confirmMs = 20
+
     private var port: CFMachPort?
     private var asked = false
-    private var order = KeyOrder()
     private var sweep: DispatchSourceTimer?
+    /// Guards `order`, `outgoing` and `tracked`; signalled when the tap has seen a key.
+    private let state = NSCondition()
+    private var order = KeyOrder()
+    private var outgoing: [KeyOrder.Up] = []  // ups the tap's thread found, until the main thread sends them
+    private var tracked = false
+
     /// Keys are tracked only while an input field has this input method in its kana mode.
-    var listening = false {
-        didSet { if !listening { order.clear() } }
+    var listening: Bool {
+        get {
+            state.lock()
+            defer { state.unlock() }
+            return tracked
+        }
+        set {
+            state.lock()
+            tracked = newValue
+            if !newValue { order.clear() }
+            state.unlock()
+        }
     }
 
     var running: Bool { port != nil }
@@ -40,39 +63,82 @@ final class KeyTap {
             self.port = nil
             return
         }
-        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
-        CGEvent.tapEnable(tap: port, enable: true)
+        let source = CFMachPortCreateRunLoopSource(nil, port, 0)
+        let thread = Thread {
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+            CGEvent.tapEnable(tap: port, enable: true)
+            CFRunLoopRun()
+        }
+        thread.name = "yuragi.keytap"
+        thread.qualityOfService = .userInteractive
+        thread.start()
         Log.write("event tap on")
     }
 
+    /// On the tap's thread.
     private func seen(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let port = port { CGEvent.tapEnable(tap: port, enable: true) }
             return
         }
-        guard listening, type == .keyDown || type == .keyUp,
+        guard type == .keyDown || type == .keyUp,
               event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let t = event.timestamp / 1_000_000
-        guard let ups = order.seen(code, t: t, down: type == .keyDown) else { return }  // handle() has had this one
-        if Log.debug { Log.write("tap \(type == .keyDown ? "down" : "up") \(code) t \(t)") }
-        send(ups)
-        if type == .keyDown { scheduleSweep() }
+        let down = type == .keyDown
+        state.lock()
+        guard tracked, let ups = order.seen(code, t: t, down: down) else {  // nil: handle() has had this one
+            state.unlock()
+            return
+        }
+        outgoing.append(contentsOf: ups)
+        state.broadcast()
+        state.unlock()
+        if Log.debug { Log.write("tap \(down ? "down" : "up") \(code) t \(t)") }
+        DispatchQueue.main.async {
+            self.state.lock()
+            let ups = self.taken([])
+            self.state.unlock()
+            self.send(ups)
+            if down { self.scheduleSweep() }
+        }
     }
 
     /// handle() has a key down (not a repeat). The ups that happened before it go to the engine
     /// first; the result is the time the key really went down, or nil when the tap has not seen it.
     func arrive(_ code: UInt16) -> UInt64? {
-        let (t, ups) = order.arrive(code, now: nowMs(), tracking: running && listening)
+        state.lock()
+        // Not recorded as early yet: the tap's copy, if it comes, is to be queued.
+        var found = order.arrive(code, now: nowMs(), tracking: false)
+        if found.t == nil && port != nil && tracked {
+            let deadline = Date(timeIntervalSinceNow: Double(KeyTap.confirmMs) / 1000)
+            while found.t == nil && state.wait(until: deadline) {  // the tap's thread works meanwhile
+                found = order.arrive(code, now: nowMs(), tracking: false)
+            }
+            if found.t == nil { found = order.arrive(code, now: nowMs(), tracking: true) }
+        }
+        let ups = taken(found.ups)
+        state.unlock()
         send(ups)
-        return t
+        return found.t
     }
 
     /// The down handle() just had went to the engine (receiver) or not (nil). Then the ups after it go.
     func settle(_ code: UInt16, vk: UInt32, sentTo receiver: KeyUpReceiver?) {
-        send(order.settle(code, vk: vk, sentTo: receiver))
+        state.lock()
+        let ups = taken(order.settle(code, vk: vk, sentTo: receiver))
+        state.unlock()
+        send(ups)
     }
 
+    /// With `state` held: the ups the tap's thread found, then `found`.
+    private func taken(_ found: [KeyOrder.Up]) -> [KeyOrder.Up] {
+        let ups = outgoing + found
+        outgoing.removeAll()
+        return ups
+    }
+
+    /// On the main thread, in the order they happened.
     private func send(_ ups: [KeyOrder.Up]) {
         for up in ups { up.receiver.keyUp(code: up.code, vk: up.vk, t: up.t) }
     }
@@ -84,8 +150,12 @@ final class KeyTap {
         source.setEventHandler { [weak self] in
             guard let self = self else { return }
             self.sweep = nil
-            let (ups, more) = self.order.sweep(now: nowMs())
+            self.state.lock()
+            let swept = self.order.sweep(now: nowMs())
+            let ups = self.taken(swept.ups)
+            self.state.unlock()
             self.send(ups)
+            let more = swept.more
             if more { self.scheduleSweep() }
         }
         sweep = source

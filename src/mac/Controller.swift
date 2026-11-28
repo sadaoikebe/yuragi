@@ -19,10 +19,13 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     private var phase = YRPhase.empty
     private var shown = ""  // the marked text on screen
     private var placeholder = false  // shown is only `waitingMark`
-    private var inserted = false  // a reply committed text since handle() began
+    private var commits = 0  // the replies that committed text: handle() tells that one did since it began
     private var waiting: [Int] = []  // requests without a reply yet, oldest first
-    private var awaited: Int?  // the down handle() is waiting for
-    private var awaitedEat: Bool?  // what its reply said
+    // handle() is entered again while the application is being called (a reply is being shown, or
+    // an outer handle() waits): each one's down and its answer are kept by request number.
+    private var asked: Set<Int> = []  // the downs handle() is waiting for
+    private var answers: [Int: Bool] = [:]  // what their replies said
+    private var applied = 0  // the changes of what is shown: a newer one ends the calls of an older one
     private var ignoreBefore = 0  // replies to requests older than this change nothing (a reset followed)
     private var roman = false
     private var timer: DispatchSourceTimer?
@@ -59,22 +62,25 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
             // A key the tap did not see was made by a program: it is not held.
             if real == nil { request("up", ["vk": vk, "mods": [String]()]) }
         }
-        awaited = seq
-        awaitedEat = nil
-        inserted = false
+        asked.insert(seq)
+        let commitsBefore = commits
         let hadText = !shown.isEmpty
         let answered = Engine.shared.wait(until: Date(timeIntervalSinceNow: keyBudget)) { !self.waiting.contains(seq) }
-        awaited = nil
+        asked.remove(seq)
+        let answer = answers.removeValue(forKey: seq)
         if !answered { Log.write("no reply within the key budget") }
-        if Log.debug { Log.write("handled seq \(seq) eat \(awaitedEat.map { "\($0)" } ?? "none")") }
+        if Log.debug { Log.write("handled seq \(seq) eat \(answer.map { "\($0)" } ?? "none")") }
         // No reply in time: the table said the engine takes this key, so it is eaten.
-        let eat = awaitedEat ?? true
+        let eat = answer ?? true
         // Only where it is needed: Chromium reports a document length of 0 (MACOS.md §6.4).
-        if eat && !hadText && shown.isEmpty && !inserted, let field = field, field.length() == 0 {
-            field.setMarkedText(waitingMark, selectionRange: NSRange(location: 1, length: 0),
-                                replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+        // Asking the length calls the application: what is shown is looked at again after it.
+        if eat && !hadText && shown.isEmpty && commits == commitsBefore, let field = field, field.length() == 0,
+           shown.isEmpty {
             shown = waitingMark
             placeholder = true
+            applied += 1
+            field.setMarkedText(waitingMark, selectionRange: NSRange(location: 1, length: 0),
+                                replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
         }
         return eat
     }
@@ -165,45 +171,64 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         }
         if m.hasEat {
             let eat = m.eat || m.eatPending
-            if seq == awaited { awaitedEat = eat } else if !eat { Log.write("a late reply passed its key: lost") }
+            if asked.contains(seq) { answers[seq] = eat } else if !eat { Log.write("a late reply passed its key: lost") }
         }
         if seq < ignoreBefore { return }
         guard let field = field else { return }
+        // While the application is called, the OS may give the next key: handle() is entered, and
+        // its reply comes here before this one is done. So everything this object keeps is brought
+        // up to date first, the application is called after that, and each call is followed by a
+        // look at `applied`: when a newer change was shown meanwhile, the rest of this one is left.
         if m.suggestionOnly {
             // Only the window and the next deadline; nothing if a key went out since.
             if seq == lastSent {
-                showCandidates(m, field)
+                applied += 1
                 setSuggestTimer(m.hasSuggestAt ? m.suggestAt : nil)
+                showCandidates(m, field, applied)
             }
             return
         }
+        applied += 1
+        let mine = applied
         if m.error {
-            commitShown(field)
             phase = .empty
             CandidateWindow.shared.hide()
+            commitShown(field)
             return
         }
-        if !m.commit.isEmpty {
-            field.insertText(m.commit, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+        let commit = m.commit
+        if !commit.isEmpty {
             shown = ""
             placeholder = false
-            inserted = true
-            lastCommit = (seq, m.commit)
+            commits += 1
+            lastCommit = (seq, commit)
         }
         // The waiting mark stays while the key that will replace it is being answered.
-        let keep = placeholder && m.composition.isEmpty && awaited != nil
-        if (!m.composition.isEmpty || !shown.isEmpty) && !keep { mark(m, field) }
+        let keep = placeholder && m.composition.isEmpty && !asked.isEmpty
+        let marked = (!m.composition.isEmpty || !shown.isEmpty) && !keep ? markedText(m) : nil
+        if marked != nil {
+            shown = m.composition
+            placeholder = false
+        }
         if m.hasPhase { phase = m.phase }
-        showCandidates(m, field)
         setSuggestTimer(m.hasSuggestAt ? m.suggestAt : nil)
-        if !m.global.isEmpty { run(m.global, field) }
         setTimer(m.hasTimer && !m.pending ? m.timer : nil)
+
+        let nowhere = NSRange(location: NSNotFound, length: NSNotFound)
+        if !commit.isEmpty { field.insertText(commit, replacementRange: nowhere) }
+        if let marked = marked, mine == applied {
+            field.setMarkedText(marked.text, selectionRange: NSRange(location: marked.caret, length: 0),
+                                replacementRange: nowhere)
+        }
+        if mine == applied { showCandidates(m, field, mine) }
+        if !m.global.isEmpty { run(m.global, field) }
     }
 
-    private func showCandidates(_ m: YRMessage, _ field: IMKTextInput) {
+    private func showCandidates(_ m: YRMessage, _ field: IMKTextInput, _ mine: Int) {
         guard m.showsCandidates else { CandidateWindow.shared.hide(); return }
         var caret = NSRect.zero
         field.attributes(forCharacterIndex: m.suggesting ? 0 : focusStart, lineHeightRectangle: &caret)
+        guard mine == applied else { return }  // asking the position called the application
         if Log.debug { Log.write("candidates \(m.candidates.count) selected \(m.candIndex) suggesting \(m.suggesting) at \(Int(caret.minX)),\(Int(caret.minY)) h \(Int(caret.height))") }
         CandidateWindow.shared.show(
             CandidateList(items: m.candidates, notes: m.candidateNotes, selected: m.candIndex, page: m.page,
@@ -225,6 +250,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     }
 
     private func engineLost() {
+        applied += 1
         waiting.removeAll()
         setTimer(nil)
         setSuggestTimer(nil)
@@ -234,7 +260,8 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     }
 
     /// The text being converted: a thick underline under the focused clause, a thin one elsewhere.
-    private func mark(_ m: YRMessage, _ field: IMKTextInput) {
+    /// Also where the candidate window goes (`focusStart`).
+    private func markedText(_ m: YRMessage) -> (text: NSAttributedString, caret: Int) {
         let text = m.composition
         let scalars = Array(text.unicodeScalars)
         func utf16(_ codePoints: Int) -> Int {
@@ -261,10 +288,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
             }
         }
         if m.caret >= 0 { caret = min(utf16(m.caret), length) }
-        field.setMarkedText(marked, selectionRange: NSRange(location: caret, length: 0),
-                            replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
-        shown = text
-        placeholder = false
+        return (marked, caret)
     }
 
     private func setTimer(_ at: UInt64?) {
@@ -304,28 +328,32 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
 
     private func commitShown(_ field: IMKTextInput) {
         guard !shown.isEmpty else { return }
-        if placeholder {
+        let text = shown, mark = placeholder
+        shown = ""
+        placeholder = false
+        if mark {
             field.setMarkedText("", selectionRange: NSRange(location: 0, length: 0),
                                 replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
         } else {
-            field.insertText(shown, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+            field.insertText(text, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
         }
-        shown = ""
-        placeholder = false
     }
 
     /// The OS ends the input (a click, another field, another input source): what is on screen is
     /// committed as it is, and the engine starts afresh.
     override func commitComposition(_ sender: Any!) {
         if Log.debug { Log.write("commitComposition shown \(shown.count) phase \(phase.rawValue)") }
-        if let field = (sender as? IMKTextInput) ?? field { commitShown(field) }
+        applied += 1
         CandidateWindow.shared.hide()
         setSuggestTimer(nil)
-        guard phase != .empty || !waiting.isEmpty else { return }
-        setTimer(nil)
-        phase = .empty
-        request("reset")
-        ignoreBefore = waiting.last ?? ignoreBefore
+        if phase != .empty || !waiting.isEmpty {
+            setTimer(nil)
+            phase = .empty
+            request("reset")
+            ignoreBefore = waiting.last ?? ignoreBefore
+        }
+        // Last: it calls the application.
+        if let field = (sender as? IMKTextInput) ?? field { commitShown(field) }
     }
 
     // -- the input menu (DESIGN「メニュー」) ----------------------------------------------------
