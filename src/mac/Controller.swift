@@ -25,7 +25,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     // handle() is entered again while the application is being called (a reply is being shown, or
     // an outer handle() waits): each one's down and its answer are kept by request number.
     private var asked: Set<Int> = []  // the downs handle() is waiting for
-    private var answers: [Int: Bool] = [:]  // what their replies said
+    private var answers: [Int: (eat: Bool, again: Bool)] = [:]  // what their replies said
     private var applied = 0  // the changes of what is shown: a newer one ends the calls of an older one
     private var ignoreBefore = 0  // replies to requests older than this change nothing (a reset followed)
     private var roman = false
@@ -63,16 +63,21 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         tap.settle(event.keyCode, vk: vk, sentTo: real != nil ? self : nil)
         // A key the tap did not see was made by a program: it is not held.
         if real == nil { request("up", ["vk": vk, "mods": [String]()]) }
-        asked.insert(seq)
         let commitsBefore = commits
         let hadText = !shown.isEmpty
-        let answered = Engine.shared.wait(until: Date(timeIntervalSinceNow: keyBudget)) { !self.waiting.contains(seq) }
-        asked.remove(seq)
-        let answer = answers.removeValue(forKey: seq)
-        if !answered { Log.write("no reply within the key budget") }
-        if Log.debug { Log.write("handled seq \(seq) eat \(answer.map { "\($0)" } ?? "none")") }
+        var answer = self.answer(to: seq)
+        // KEYBIND §7.6: the engine left this down unprocessed, for after the command its reply
+        // carried. receive() has run that command: the key is decided again, once.
+        if answer?.again == true {
+            guard let (next, _) = send(event, at: real) else {
+                if Log.debug { Log.write("passed \(event.keyCode) after its command") }
+                return false
+            }
+            if real == nil { request("up", ["vk": vk, "mods": [String]()]) }
+            answer = self.answer(to: next)
+        }
         // No reply in time: the table said the engine takes this key, so it is eaten.
-        let eat = answer ?? true
+        let eat = answer?.eat ?? true
         // Only where it is needed: Chromium reports a document length of 0 (MACOS.md §6.4).
         // Asking the length calls the application: what is shown is looked at again after it.
         if eat && !hadText && shown.isEmpty && commits == commitsBefore, let field = field, field.length() == 0,
@@ -84,6 +89,17 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
                                 replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
         }
         return eat
+    }
+
+    /// Waits for the reply to a down that was sent: nil when none came within the key budget.
+    private func answer(to seq: Int) -> (eat: Bool, again: Bool)? {
+        asked.insert(seq)
+        let answered = Engine.shared.wait(until: Date(timeIntervalSinceNow: keyBudget)) { !self.waiting.contains(seq) }
+        asked.remove(seq)
+        let answer = answers.removeValue(forKey: seq)
+        if !answered { Log.write("no reply within the key budget") }
+        if Log.debug { Log.write("handled seq \(seq) eat \(answer.map { "\($0.eat)" } ?? "none") again \(answer?.again ?? false)") }
+        return answer
     }
 
     /// Sends the down to the engine if the engine takes this key now: its request number and vk.
@@ -204,7 +220,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         }
         if m.hasEat {
             let eat = m.eat || m.eatPending
-            if asked.contains(seq) { answers[seq] = eat } else if !eat { Log.write("a late reply passed its key: lost") }
+            if asked.contains(seq) { answers[seq] = (eat, m.again) } else if !eat { Log.write("a late reply passed its key: lost") }
         }
         if seq < ignoreBefore { return }
         guard let field = field else { return }
