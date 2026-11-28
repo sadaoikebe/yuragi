@@ -13,7 +13,8 @@ typedef NS_ENUM(NSInteger, YRPhase) {
 // The engine's table of the keys it takes in each phase (KEYBIND §7).
 @interface YRKeyTable : NSObject
 @property(readonly) NSString *rev;
-// tip_logic::WantKey: true when the key goes to the engine. unsettled: a reply is awaited.
+// tip_logic::WantKey: true when the key goes to the engine. unsettled: a reply is awaited, or
+// the chord timer is set (KEYBIND §7.2).
 - (BOOL)sendsVk:(uint32_t)vk shift:(BOOL)shift ctrl:(BOOL)ctrl alt:(BOOL)alt win:(BOOL)win
           phase:(YRPhase)phase unsettled:(BOOL)unsettled;
 // The 「常時」 command the input program runs itself for a key that does not go to the engine

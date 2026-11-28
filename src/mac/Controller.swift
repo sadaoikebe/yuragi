@@ -113,7 +113,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         let flags = event.modifierFlags
         guard table.sendsVk(vk, shift: flags.contains(.shift), ctrl: flags.contains(.control),
                             alt: flags.contains(.option), win: flags.contains(.command),
-                            phase: phase, unsettled: !waiting.isEmpty) else { return nil }
+                            phase: phase, unsettled: !waiting.isEmpty || timer != nil) else { return nil }
         let seq = engine.nextSeq()
         var request: [String: Any] = ["seq": seq, "op": "down", "vk": vk,
                                       "t": real ?? UInt64(event.timestamp * 1000), "mods": Keys.mods(flags)]
