@@ -69,8 +69,6 @@ final class Engine: NSObject, YRWatcherPlatform {
 
     func peerClosed(_ id: Int) { call { watcher.sessionClosed(UInt64(id)) } }
 
-    /// DESIGN「メニュー」「設定を開く」.
-
     func nextSeq() -> Int {
         lastSeq += 1
         return lastSeq
@@ -269,7 +267,6 @@ final class Engine: NSObject, YRWatcherPlatform {
         try? handle.close()
     }
 
-    /// The settings window: its own process. A second one hands over to the first (admin_ui).
     /// The settings window is its own application inside this bundle (settings/): opening it again
     /// brings the one that is running to the front. `pane` is where a new one opens (settings/App.swift).
     func openSettings(pane: String? = nil) {
