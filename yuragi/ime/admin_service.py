@@ -15,14 +15,12 @@ import json
 from pathlib import Path
 import sys
 
-from yuragi.chord.keys import Chord, modifier_bits
+from yuragi.chord.keys import KEYBOARDS, Chord, modifier_bits
 from . import broker_client, keymap, personal
 from .admin_ui import SETTINGS, AdminModel, Outcome
 from .commands import COMMANDS
 from .keyboard_setting import system_keyboard
 
-# The settings of keyboards the input program does not tell apart yet (docs/MACOS.md §8).
-UNUSED = {"keyboard", "space_thumb"} if sys.platform == "darwin" else set()
 FOLLOW_PRESET = "プリセットに従う"
 REMOVE = "割り当てを外す"
 PHASES = {
@@ -143,12 +141,13 @@ class KeyEditor:
         self.dirty = True
         return Outcome(True, "")
 
-    def press(self, vk: int, mods: list[str]) -> dict:
-        """A key pressed in the window: its row, added when the table has none."""
+    def press(self, vk: int, mods: list[str], keyboard: str | None = None) -> dict:
+        """A key pressed in the window: its row, added when the table has none.
+        keyboard: the one it was pressed on, where the window knows (docs/MACOS.md §5.1)."""
         self._open()
         if "win" in mods:
             return {"ok": False, "message": "Command を使うキーは割り当てられません"}
-        chord = self.keyboard.chord(vk, modifier_bits(mods, set()))
+        chord = KEYBOARDS.get(keyboard, self.keyboard).chord(vk, modifier_bits(mods, set()))
         try:
             Chord.parse(str(chord))
         except ValueError:
@@ -194,7 +193,7 @@ class Service:
             "counts": m.learning_counts(store),
             "settings": [{"name": row.name, "label": row.label, "help": row.help,
                           "value": row.edit, "choices": row.choices}
-                         for row in m.setting_rows() if row.name not in UNUSED],
+                         for row in m.setting_rows()],
             "pos": list(personal.POS_NAMES),
             "default_cost": personal.DEFAULT_COST,
         }
@@ -244,7 +243,7 @@ class Service:
         if op == "key_assign":
             return keys.assign(msg["key"], msg["phase"], msg["choice"])
         if op == "key_press":
-            return keys.press(msg["vk"], msg["mods"])
+            return keys.press(msg["vk"], msg["mods"], msg.get("keyboard"))
         if op == "key_save":
             return keys.save()
         if op == "key_revert":

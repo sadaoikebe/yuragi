@@ -12,10 +12,10 @@ InputMethodKit の入力プログラム（`Yuragi.app`）。方針は [docs/MACO
 | `Launch.swift` | `engine.json` から Python のプロセスを作る。エンジン（`args`）と、設定ウィンドウの処理（`admin_args`）。入力プログラムと設定ウィンドウの両方が使う |
 | `settings/` | 設定ウィンドウ（SwiftUI）。バンドルの中の別のアプリ（`Contents/Helpers/Yuragi Settings.app`）になる。`App.swift`（窓とサイドバー）、`Panes.swift`（一般・単語登録・学習・状態）、`KeyPane.swift`（キー）、`Model.swift`（表示するもの）、`Service.swift`（処理を頼む相手 `yuragi/ime/admin_service.py` との 1 行 1 JSON） |
 | `Peers.swift` | 設定ウィンドウとの通信口。この利用者だけが開ける Unix ソケット（`~/Library/Application Support/yuragi-ime/broker.sock`）。相手は `yuragi/ime/broker_client.py` |
-| `KeyTap.swift` | イベントの監視。専用のスレッドで押下の実際の時刻と解放を採り、起きた順に、メインスレッドからエンジンへ渡す |
-| `KeyOrder.swift` | 監視が見たキーの順序の判断（解放をいつエンジンへ送れるか、押下の実際の時刻）。OS の部品を使わない。試験は `tests/KeyOrderTests.swift` |
-| `Keys.swift` | macOS のキーコードから、エンジンが使う Win32 の仮想キーへの表（US キーボード） |
-| `SentKeys.swift` | キーをアプリに送る（`send_*` と、エンジンが後から通すと決めたキー）。キーのイベントを作る。「アクセシビリティ」の許可が要る |
+| `KeyTap.swift` | イベントの監視。専用のスレッドで押下の実際の時刻・キーボードの種類・解放を採り、起きた順に、メインスレッドからエンジンへ渡す。JIS のキーボードの英数・かな（親指キー）は、OS に渡さずに取る（MACOS.md §5.2） |
+| `KeyOrder.swift` | 監視が見たキーの順序の判断（解放と、監視が取った押下をいつエンジンへ送れるか、押下の実際の時刻とキーボード）。OS の部品を使わない。試験は `tests/KeyOrderTests.swift` |
+| `Keys.swift` | macOS のキーコードから、エンジンが使う Win32 の仮想キーへの表（US と JIS）と、キーボードの種類から名前（`ansi101`・`jis106`）への判定。試験は `tests/KeysTests.swift`（OS の英字の配列と `data/keyboards/` の刻印に照らす） |
+| `SentKeys.swift` | キーをアプリと OS に送る（`send_*`、エンジンが後から通すと決めたキー、監視が取ったがエンジンが食べなかった親指キー）。キーのイベントを作る。「アクセシビリティ」の許可が要る |
 | `logic.h`・`logic.mm` | `src/tip/tip_logic.h` の判断（返事の解釈、食べる表）と `broker_core` の見張りを Swift から使うための層 |
 | `strings/` | OS が入力メニューに出す名前（見出しと、モードの「ひらがな (Yuragi)」「英字 (Yuragi)」。標準の日本語入力のモードと見分けられる名前にする）。日本語と英語 |
 | `Log.swift` | `~/Library/Logs/yuragi-ime/input.log` |
@@ -38,6 +38,7 @@ src/mac/dev-uninstall.sh      # 消す。利用者のデータ（~/.yuragi-ime�
 - 初回だけ、「入力監視」の許可を求める表示で Yuragi を許可する。許可すると OS が入力プログラムを起動し直す。
 - 初回だけ、システム設定 > キーボード > 入力ソース > 編集 > ＋ > 日本語 で「Yuragi」を追加する（MACOS.md §6.3）。入れ直しでは要らない。
 - エンジンの起動のしかたは `~/Library/Application Support/yuragi-ime/versions/dev/engine.json`（形は `src/broker/support.h`）。`DATA_DIR=<フォルダ> src/mac/dev-install.sh` で、エンジンのデータの場所を利用者のもの（`~/.yuragi-ime`）から変えられる。
+- JIS キーボードの動きを、JIS キーボードなしで確かめる: キーのイベントにキーボードの種類 42 を付けて（`CGEvent` の `keyboardEventKeyboardType`）、前面の入力欄へ送る（`CGEvent.post(tap: .cghidEventTap)`。「アクセシビリティ」の許可が要る）。英数 はキーコード 102、かな は 104。押下と解放を別々に送れば、同時打鍵になる。送る前に、送り先の窓が前面にあることを確かめる（前面でないと、キーはほかのアプリに入る）。
 - 記録は `~/Library/Logs/yuragi-ime/` の `input.log`（入力プログラム）と `engine.log`（エンジンの標準エラー）。打った内容は書かない。同じフォルダに `debug` という名前のファイルを置いている間だけ、打鍵のキーコードを書く。
 - 設定ウィンドウは、入力メニューの「設定を開く」か、`open "$HOME/Library/Input Methods/Yuragi.app/Contents/Helpers/Yuragi Settings.app"`。開いているときは、その窓が前に出る。`--args -pane words` を付けると、そのペインで開く（`general`・`words`・`learning`・`keys`・`status`。開いている窓には効かない）。
 - 設定ウィンドウの処理だけを試す: `echo '{"op":"state"}' | .venv/bin/python -m yuragi.ime.admin_service --runtime-dir <フォルダ>`。
@@ -65,6 +66,9 @@ src/mac/dev-uninstall.sh      # 消す。利用者のデータ（~/.yuragi-ime�
 | 設定ウィンドウに出す文言と、できる・できないの判断は、Python（`admin_service.py`）で決める | Windows 版の窓と同じ規則・同じ文言になる。Swift の側に写しを持つと、片方だけ変わる |
 | 入力メニューに出る名前は、`strings/` の `InfoPlist.strings` に、バンドルの名前（`CFBundleName`）とモードの ID の両方を書く | 無い項目は、OS がキーの名前（`CFBundleName`、`com.apple.inputmethod.Japanese`）をそのまま出す |
 | エンジンへ送らないキーは、「常時」の割り当て（`YRKeyTable.globalVk`）を引き、あれば入力プログラムが実行してキーを食べる。英字モードでは、かな入力に入るコマンドと `send_*` だけを実行する | 食べる表（`WantKey`）は、入力プログラムが自分で実行するキーを「エンジンへ送らない」と答える。Windows 版の TIP と同じ規則（KEYBIND §7.5） |
+| 監視が取った押下は、それより前の押下が `handle` に届いてから、解放と同じ列でエンジンに送る（`KeyOrder.swift`）。食べるかどうかは `handle` の押下と同じ手順で決め、食べないなら同じキーを作って OS に渡す | 文字キーの直後の親指キーが、文字キーより先にエンジンに届くと、同時打鍵の順序が実際と変わる。食べなかった英数・かな は OS のもの（入力ソースの切り替え） |
+| `handle` に届いた英数・かな は食べる | 監視が取らなかった英数・かな（修飾付き、許可が無い間）は、OS が入力ソースを切り替えたあとで届く。通すと、アプリが空白を入力する（MACOS.md §5.2） |
+| 入力ソースの一覧（`TISCreateInputSourceList`）の結果は、無いこと（`nil`）を確かめてから使う | 条件に合う入力ソースが無いと、一覧ではなく `nil` が返る。そのまま使うと入力プログラムが落ちる |
 | `send_*` で作ったキーは、入力プログラムが自分のものと見分けて素通しにする。イベントの監視は印（`eventSourceUserData`）で、`handle` は送った押下の控え（`Keys.takeSent`）で見分ける | 印は `handle` に届くイベントには残らない。作ったキーが「常時」の割り当てをもう一度引くと、送り続ける。監視が押下として数えると、`handle` に届くのを待ち続ける |
 | 入力が無いときの `send_*` は、文書の長さが 0 のアプリではゼロ幅の空白を変換中の文字として置き、`handle` が戻ってからそれを消してキーを送る | VSCode は、食べたキーで何も変わらないと、自分のキー割り当て（Ctrl+H は 1 字削除）も実行する。送ったキーと合わせて 2 回効く |
 | エンジンが後で決めると答えたキー（返事の `eat_pending`）は食べる。決まった結果（`resolved_keys`）がコマンドなら実行し、「食べない」なら同じキーを修飾キーごと作って送る | LM を待つ間のキーは、エンジンが前のキーの後ろに並べて処理する。先にアプリへ通すと、確定する文字と順序が入れ替わる |
@@ -76,5 +80,7 @@ src/mac/dev-uninstall.sh      # 消す。利用者のデータ（~/.yuragi-ime�
 - 「常時」のコマンドのうち、メニューを開くもの（`open_menu`）。
 - `send_*` は「アクセシビリティ」の許可がある間だけ働く。無い間は、最初の 1 回に OS の表示で許可を求め、押したキーをそのまま通す。エンジンが後から通すと決めたキーも、許可が無い間は送れず、捨てる。
 - ほかの入力ソースを選んでいる間の「常時」のキー。打鍵が入力プログラムに届かない。
-- キーボードの種類。キーコードの表（`Keys.swift`）は US キーボードのもので、無変換・変換・英数・かな はエンジンに届かない。このため、返事の `again` はいまは返らず、決め直しは実機で確かめていない。IME をオフにするコマンドのあとの決め直しは、`selectMode` の結果（`setValue`）が `handle` の中で届くことを前提にしている。
+- JIS キーボードの実物での確認（MACOS.md §9.2）。JIS の動きの確かさは、キーボードの種類を付けた合成のキーまで。IME をオフにするコマンドのあとの決め直し（返事の `again`）は、`selectMode` の結果（`setValue`）が `handle` の中で届くことを前提にしている。
+- ISO キーボード。US として読む。
+- 入力モードや入力ソースの切り替えで確定した変換の学習。見えている文字をそのまま確定し、エンジンには `reset` を送る（`commitComposition`）。
 - 変換が止まったときの OS の通知。いまは記録と、次にかなを打ったときの小さな表示、入力メニューの「もう一度試す」。

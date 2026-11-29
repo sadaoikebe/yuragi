@@ -84,7 +84,8 @@ class DeviceStartupTest(unittest.TestCase):
                     raise RuntimeError("warm-up conversion failed")
 
             engine = Engine(None, Namespace(data_dir=None))
-            engine.loaded = SimpleNamespace(_lex=object(), _table={"keys": {}})
+            engine.loaded = SimpleNamespace(_lex=object())
+            engine.layouts = {None: SimpleNamespace(table={"keys": {}})}
             request = ConversionRequest([], "", 0, None, ())
             args = server.argument_parser().parse_args([])
             with (mock.patch.object(session, "conversion_picks", side_effect=convert),

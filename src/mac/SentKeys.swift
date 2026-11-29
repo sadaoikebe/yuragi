@@ -1,6 +1,7 @@
-// The keys made here for the application: the one it gets in place of the pressed one (send_*,
-// KEYBIND §7.5), and a key the engine passed after it was eaten (resolved_keys). Making key
-// events needs the "Accessibility" permission; without it the pressed key passes as it is.
+// The keys made here for the application and the OS: the one it gets in place of the pressed one
+// (send_*, KEYBIND §7.5), a key the engine passed after it was eaten (resolved_keys), and a thumb
+// key the event tap took that turned out to be the OS's. Making key events needs the
+// "Accessibility" permission; without it the pressed key passes as it is.
 import Cocoa
 
 extension Keys {
@@ -32,24 +33,35 @@ extension Keys {
     static func canSend(_ vk: UInt32) -> Bool {
         guard code(vk) != nil else { return false }
         if CGPreflightPostEventAccess() { return true }
-        if !askedToPost {
-            askedToPost = true
-            Log.write("asking for the permission to send keys: \(CGRequestPostEventAccess())")
-        }
+        askToPost()
         return false
     }
 
-    /// Sends the key with these modifiers, down and up. false: it was not sent (canSend).
+    /// Asks the OS once for the permission to make key events and to take keys (KeyTap).
+    static func askToPost() {
+        if askedToPost || CGPreflightPostEventAccess() { return }
+        askedToPost = true
+        Log.write("asking for the Accessibility permission: \(CGRequestPostEventAccess())")
+    }
+
+    /// Sends the key of a send_* command, down and up. false: it was not sent (canSend).
     @discardableResult
-    static func send(_ vk: UInt32, _ flags: NSEvent.ModifierFlags = []) -> Bool {
+    static func send(_ vk: UInt32) -> Bool {
         guard canSend(vk), let code = code(vk) else { return false }
+        return send(code: code)
+    }
+
+    /// Sends the key with this key code and these modifiers, down and up. false: it was not sent.
+    @discardableResult
+    static func send(code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
+        guard CGPreflightPostEventAccess() else { return false }
         // The keys beside the main block carry these two flags when a keyboard makes them.
-        let beside: Set<UInt32> = [0x2E, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28]
+        let beside: Set<UInt16> = [117, 116, 121, 119, 115, 123, 126, 124, 125]
         let source = CGEventSource(stateID: .privateState)
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return false }
             event.flags = CGEventFlags(rawValue: UInt64(flags.intersection(modifiers).rawValue))
-                .union(beside.contains(vk) ? [.maskNumericPad, .maskSecondaryFn] : [])
+                .union(beside.contains(code) ? [.maskNumericPad, .maskSecondaryFn] : [])
             event.setIntegerValueField(.eventSourceUserData, value: sentMark)
             if down { expected.append((code, flags.intersection(modifiers), nowMs())) }
             event.post(tap: .cgSessionEventTap)
@@ -57,6 +69,7 @@ extension Keys {
         return true
     }
 
+    /// The keys send_* sends are where they are on every keyboard.
     private static func code(_ vk: UInt32) -> UInt16? {
         Keys.vk.filter { $0.value == vk }.keys.min()  // 36 before 76: Return, not the keypad's Enter
     }

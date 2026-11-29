@@ -14,7 +14,16 @@ let keyBudget = 0.2
 let waitingMark = "\u{200B}"
 
 @objc(YuragiController)
-final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
+final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
+    /// A key down: from handle(), or one the event tap took (KeyTap).
+    private struct Down {
+        let code: UInt16
+        let vk: UInt32?  // nil: a key the engine has no name for
+        let flags: NSEvent.ModifierFlags
+        let keyboard: String  // the engine's name for the keyboard it was typed on (MACOS.md §5.1)
+        let t: UInt64?  // when it really went down; nil: the tap did not see it (a program made it)
+    }
+
     private var sid = 0
     private var phase = YRPhase.empty
     private var idle = true  // the engine holds no key whose chord is still being judged
@@ -28,7 +37,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     private var answers: [Int: (eat: Bool, again: Bool)] = [:]  // what their replies said
     // The downs the engine has not decided. One it decides later (eat_pending) was eaten: it is sent
     // to the application if the engine passes it then (resolved_keys).
-    private var undecided: [Int: (vk: UInt32, flags: NSEvent.ModifierFlags)] = [:]
+    private var undecided: [Int: (code: UInt16, flags: NSEvent.ModifierFlags)] = [:]
     private var applied = 0  // the changes of what is shown: a newer one ends the calls of an older one
     private var ignoreBefore = 0  // replies to requests older than this change nothing (a reset followed)
     private var roman = false
@@ -52,31 +61,49 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event = event, event.type == .keyDown else { return false }
-        if Keys.takeSent(event) { return false }  // a send_* key: to the application as it is
+        // 英数 and かな that come here are the OS's, and it has changed the input source for them.
+        // They are eaten: an application types a space for one it gets.
+        let ofOS = Keys.thumbs[event.keyCode] != nil
+        if Keys.takeSent(event) { return ofOS }  // a send_* key: to the application as it is
         let tap = KeyTap.shared
         // Every down the tap saw is answered here, also the ones that are not sent on.
         let real = tap.arrive(event.keyCode)
-        guard let (seq, vk) = send(event, at: real) else {
-            tap.settle(event.keyCode, vk: 0, sentTo: nil)
-            if runGlobal(event) { return true }
-            if Log.debug { Log.write("passed \(event.keyCode)") }
-            notice(event)
+        let keyboard = Keys.keyboard(real?.keyboard ?? 0)
+        let key = Down(code: event.keyCode, vk: Keys.vk(event.keyCode, on: keyboard), flags: event.modifierFlags,
+                       keyboard: keyboard, t: real?.t)
+        let seq = send(key)
+        tap.settle(key.code, vk: key.vk ?? 0, sentTo: seq != nil && real != nil ? self : nil)
+        return ofOS || decide(key, seq)
+    }
+
+    /// A thumb key the event tap took from the OS (MACOS.md §5.2). One that is not eaten is the
+    /// OS's after all: the same key is made for it.
+    func keyTaken(code: UInt16, vk: UInt32, t: UInt64) {
+        let key = Down(code: code, vk: vk, flags: [], keyboard: "jis106", t: t)
+        if !decide(key, send(key)) { Keys.send(code: code) }
+    }
+
+    /// Whether the down is eaten. seq: its request, when it went to the engine.
+    private func decide(_ key: Down, _ seq: Int?) -> Bool {
+        guard let seq = seq, let vk = key.vk else {
+            if runGlobal(key) { return true }
+            if Log.debug { Log.write("passed \(key.code)") }
+            notice(key)
             return false
         }
-        tap.settle(event.keyCode, vk: vk, sentTo: real != nil ? self : nil)
         // A key the tap did not see was made by a program: it is not held.
-        if real == nil { request("up", ["vk": vk, "mods": [String]()]) }
+        if key.t == nil { request("up", ["vk": vk, "mods": [String]()]) }
         let commitsBefore = commits
         let hadText = !shown.isEmpty
         var answer = self.answer(to: seq)
         // KEYBIND §7.6: the engine left this down unprocessed, for after the command its reply
         // carried. receive() has run that command: the key is decided again, once.
         if answer?.again == true {
-            guard let (next, _) = send(event, at: real) else {
-                if Log.debug { Log.write("passed \(event.keyCode) after its command") }
+            guard let next = send(key) else {
+                if Log.debug { Log.write("passed \(key.code) after its command") }
                 return false
             }
-            if real == nil { request("up", ["vk": vk, "mods": [String]()]) }
+            if key.t == nil { request("up", ["vk": vk, "mods": [String]()]) }
             answer = self.answer(to: next)
         }
         // No reply in time: the table said the engine takes this key, so it is eaten.
@@ -105,41 +132,42 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         return answer
     }
 
-    /// Sends the down to the engine if the engine takes this key now: its request number and vk.
-    private func send(_ event: NSEvent, at real: UInt64?) -> (Int, UInt32)? {
+    /// Sends the down to the engine if the engine takes this key now: its request number.
+    private func send(_ key: Down) -> Int? {
         let engine = Engine.shared
         // Without the event tap there are no key ups to judge chords with: nothing is converted.
-        guard !roman, KeyTap.shared.running, engine.state == .ready, let table = engine.table, let vk = Keys.vk[event.keyCode] else { return nil }
-        let flags = event.modifierFlags
+        guard !roman, KeyTap.shared.running, engine.state == .ready,
+              let table = engine.table?.forKeyboard(key.keyboard), let vk = key.vk else { return nil }
+        let flags = key.flags
         guard table.sendsVk(vk, shift: flags.contains(.shift), ctrl: flags.contains(.control),
                             alt: flags.contains(.option), win: flags.contains(.command),
                             phase: phase, unsettled: !waiting.isEmpty || timer != nil) else { return nil }
         let seq = engine.nextSeq()
-        var request: [String: Any] = ["seq": seq, "op": "down", "vk": vk,
-                                      "t": real ?? nowMs(),"mods": Keys.mods(flags)]
+        var request: [String: Any] = ["seq": seq, "op": "down", "vk": vk, "keyboard": key.keyboard,
+                                      "t": key.t ?? nowMs(), "mods": Keys.mods(flags)]
         if flags.contains(.capsLock) { request["caps_lock"] = true }
         if phase == .empty { addContext(&request) }
         waiting.append(seq)
-        undecided[seq] = (vk, flags)
+        undecided[seq] = (key.code, flags)
         lastSent = seq
         engine.send(sid, request)
         if Log.debug {
-            Log.write("down \(event.keyCode) seq \(seq) phase \(phase.rawValue) tap \(real != nil)"
-                      + " late \(real.map { Int(nowMs()) - Int($0) } ?? -1)")
+            Log.write("down \(key.code) on \(key.keyboard) seq \(seq) phase \(phase.rawValue) tap \(key.t != nil)"
+                      + " late \(key.t.map { Int(nowMs()) - Int($0) } ?? -1)")
         }
-        return (seq, vk)
+        return seq
     }
 
     /// A key that does not go to the engine and has a 「常時」 command (KEYBIND §7.5): the command
     /// runs here and the key is eaten. false: no such command, or it could not run; the key passes.
-    private func runGlobal(_ event: NSEvent) -> Bool {
-        guard let table = Engine.shared.table, let vk = Keys.vk[event.keyCode], let field = field else { return false }
-        let flags = event.modifierFlags
+    private func runGlobal(_ key: Down) -> Bool {
+        guard let table = Engine.shared.table?.forKeyboard(key.keyboard), let vk = key.vk, let field = field else { return false }
+        let flags = key.flags
         let command = table.globalVk(vk, shift: flags.contains(.shift), ctrl: flags.contains(.control),
                                      alt: flags.contains(.option), win: flags.contains(.command),
                                      phase: roman ? .direct : phase)
         if command.isEmpty { return false }
-        if Log.debug { Log.write("global \(command) for \(event.keyCode)") }
+        if Log.debug { Log.write("global \(command) for \(key.code)") }
         let sent = YRKeyTable.sentVk(command)
         if sent == 0 { return run(command, field) }
         guard Keys.canSend(sent) else { return false }
@@ -182,10 +210,10 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     }
 
     /// DESIGN「小さな表示」: a character key typed for kana while nothing converts, once per field.
-    private func notice(_ event: NSEvent) {
+    private func notice(_ key: Down) {
         guard !roman, !noticed, let problem = Engine.shared.problem, let field = field,
-              event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-              let vk = Keys.vk[event.keyCode], vk >= 0x30 else { return }
+              key.flags.intersection([.command, .control, .option]).isEmpty,
+              let vk = key.vk, vk >= 0x30 else { return }
         noticed = true
         var caret = NSRect.zero
         field.attributes(forCharacterIndex: 0, lineHeightRectangle: &caret)
@@ -280,7 +308,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
         if !m.global.isEmpty { run(m.global, field) }
         for key in m.resolvedKeys {
             guard let down = undecided.removeValue(forKey: Int(key.seq)) else { continue }
-            if !key.global.isEmpty { run(key.global, field) } else if !key.eat { Keys.send(down.vk, down.flags) }
+            if !key.global.isEmpty { run(key.global, field) } else if !key.eat { Keys.send(code: down.code, down.flags) }
         }
     }
 
@@ -299,11 +327,11 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
     /// for a key that did not go to the engine. false: it did not run.
     @discardableResult
     private func run(_ command: String, _ field: IMKTextInput) -> Bool {
-        let kana = "com.apple.inputmethod.Japanese", off = "com.apple.inputmethod.Roman"  // MACOS.md §4.3
+        let kana = "com.apple.inputmethod.Japanese"  // MACOS.md §4.3
         switch command {
-        case "ime_toggle": field.selectMode(roman ? kana : off)
+        case "ime_toggle": roman ? field.selectMode(kana) : leaveKana(field)
         case "ime_on": if roman { field.selectMode(kana) }
-        case "ime_off": if !roman { field.selectMode(off) }
+        case "ime_off": if !roman { leaveKana(field) }
         case "mode_hiragana", "mode_katakana", "mode_full_alnum":
             if roman { field.selectMode(kana) }
             request("set_mode", ["mode": String(command.dropFirst("mode_".count))])
@@ -316,6 +344,15 @@ final class YuragiController: IMKInputController, EngineSession, KeyUpReceiver {
             return false
         }
         return true
+    }
+
+    /// To the Roman mode. Where the user has not enabled it, the 英数 key is made for the OS,
+    /// which changes to the Roman input source used last (MACOS.md §4.3).
+    private func leaveKana(_ field: IMKTextInput) {
+        let mode = Bundle.main.bundleIdentifier! + ".Roman"
+        // No list at all when nothing matches.
+        let enabled = TISCreateInputSourceList([kTISPropertyInputSourceID: mode] as CFDictionary, false)?.takeRetainedValue() as NSArray?
+        if (enabled?.count ?? 0) > 0 || !Keys.send(code: Keys.eisu) { field.selectMode("com.apple.inputmethod.Roman") }
     }
 
     private func engineLost() {

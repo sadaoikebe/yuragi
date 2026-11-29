@@ -83,6 +83,12 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(saved.use, keymap.CUSTOM)
         self.assertEqual(len(saved.overrides), 1)
 
+    def test_a_pressed_key_is_named_by_its_keyboard(self):
+        self.ask("keys")
+        oem_3 = 0xC0  # ` on a US keyboard, @ on a JIS one
+        self.assertEqual(self.ask("key_press", vk=oem_3, mods=["ctrl"])["key"], "Ctrl+`")
+        self.assertEqual(self.ask("key_press", vk=oem_3, mods=["ctrl"], keyboard="jis106")["key"], "Ctrl+@")
+
     def test_unsaved_key_changes_can_be_dropped(self):
         before = self.ask("keys")
         self.ask("key_press", vk=0x51, mods=["ctrl", "shift"])

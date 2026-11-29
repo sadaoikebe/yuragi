@@ -1,8 +1,10 @@
 // macOS key codes (positions on the keyboard) to the Win32 virtual keys the engine speaks
-// (yuragi/chord/keys.py). The US keyboard only (MACOS.md §8).
+// (yuragi/chord/keys.py), on the two keyboards the OS tells apart (MACOS.md §5).
+import Carbon
 import Cocoa
 
 enum Keys {
+    /// A US keyboard (data/keyboards/ansi101.json).
     static let vk: [UInt16: UInt32] = [
             50: 0xC0, 18: 0x31, 19: 0x32, 20: 0x33, 21: 0x34, 23: 0x35, 22: 0x36, 26: 0x37, 28: 0x38, 25: 0x39,
             29: 0x30, 27: 0xBD, 24: 0xBB,
@@ -17,6 +19,24 @@ enum Keys {
             82: 0x60, 83: 0x61, 84: 0x62, 85: 0x63, 86: 0x64, 87: 0x65, 88: 0x66, 89: 0x67, 91: 0x68, 92: 0x69,
             67: 0x6A, 69: 0x6B, 78: 0x6D, 65: 0x6E, 75: 0x6F,
     ]
+    /// The keys a JIS keyboard has more of or engraves differently (data/keyboards/jis106.json):
+    /// ^ @ [ ; : ] ¥ _ and, on a keyboard made for Windows, 半角/全角.
+    static let jis: [UInt16: UInt32] = [24: 0xDE, 33: 0xC0, 30: 0xDB, 41: 0xBB, 39: 0xBA, 42: 0xDD, 93: 0xDC,
+                                        94: 0xE2, 50: 0xF3]
+    /// 英数 and かな of a JIS keyboard, as the thumb keys 無変換 and 変換 (MACOS.md §5.2). The
+    /// event tap takes them; one that reaches handle() is the OS's and has no virtual key.
+    static let thumbs: [UInt16: UInt32] = [102: 0x1D, 104: 0x1C]
+    static let eisu: UInt16 = 102
+
+    static func vk(_ code: UInt16, on keyboard: String) -> UInt32? {
+        keyboard == "jis106" ? jis[code] ?? vk[code] : vk[code]
+    }
+
+    /// The engine's name for a key event's keyboard (its keyboard type). InputMethodKit's events
+    /// carry none (0): then it is the keyboard the OS saw last.
+    static func keyboard(_ type: Int) -> String {
+        KBGetLayoutType(Int16(truncatingIfNeeded: type != 0 ? type : Int(LMGetKbdType()))) == kKeyboardJIS ? "jis106" : "ansi101"
+    }
 
     /// The engine's names for the modifiers held (DESIGN「通信」): Command is "win".
     static func mods(_ flags: NSEvent.ModifierFlags) -> [String] {

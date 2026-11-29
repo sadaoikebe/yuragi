@@ -174,13 +174,15 @@ struct KeyPress: View {
         .onAppear {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 if event.modifierFlags.contains(.command) { return event }  // Command+Q and the like
-                guard let vk = Keys.vk[event.keyCode] else {
+                let type = event.cgEvent?.getIntegerValueField(.keyboardEventKeyboardType) ?? 0
+                let keyboard = Keys.keyboard(Int(type))
+                guard let vk = Keys.vk(event.keyCode, on: keyboard) else {
                     message = "このキーは割り当てに使えません"
                     return nil
                 }
                 let mods = Keys.mods(event.modifierFlags)
                 Task {
-                    let pressed = await model.press(vk, mods)
+                    let pressed = await model.press(vk, mods, keyboard)
                     if pressed.ok, let key = pressed.key {
                         picked(key)
                         dismiss()

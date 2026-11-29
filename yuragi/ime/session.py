@@ -13,7 +13,7 @@ from datetime import datetime
 from itertools import islice
 from math import isfinite
 import time
-from typing import Callable, Mapping
+from typing import Callable, Mapping, NamedTuple
 import unicodedata
 
 from yuragi.chord.fsm import (
@@ -333,6 +333,13 @@ class Suggestion:
     learning_revision: int | None
 
 
+class Layout(NamedTuple):
+    """What a session types with on one keyboard."""
+    keyboard: Keyboard
+    table: dict  # its kana faces
+    sides: Mapping[str, str]  # its thumb keys' thumbs (ChordFsm.sides)
+
+
 @dataclass
 class ImeSession:
     fsm: ChordFsm = field(default_factory=ChordFsm)
@@ -391,6 +398,8 @@ class ImeSession:
     _carry: dict[int, frozenset[str]] = field(default_factory=dict)
     keymap: Keymap = field(default_factory=default_keymap)
     keyboard: Keyboard = DEFAULT_KEYBOARD  # what each key types (docs/JIS.md §2)
+    # The engine's layouts, by the keyboard a key names; None is that of a key that names none.
+    layouts: Mapping[str | None, Layout] = field(default_factory=dict)
     _fsm_down: set[int] = field(default_factory=set)
     key_eat: bool | None = field(default=None, init=False)  # None while a down awaits dispatch
     key_global: str | None = field(default=None, init=False)
@@ -452,8 +461,19 @@ class ImeSession:
         self._left_bunsetsu = None
         self._repeat = False
 
+    @property
+    def _idle(self) -> bool:
+        return self.phase == "empty" and self._await is None and self.fsm.state == "S1"
+
+    def use_keyboard(self, name: str | None) -> None:
+        """The keyboard a down was typed on (docs/MACOS.md §5.1); None: it names none, and the
+        engine's own is used (docs/JIS.md §2). An input is read with the keyboard it began on:
+        the keyboard changes only where no input is under way."""
+        if self.layouts and self._idle:  # no layouts: a session made without an engine
+            self.keyboard, self._table, self.fsm.sides = self.layouts[name]
+
     def starts_input(self, vk: int, mods: list[str] | None) -> bool:
-        if self.phase != "empty" or self._await is not None or self.fsm.state != "S1":
+        if not self._idle:
             return False
         chord = self.keyboard.chord(vk, modifier_bits(mods, self._modifiers))
         command = self.keymap.lookup("empty", chord)

@@ -158,14 +158,17 @@ class OneTableTest(unittest.TestCase):
         self.assertEqual(JIS.code(ctrl_semicolon), 0xBB | CTRL << 8)
         self.assertEqual(JIS.chord(0xBA, CTRL), Chord(":", CTRL))
 
-    def test_macos_on_jis_switches_with_a_lone_thumb_key_only_when_there_is_no_input(self):
-        # As Mac's 英数 and かな keys; with input, a lone thumb key converts as Space does.
+    def test_macos_lone_thumb_keys_are_macs_eisu_and_kana(self):
+        # docs/keybind/macos.md: 英数 commits and leaves for Roman in every phase; かな does
+        # nothing where there is input.
         (self.dir / "keymap.json").write_text(json.dumps({"use": "macos"}), encoding="utf-8")
         compiled = keymap.load_keymap(self.dir).compile()
-        phases = ("empty", "composing", "converting")
-        for name, alone in (("無変換", "ime_off"), ("変換", "mode_hiragana"), ("Space", "insert_space")):
+        phases = ("empty", "composing", "converting", "selecting", "resizing", "editing", "predicting")
+        for name, commands in (("無変換", ["ime_off"] * 7), ("変換", ["mode_hiragana"] + ["noop"] * 6)):
             self.assertEqual([compiled.command_for(phase, Chord.parse(name)).id for phase in phases],
-                             [alone, "convert", "next_candidate"], name)
+                             commands, name)
+        self.assertEqual([compiled.command_for(phase, Chord.parse("Space")).id for phase in phases[:3]],
+                         ["insert_space", "convert", "next_candidate"])
         for name in ("英数", "半角/全角"):
             self.assertEqual(compiled.command_for("empty", Chord.parse(name)).id, "ime_toggle", name)
 

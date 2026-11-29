@@ -11,11 +11,23 @@ static NSString *Text(const std::string &s) {
 
 @implementation YRKeyTable {
     tip_logic::KeyTable _table;
+    NSMutableDictionary<NSString *, YRKeyTable *> *_keyboards;
 }
 - (instancetype)initWithTable:(const tip_logic::KeyTable &)table {
     if ((self = [super init])) _table = table;
     return self;
 }
+// The eat table's "keyboards": a table for each keyboard a key event can name.
+- (instancetype)initWithTable:(const tip_logic::KeyTable &)table keyboards:(const tip_json::Value &)keyboards {
+    if ((self = [self initWithTable:table])) {
+        _keyboards = [NSMutableDictionary new];
+        for (const auto &[name, json] : keyboards.object)
+            if (auto parsed = tip_logic::ParseKeyTable(json))
+                _keyboards[Text(name)] = [[YRKeyTable alloc] initWithTable:*parsed];
+    }
+    return self;
+}
+- (YRKeyTable *)forKeyboard:(NSString *)name { return _keyboards[name] ?: self; }
 - (NSString *)rev { return Text(_table.rev); }
 - (BOOL)sendsVk:(uint32_t)vk shift:(BOOL)shift ctrl:(BOOL)ctrl alt:(BOOL)alt win:(BOOL)win
           phase:(YRPhase)phase unsettled:(BOOL)unsettled {
@@ -70,7 +82,8 @@ static NSString *Text(const std::string &s) {
     out->_state = Text(m.state);
     out->_hasSeq = m.has_seq;
     out->_seq = m.seq;
-    if (m.keymap) out->_keymap = [[YRKeyTable alloc] initWithTable:*m.keymap];
+    if (m.keymap)
+        out->_keymap = [[YRKeyTable alloc] initWithTable:*m.keymap keyboards:v.Get("keymap").Get("keyboards")];
     out->_composition = Text(m.composition);
     out->_commit = Text(m.commit);
     out->_global = Text(v.Get("global").text);

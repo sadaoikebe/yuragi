@@ -150,8 +150,8 @@ final class Model: ObservableObject {
         await loadKeys(selected: key)
     }
 
-    func press(_ vk: UInt32, _ mods: [String]) async -> Pressed {
-        await get("key_press", ["vk": Int(vk), "mods": mods])
+    func press(_ vk: UInt32, _ mods: [String], _ keyboard: String) async -> Pressed {
+        await get("key_press", ["vk": Int(vk), "mods": mods, "keyboard": keyboard])
             ?? Pressed(ok: false, message: "ゆらぎの設定を読み書きできません", key: nil)
     }
 }

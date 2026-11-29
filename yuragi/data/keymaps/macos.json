@@ -20,8 +20,8 @@
     ["direct", "Ctrl+Shift+R", "reconvert"],
 
     ["composing", "Space", "convert"],
-    ["composing", "変換", "convert"],
-    ["composing", "無変換", "convert"],
+    ["composing", "変換", "noop"],
+    ["composing", "無変換", "ime_off"],
     ["composing", "Shift+Space", "convert"],
     ["composing", "PageUp", "convert"],
     ["composing", "PageDown", "convert"],
@@ -114,8 +114,8 @@
     ["predicting", "End", "noop"],
 
     ["converting", "Space", "next_candidate"],
-    ["converting", "変換", "next_candidate"],
-    ["converting", "無変換", "next_candidate"],
+    ["converting", "変換", "noop"],
+    ["converting", "無変換", "ime_off"],
     ["converting", "Shift+Space", "open_candidates"],
     ["converting", "Up", "open_candidates"],
     ["converting", "Down", "open_candidates"],

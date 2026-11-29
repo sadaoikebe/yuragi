@@ -27,6 +27,12 @@ def keyboard_for(vk_right_of_p: int | None, choice: str = "auto") -> Keyboard:
     return KEYBOARDS["jis106" if choice == "auto" else choice]
 
 
+def key_keyboards(choice: str = "auto") -> dict[str, Keyboard]:
+    """The keyboard for each one a key event can name (docs/MACOS.md §5.1): macOS tells every
+    key's keyboard as ANSI or JIS. The user's choice stands for the JIS one, as on kbd106."""
+    return {"ansi101": DEFAULT_KEYBOARD, "jis106": keyboard_for(VK_OEM_3, choice)}
+
+
 def space_sides(keyboard: Keyboard, choice: str = "auto") -> Mapping[str, str]:
     """The thumb keys' sides (config.json "space_thumb"). On 101 Space is the only thumb key,
     so it stays either thumb's whatever the choice: one side would leave the other no chord."""

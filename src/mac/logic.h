@@ -13,6 +13,9 @@ typedef NS_ENUM(NSInteger, YRPhase) {
 // The engine's table of the keys it takes in each phase (KEYBIND §7).
 @interface YRKeyTable : NSObject
 @property(readonly) NSString *rev;
+// The table in the key codes of the keyboard a key was typed on (MACOS.md §5.1); this one when
+// the engine gave none for it.
+- (YRKeyTable *)forKeyboard:(NSString *)name;
 // tip_logic::WantKey: true when the key goes to the engine. unsettled: a reply is awaited, or
 // the chord timer is set (KEYBIND §7.2).
 - (BOOL)sendsVk:(uint32_t)vk shift:(BOOL)shift ctrl:(BOOL)ctrl alt:(BOOL)alt win:(BOOL)win

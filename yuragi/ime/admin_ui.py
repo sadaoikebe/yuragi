@@ -51,7 +51,7 @@ SETTINGS: dict[str, SettingText] = {
         {True: "使う", False: "使わない"}),
     "keyboard": SettingText(
         "キーボード", "親指シフトキーボードを使うときに選びます。US キーボードでは使いません。",
-        {"auto": "Windows の設定に従う", "kb232": "富士通 FMV-KB232"}),
+        {"auto": "標準（US・JIS）", "kb232": "富士通 FMV-KB232"}),
     "space_thumb": SettingText(
         "スペースバーの親指", "スペースバーを押す親指を決めます。US キーボードでは使いません。",
         {"auto": "ゆらぎ（自動）", "right": "右親指", "left": "左親指"}),

@@ -203,6 +203,7 @@ class Engine:
         self.keymap = None
         self.connections: dict[object, Connection] = {}
         self.loaded = None
+        self.layouts = {}  # what sessions type with, by the keyboard a key names (server.load_layouts)
         self.worker = None
         self.settings = None
         # One request at a time with its reply written, or a "lm_done" sent: the TIP
@@ -244,7 +245,8 @@ class Engine:
             except (OSError, ValueError) as exc:  # not UTF-8, a bad line, cannot be opened
                 log(where(exc))
                 fatal("dictionary-unreadable")
-            loaded = server.load_session(settings, lex=lex, keyboard=keyboard)
+            loaded = server.load_session(settings, lex=lex)
+            self.layouts = server.load_layouts(settings, keyboard)
         store = loaded._learning
         if store is not None:
             log(f"learning on: {store.lines} lines, "
@@ -291,7 +293,7 @@ class Engine:
         def calibration(converter):
             from yuragi.ime.zenz import calibrate
             from yuragi.lattice.table import reverse_table
-            return calibrate(converter, self.loaded._lex, reverse_table(self.loaded._table))
+            return calibrate(converter, self.loaded._lex, reverse_table(self.layouts[None].table))
 
         return server.build_converter(settings, warm_conversion=warm_conversion,
                                       calibration=calibration, log=log)
@@ -343,15 +345,15 @@ class Engine:
 
     # -- sessions ----------------------------------------------------------------
     def new_session(self):
-        from yuragi.chord.fsm import ChordFsm
         from yuragi.ime.session import ImeSession
         loaded = self.loaded
-        return ImeSession(
-            fsm=ChordFsm(sides=loaded.fsm.sides),
-            _table=loaded._table, _lex=loaded._lex, _symbols=loaded._symbols,
+        sess = ImeSession(
+            _lex=loaded._lex, _symbols=loaded._symbols,
             _learning=loaded._learning, personal=loaded.personal,
             prediction=loaded.prediction, predict_index=loaded.predict_index, keymap=self.keymap,
-            keyboard=loaded.keyboard, max_tokens=MAX_TOKENS)
+            layouts=self.layouts, max_tokens=MAX_TOKENS)
+        sess.use_keyboard(None)
+        return sess
 
     def new_pipeline(self, sess):
         if self.worker is None:
@@ -371,8 +373,10 @@ class Engine:
         return settings.compile()
 
     def eat_table(self) -> dict:
-        """The TIPs' table, in the keyboard's key codes (docs/JIS.md §2)."""
-        return self.keymap.eat_table(self.loaded.keyboard)
+        """The TIPs' table, in the key codes of the engine's own keyboard (docs/JIS.md §2).
+        `keyboards` holds the table of each keyboard a key can name (docs/MACOS.md §5.1)."""
+        tables = {name: self.keymap.eat_table(layout.keyboard) for name, layout in self.layouts.items()}
+        return {**tables.pop(None), "keyboards": tables}
 
     def reload_keymap(self) -> dict:
         from yuragi.ime.keymap import load_keymap

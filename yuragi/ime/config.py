@@ -5,7 +5,8 @@ Five settings, each one of a few values (the first is the default):
   learning     "on" or "off": learn from conversions (DESIGN「学習履歴のファイル」)
   prediction   "auto", "tab" or "off": continuations of unconverted input
   lm_rescore   true or false: rescore the candidates with the language model
-  keyboard     "auto" or "kb232": a JIS keyboard Windows cannot tell from kbd106 (docs/JIS.md §2)
+  keyboard     "auto" or "kb232": a JIS keyboard the OS cannot tell from the standard one
+               (docs/JIS.md §2)
   space_thumb  "auto", "right" or "left": the thumb that presses Space on a JIS keyboard
                ("auto": either, decided at conversion)
 

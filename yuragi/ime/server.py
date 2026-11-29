@@ -11,6 +11,7 @@ One JSON object per line:
   {"op":"timeout","t":200}
   {"op":"down","vk":65,"t":220,"mods":["shift"]}
   {"op":"down","vk":65,"t":230,"caps_lock":true}  # Caps Lock is on (absent: off)
+  {"op":"down","vk":192,"t":240,"keyboard":"jis106"}  # the keyboard it was typed on (absent: the engine's own)
   {"op":"down","vk":39,"t":250,"mods":["shift"]}  # extend focused bunsetsu
   {"op":"down","vk":37,"t":280,"mods":["shift"]}  # shrink focused bunsetsu
   {"op":"reset"}  # focus loss or application-terminated composition; no commit
@@ -36,10 +37,10 @@ import sys
 from pathlib import Path
 
 from yuragi.ime.bunsetsu import candidate_note
-from yuragi.ime.session import ImeSession
-from yuragi.chord.fsm import ChordFsm
-from yuragi.chord.keys import DEFAULT_KEYBOARD
-from yuragi.ime.keyboard_setting import space_sides
+from yuragi.ime.session import ImeSession, Layout
+from yuragi.chord.keys import Keyboard
+from yuragi.ime.keyboard_setting import key_keyboards, space_sides
+from yuragi.lattice.table import load_table
 from yuragi.ime.learning import DEFAULT_LEARNING_PATH, LearningStore
 from yuragi.ime.personal import DEFAULT_PERSONAL_PATH, PersonalLexicon
 from yuragi.ime.config import DEFAULTS, SETTINGS
@@ -75,6 +76,8 @@ def apply_op(sess: ImeSession, msg: dict) -> str:
     t = int(msg.get("t", 0))
     if op in ("down", "up"):
         down, vk, mods = op == "down", int(msg["vk"]), msg.get("mods")
+        if down:
+            sess.use_keyboard(msg.get("keyboard"))
         if down and sess.starts_input(vk, mods):
             after = msg.get("after_commit_seq")
             sess.start_input(msg.get("left_context"), after if type(after) is int else None,
@@ -292,18 +295,25 @@ def freeze_after_dictionary_load():
             gc.enable()
 
 
-def load_session(args, *, lex=None, keyboard=None) -> ImeSession:
+def load_layouts(args, keyboard: Keyboard) -> dict[str | None, Layout]:
+    """What the engine's sessions type with, by the keyboard a key names (docs/MACOS.md §5.1).
+
+    keyboard: the one of a key that names none (None): what the engine decided when it
+    started (docs/JIS.md §2).
+    """
+    keyboards = {None: keyboard, **key_keyboards(args.keyboard)}
+    return {name: Layout(keyboard, load_table(keyboard.kana), space_sides(keyboard, args.space_thumb))
+            for name, keyboard in keyboards.items()}
+
+
+def load_session(args, *, lex=None) -> ImeSession:
     """Load expensive resources once, for the engine's sessions or the stdio host.
 
     lex: an already loaded lexicon (the engine loads it itself).
-    keyboard: Windows' keyboard setting (the engine reads it); 101 when None.
     """
     store = LearningStore(args.learning_file) if args.learning == "on" else None
-    keyboard = keyboard or DEFAULT_KEYBOARD
-    sides = space_sides(keyboard, getattr(args, "space_thumb", "auto"))
     sess = ImeSession(_learning=store, _lex=lex, personal=PersonalLexicon(args.personal_file),
-                      prediction=args.prediction,
-                      keyboard=keyboard, fsm=ChordFsm(sides=sides))
+                      prediction=args.prediction)
     sess.load()
     if sess.prediction != "off":
         # Sort the base readings once. Personal additions have their own small index.
