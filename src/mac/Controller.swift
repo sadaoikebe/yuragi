@@ -64,10 +64,13 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         // 英数 and かな that come here are the OS's, and it has changed the input source for them.
         // They are eaten: an application types a space for one it gets.
         let ofOS = Keys.thumbs[event.keyCode] != nil
-        if Keys.takeSent(event) { return ofOS }  // a send_* key: to the application as it is
         let tap = KeyTap.shared
         // Every down the tap saw is answered here, also the ones that are not sent on.
         let real = tap.arrive(event.keyCode)
+        if real?.made == true {  // a key made here (send_*, resolved_keys): to the application as it is
+            tap.settle(event.keyCode, vk: 0, sentTo: nil)
+            return ofOS
+        }
         let keyboard = Keys.keyboard(real?.keyboard ?? 0)
         let key = Down(code: event.keyCode, vk: Keys.vk(event.keyCode, on: keyboard), flags: event.modifierFlags,
                        keyboard: keyboard, t: real?.t)

@@ -166,6 +166,13 @@ func tests() {
         deliver(order.arrive(B).keys)
         check(field.ups, ["down 102/29@105"], "before B, once A is passed over")
     }
+    do {  // a down made by this input program is known as one when handle() gets it
+        var order = KeyOrder()
+        deliver(order.seen(A, t: 100, down: true, made: true))
+        check(order.arrive(A).made, true, "made here")
+        deliver(order.seen(A, t: 200, down: true))
+        check(order.arrive(A).made, false, "pressed")
+    }
     do {  // a field that is gone gets nothing
         var order = KeyOrder()
         var field: Field? = Field()

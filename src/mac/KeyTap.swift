@@ -85,12 +85,16 @@ final class KeyTap {
             if let port = port { CGEvent.tapEnable(tap: port, enable: true) }
             return true
         }
-        guard type == .keyDown || type == .keyUp, !Keys.made(event) else { return true }
+        guard type == .keyDown || type == .keyUp else { return true }
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let t = event.timestamp / 1_000_000
         let down = type == .keyDown
+        // A down made here is queued also in the 英字 mode: handle() knows it by that (its event
+        // does not carry the mark). Its up is not needed.
+        let made = Keys.made(event)
+        if made && !down { return true }
         state.lock()
-        guard tracked else {
+        guard tracked || made else {
             state.unlock()
             return true
         }
@@ -98,15 +102,15 @@ final class KeyTap {
         // A thumb key of a JIS keyboard with no modifier is taken: the OS would change the input
         // source for it.
         var take: KeyOrder.Held?
-        if down, let vk = Keys.thumbs[code], let owner = owner, Keys.keyboard(keyboard) == "jis106",
+        if down, !made, let vk = Keys.thumbs[code], let owner = owner, Keys.keyboard(keyboard) == "jis106",
            event.flags.isDisjoint(with: [.maskShift, .maskControl, .maskAlternate, .maskCommand]) {
             take = KeyOrder.Held(receiver: owner, vk: vk)
             taken.insert(code)
         }
         let kept = take != nil || (!down && taken.remove(code) != nil)
-        outgoing.append(contentsOf: order.seen(code, t: t, down: down, keyboard: keyboard, taken: take))
+        outgoing.append(contentsOf: order.seen(code, t: t, down: down, keyboard: keyboard, taken: take, made: made))
         state.unlock()
-        if Log.debug { Log.write("tap \(down ? "down" : "up") \(code) t \(t) keyboard \(keyboard)\(kept ? " taken" : "")") }
+        if Log.debug { Log.write("tap \(down ? "down" : "up") \(code) t \(t) keyboard \(keyboard)\(kept ? " taken" : "")\(made ? " made" : "")") }
         DispatchQueue.main.async {
             self.state.lock()
             let keys = self.pending([])
@@ -118,15 +122,15 @@ final class KeyTap {
     }
 
     /// handle() has a key down. The keys that happened before it go to the engine first; the
-    /// result is the time the key really went down and its keyboard type, or nil when the tap has
-    /// not seen it (a key made by a program, or one the OS kept from the tap: secure input).
-    func arrive(_ code: UInt16) -> (t: UInt64, keyboard: Int)? {
+    /// result is the time the key really went down, its keyboard type and whether it was made here,
+    /// or nil when the tap has not seen it (one the OS kept from the tap: secure input).
+    func arrive(_ code: UInt16) -> (t: UInt64, keyboard: Int, made: Bool)? {
         state.lock()
         let found = order.arrive(code)
         let keys = pending(found.keys)
         state.unlock()
         send(keys)
-        if let t = found.t, let keyboard = found.keyboard { return (t, keyboard) }
+        if let t = found.t, let keyboard = found.keyboard { return (t, keyboard, found.made) }
         return nil
     }
 

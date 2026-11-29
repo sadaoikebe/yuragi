@@ -37,6 +37,7 @@ struct KeyOrder {
         let down: Bool
         let keyboard: Int  // a down: the keyboard type of its event
         let taken: Held?  // a down the tap took: who gets it
+        let made: Bool  // a down made by this input program (SentKeys.swift)
         var settled = false  // a down: handle() has got it (or it was given up, or the tap took it)
     }
 
@@ -48,18 +49,21 @@ struct KeyOrder {
         queue.removeAll()
     }
 
-    /// The tap saw a key at t. taken: a down it took from the OS, and who gets it. The keys to send.
-    mutating func seen(_ code: UInt16, t: UInt64, down: Bool, keyboard: Int = 0, taken: Held? = nil) -> [Event] {
-        queue.append(Entry(code: code, t: t, down: down, keyboard: keyboard, taken: taken, settled: taken != nil))
+    /// The tap saw a key at t. taken: a down it took from the OS, and who gets it. made: a down
+    /// made by this input program. The keys to send.
+    mutating func seen(_ code: UInt16, t: UInt64, down: Bool, keyboard: Int = 0, taken: Held? = nil,
+                       made: Bool = false) -> [Event] {
+        queue.append(Entry(code: code, t: t, down: down, keyboard: keyboard, taken: taken, made: made,
+                           settled: taken != nil))
         return flush()
     }
 
     /// handle() has a key down. The keys that happened before it go to the engine first; t is
     /// the time the key really went down and keyboard its keyboard type, or nil when the tap has
-    /// not seen it.
-    mutating func arrive(_ code: UInt16) -> (t: UInt64?, keyboard: Int?, keys: [Event]) {
+    /// not seen it. made: the down was made by this input program.
+    mutating func arrive(_ code: UInt16) -> (t: UInt64?, keyboard: Int?, made: Bool, keys: [Event]) {
         guard let index = queue.firstIndex(where: { $0.down && !$0.settled && $0.code == code }) else {
-            return (nil, nil, [])
+            return (nil, nil, false, [])
         }
         // Downs before it that handle() never got were not for this input method.
         for i in 0..<index where queue[i].down { queue[i].settled = true }
@@ -70,7 +74,7 @@ struct KeyOrder {
         queue.removeSubrange((index + 1)...)
         let keys = flush()
         queue.append(contentsOf: after)
-        return (found.t, found.keyboard, keys)
+        return (found.t, found.keyboard, found.made, keys)
     }
 
     /// The down handle() just had went to the engine (receiver) or not (nil). Then the keys after it go.
