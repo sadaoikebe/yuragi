@@ -516,8 +516,9 @@ private:
         bool spawned = false;
         ULONGLONG deadline = 0;
         for (;;) {
-            // The server may only identify this client, never act as it.
-            HANDLE pipe = CreateFileW(name_.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+            // The server may only identify this client, never act as it. Writing is
+            // FILE_WRITE_DATA, all an app package is given (DESIGN「通信」).
+            HANDLE pipe = CreateFileW(name_.c_str(), GENERIC_READ | FILE_WRITE_DATA, 0, nullptr,
                                       OPEN_EXISTING,
                                       FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                                       nullptr);

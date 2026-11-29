@@ -655,7 +655,11 @@ public:
         pipe_name_ = name;
         // The user, and every app package (sandboxed apps such as the Start
         // menu's search box) may connect; nobody else. Remote clients never.
-        std::wstring sddl = L"D:P(A;;GA;;;" + UserSid() + L")(A;;GRGW;;;AC)";
+        // An app package reads and writes but may not add an instance of the pipe
+        // (FILE_CREATE_PIPE_INSTANCE is FILE_APPEND_DATA, a part of GW): a TIP that
+        // reached its instance would take it for the broker's (DESIGN「通信」).
+        static_assert((FILE_GENERIC_READ | FILE_WRITE_DATA) == 0x12008b);
+        std::wstring sddl = L"D:P(A;;GA;;;" + UserSid() + L")(A;;0x12008b;;;AC)";
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
                                                                   &security_, nullptr)) {
             error = LastError("ConvertStringSecurityDescriptor");
