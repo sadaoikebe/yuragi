@@ -1974,6 +1974,9 @@ class ImeSession:
         self.composition = "".join(s.selected.surface for s in self.segments)
         self.focus = _first_stop(self.segments)
         self._clear_cands()
+        # The idle prediction names a clause of the list before the commit: it is looked for again.
+        self._clear_suggestion()
+        self._suggest_dirty = self.prediction == "auto" and not self.converted
         return text
 
     def _commit_one_char(self) -> str:

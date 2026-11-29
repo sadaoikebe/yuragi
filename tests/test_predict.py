@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from yuragi.ime import predict as P
+from yuragi.chord.keys import CTRL, Chord
+from yuragi.ime import keymap, predict as P
 from yuragi.ime.learning import LearningStore
 from yuragi.ime.personal import PersonalLexicon, add_word, remove_word
 from yuragi.ime.server import dispatch
@@ -17,7 +18,7 @@ from yuragi.lattice.table import load_table
 from tests.support import small_lex, type_plain
 
 VK_TAB, VK_RETURN, VK_DELETE = 0x09, 0x0D, 0x2E
-VK_SPACE, VK_ESCAPE = 0x20, 0x1B
+VK_SPACE, VK_ESCAPE, VK_DOWN = 0x20, 0x1B, 0x28
 
 
 def press(s, vk, mods=None):
@@ -191,6 +192,18 @@ class AutomaticPredictionTest(Fixture):
         self.suggest(due)
         closed = self.tap(VK_ESCAPE, due + 10)
         self.assertEqual((closed["phase"], closed["composition"]), ("empty", ""))
+
+    def test_committing_the_head_clause_drops_the_preview_of_the_clauses_before(self):
+        # No bundled preset binds this while composing; a keymap.json can.
+        self.s.keymap = keymap.Keymap({**keymap._read_preset(keymap.DEFAULT_PRESET).bindings,
+                                       ("composing", Chord("Down", CTRL)): "commit_first_segment"})
+        type_plain(self.s, "そらのとうきょ")  # 空の|当虚
+        self.s.schedule_suggestion(0)
+        self.assertIn("東京", self.suggest(self.s.suggest_at)["candidates"])
+        self.assertEqual(press(self.s, VK_DOWN, ["ctrl"])["commit"], "空の")
+        opened = press(self.s, VK_TAB)
+        self.assertTrue(opened["predicting"])
+        self.assertIn("東京", opened["candidates"])
 
     def test_a_changed_personal_dictionary_is_visible_to_the_next_preview(self):
         entry = Entry("登記", "とうき", pos_ids().noun, pos_ids().noun, 3000)
