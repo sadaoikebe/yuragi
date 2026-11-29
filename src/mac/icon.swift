@@ -1,19 +1,22 @@
-// icon <text> <out.tiff>: a 16pt menu-bar icon (1x and 2x) with one character.
+// icon <text> <out.tiff>: an input source icon (1x and 2x): one character and nothing else. It is a
+// template (Info.plist TISIconIsTemplate): the OS colours it for where it is shown. The menu bar,
+// the input menu and the input source switcher all draw this one image (MACOS.md §7.3).
 import Cocoa
 let text = CommandLine.arguments[1]
 let out = CommandLine.arguments[2]
+let width: CGFloat = 22, height: CGFloat = 16
 var reps: [NSBitmapImageRep] = []
 for scale in [1, 2] {
-    let px = 16 * scale
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4,
-                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    rep.size = NSSize(width: 16, height: 16)
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width) * scale, pixelsHigh: Int(height) * scale,
+                               bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    rep.size = NSSize(width: width, height: height)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 13), .foregroundColor: NSColor.black]
+    let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.black]
     let s = NSAttributedString(string: text, attributes: attrs)
     let size = s.size()
-    s.draw(at: NSPoint(x: (16 - size.width) / 2, y: (16 - size.height) / 2))
+    s.draw(at: NSPoint(x: (width - size.width) / 2, y: (height - size.height) / 2))
     NSGraphicsContext.restoreGraphicsState()
     reps.append(rep)
 }
