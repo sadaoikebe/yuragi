@@ -6,7 +6,8 @@
 #              remove the other versions there
 #   uninstall: unregister, remove Program Files\yuragi-ime
 # A file that cannot be deleted (a DLL that apps have loaded) is left where it is:
-# every version has its own folder, so the next run removes it.
+# every version has its own folder, so the next install removes it. Uninstall has no
+# next run: what it leaves is deleted when Windows next restarts.
 # No Python runs here.
 param(
     [Parameter(Mandatory = $true)][ValidateSet("install", "uninstall")][string]$Action,
@@ -33,6 +34,21 @@ function Write-Result([bool]$ok, [string]$message) {
     $result = [ordered]@{ ok = $ok; message = $message }
     [IO.File]::WriteAllText($ResultFile, ($result | ConvertTo-Json -Depth 3), (New-Object Text.UTF8Encoding($false)))
     if ($ok) { exit 0 } else { exit 1 }
+}
+
+# Windows deletes these at its next restart, in order: the files, then the folders deepest
+# first (a folder goes once it is empty).
+function Remove-AtRestart([string]$path) {
+    Add-Type -Namespace YuragiElevated -Name Files -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool MoveFileEx(string existing, IntPtr replacement, int flags);
+'@
+    $items = @(Get-ChildItem -LiteralPath $path -Recurse -Force -File) +
+        @(Get-ChildItem -LiteralPath $path -Recurse -Force -Directory | Sort-Object { $_.FullName.Length } -Descending) +
+        @(Get-Item -LiteralPath $path -Force)
+    foreach ($item in $items) {
+        [void][YuragiElevated.Files]::MoveFileEx($item.FullName, [IntPtr]::Zero, 4)  # MOVEFILE_DELAY_UNTIL_REBOOT
+    }
 }
 
 # An identical file already there (in use) is kept.
@@ -83,6 +99,7 @@ try {
             }
         }
         Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $Root) { Remove-AtRestart $Root }
     }
     Write-Result $true "done"
 } catch {
