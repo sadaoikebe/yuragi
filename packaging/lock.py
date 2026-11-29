@@ -1,4 +1,5 @@
-"""Write packaging/requirements.txt, the lock file of the bundled runtime, from requirements.in.
+"""Write the lock files of the bundled runtime from requirements.in: packaging/requirements.txt
+(Windows) and packaging/mac/requirements.txt (macOS on Apple silicon).
 
   python packaging/lock.py        (needs uv: https://docs.astral.sh/uv/)
 
@@ -7,6 +8,8 @@ with its version and hashes. torch has one build per PyTorch index (cpu, cu126, 
 uv resolves one index at a time, so it runs once per build; everything but the torch line
 comes out the same, and the torch line gets the hashes of all three. setup.ps1 installs the
 file with --require-hashes from the index of the build it chose.
+
+macOS has one torch build, on PyPI: its file is what uv writes. packaging/mac/setup.sh installs it.
 """
 from __future__ import annotations
 
@@ -22,15 +25,19 @@ HEADER = """\
 """
 
 
+def compile(platform: str, *indexes: str) -> str:
+    return subprocess.run(
+        ["uv", "pip", "compile", str(HERE / "requirements.in"), "--generate-hashes", "--no-header",
+         "--no-annotate", "--python-platform", platform, "--python-version", "3.13",
+         "--only-binary", ":all:", *indexes, "--default-index", "https://pypi.org/simple"],
+        check=True, capture_output=True, text=True, encoding="utf-8").stdout
+
+
 def resolve(build: str) -> str:
     # The PyTorch indexes also carry old copies of other packages. Without best-match uv
     # would take certifi, requests and urllib3 from there, years behind PyPI.
-    return subprocess.run(
-        ["uv", "pip", "compile", str(HERE / "requirements.in"), "--generate-hashes", "--no-header",
-         "--no-annotate", "--python-platform", "x86_64-pc-windows-msvc", "--python-version", "3.13",
-         "--only-binary", ":all:", "--index-strategy", "unsafe-best-match",
-         "--index", f"https://download.pytorch.org/whl/{build}", "--default-index", "https://pypi.org/simple"],
-        check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    return compile("x86_64-pc-windows-msvc", "--index-strategy", "unsafe-best-match",
+                   "--index", f"https://download.pytorch.org/whl/{build}")
 
 
 def split(text: str) -> tuple[str, list[str]]:
@@ -48,6 +55,9 @@ def main() -> None:
     text = HEADER + rests[0].replace("{torch}", f"torch=={version} \\\n{lines}\n")
     (HERE / "requirements.txt").write_text(text, encoding="ascii")
     print(f"wrote requirements.txt: {text.count('==')} packages")
+    text = HEADER + compile("aarch64-apple-darwin")
+    (HERE / "mac" / "requirements.txt").write_text(text, encoding="ascii")
+    print(f"wrote mac/requirements.txt: {text.count('==')} packages")
 
 
 if __name__ == "__main__":

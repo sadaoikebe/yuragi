@@ -481,7 +481,7 @@ Windows 側の IME を開き、指定された入力モードにする（[KEYBIN
       ハッシュの違うものは入らない）。torch は選んだ種類（`cpu`・`cu126`・`cu128`）の PyTorch の索引から、
       ほかは PyPI から来る。torch の行には 3 種類のハッシュが並ぶ。
     - ロックファイルは手で書かない。`packaging/requirements.in`（torch と transformers の 2 行）から
-      `python packaging/lock.py` が作る。
+      `python packaging/lock.py` が作る。macOS 版のロックファイル（`packaging/mac/requirements.txt`）も同じ 2 行から同時に作る。
     - pip は利用者の pip の設定（`pip.ini`・`PIP_*` の環境変数）もキャッシュも使わない（`--isolated --no-cache-dir`）。
   - データ（版の指定だけ。照合しない）
     - Mozc 辞書は上流のコミットを指定する（`yuragi/lattice/mozc_dict.py` の `UPSTREAM_COMMIT` の 1 行）。

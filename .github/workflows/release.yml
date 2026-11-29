@@ -1,7 +1,9 @@
 # リリース作成 (DESIGN「インストール・更新・アンインストール」): タグ v* を push すると、Windows ランナーで
 # TIP (64・32 ビット) とブローカーをタグ入りの Release でビルド・試験し、setup が
 # 取得するアセット (DLL 2 つ・ブローカー・ソース zip・tkinter 一式・タグ/ハッシュを刻んだ setup.ps1)
-# と、アンインストールの入口 uninstall.ps1 を公開する。公開前の検証が1つでも失敗すればリリースは出ない。
+# と、アンインストールの入口 uninstall.ps1 を公開する。macOS ランナーでは入力プログラムをタグ入りでビルドし、
+# Developer ID で署名して公証し、setup-mac.sh・uninstall-mac.sh と一緒に同じリリースに添える (MACOS.md §6.2)。
+# 公開前の検証が1つでも失敗すればリリースは出ない。
 # 公開のあとで、配布先の確認とインストールの試験をする。
 name: release
 
@@ -26,8 +28,78 @@ jobs:
           test -n "$python" || { echo "packaging/setup.ps1: no EmbedPythonVersion line"; exit 1; }
           echo "python=$python" >> "$GITHUB_OUTPUT"
 
+  # macOS の配布物: 署名して公証した入力プログラム、タグを刻んだ setup-mac.sh、アンインストールの入口。
+  # 秘密の値: MACOS_CERT_P12 (Developer ID Application の証明書と鍵の .p12 を base64 にしたもの)、
+  # MACOS_CERT_PASSWORD (その .p12 のパスワード)、NOTARY_APPLE_ID・NOTARY_PASSWORD (公証に使う Apple ID と App 用パスワード)。
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 署名の証明書を、このジョブだけのキーチェーンに入れる
+        id: identity
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          rm "$RUNNER_TEMP/certificate.p12"
+          name=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | head -n 1)
+          test -n "$name" || { echo "no Developer ID Application identity in MACOS_CERT_P12"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "team=$(echo "$name" | sed 's/.*(\(.*\))$/\1/')" >> "$GITHUB_OUTPUT"
+
+      - name: 入力プログラムのビルド (タグを埋め込み、Developer ID で署名する) と試験
+        env:
+          TAG: ${{ github.ref_name }}
+          SIGN_IDENTITY: ${{ steps.identity.outputs.name }}
+        run: |
+          PYTHON="$(command -v python)" src/mac/build.sh
+          src/mac/test.sh
+
+      # 公証の結果をアプリに付けてから、配布する zip を作る。公証が通っていなければ stapler が失敗する。
+      - name: 公証
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM: ${{ steps.identity.outputs.team }}
+        run: |
+          ditto -c -k --keepParent src/mac/out/Yuragi.app "$RUNNER_TEMP/submit.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/submit.zip" --wait \
+            --apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "$NOTARY_TEAM"
+          xcrun stapler staple src/mac/out/Yuragi.app
+          spctl --assess --type execute --verbose=2 src/mac/out/Yuragi.app
+          ditto -c -k --keepParent src/mac/out/Yuragi.app Yuragi-macos-arm64.zip
+
+      - name: スクリプトの組み立てと構文チェック
+        run: |
+          sed "s/__TAG__/$GITHUB_REF_NAME/" packaging/mac/setup.sh > setup-mac.sh
+          cp packaging/mac/uninstall-entry.sh uninstall-mac.sh
+          for f in setup-mac.sh uninstall-mac.sh packaging/mac/uninstall.sh; do sh -n "$f"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          if-no-files-found: error
+          path: |
+            Yuragi-macos-arm64.zip
+            setup-mac.sh
+            uninstall-mac.sh
+
   build:
-    needs: pins
+    needs: [pins, macos]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -110,6 +182,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not check the current installer URL" }
           "destination=$destination" >> $env:GITHUB_OUTPUT
 
+      - name: macOS の配布物を受け取る
+        uses: actions/download-artifact@v4
+        with:
+          name: macos
+
       # 正式公開は、実機確認を終えた所有者が GitHub の Releases 画面で行う。
       - name: リリースへ公開 (プレリリース)
         # 第三者のアクション (contents: write を持つ): タグではなくコミットで固定する。
@@ -128,6 +205,9 @@ jobs:
             yuragi-broker.exe
             yuragi-source.zip
             python-${{ needs.pins.outputs.python }}-tkinter-amd64.zip
+            Yuragi-macos-arm64.zip
+            setup-mac.sh
+            uninstall-mac.sh
 
       - name: プレリリースと正式版の配布先を確認
         shell: pwsh
@@ -288,3 +368,63 @@ jobs:
           Invoke-Logged "uninstall again (nothing installed)" $uninstallArgs
           if (-not (Test-Path $learning)) { throw "the second uninstall removed the learning history" }
           Write-Host "uninstall again OK (nothing to do)"
+
+  # 公開したプレリリースの setup-mac.sh で、まっさらなランナーに実際に入れる。
+  # 1 つ前の正式版 (macOS の配布物があれば) のインストール → この版への更新 (旧版の versions が残らないか)
+  # → 配置 (公証済みの入力プログラム、engine.json。setup の中で、入力プログラムが同梱ランタイムのエンジンを起動して変換する)
+  # → 同じ版の入れ直し (学習データが残るか)
+  # → リリースの uninstall-mac.sh でアンインストール (プログラムは全部消え、利用者のデータは残るか)
+  # → もう一度 uninstall-mac.sh (入っていないと伝えて、何もせずに終わるか)。
+  install-test-macos:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - name: install, reinstall, uninstall
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          app="$HOME/Library/Input Methods/Yuragi.app"
+          local="$HOME/Library/Application Support/yuragi-ime"
+          learning="$HOME/.yuragi-ime/learning.jsonl"
+          curl -fsSL "https://github.com/$REPO/releases/download/$TAG/setup-mac.sh" -o "$RUNNER_TEMP/setup-mac.sh"
+          curl -fsSL "https://github.com/$REPO/releases/download/$TAG/uninstall-mac.sh" -o "$RUNNER_TEMP/uninstall-mac.sh"
+          assert_installed() {
+            test "$(plutil -extract YuragiTag raw "$app/Contents/Info.plist")" = "$1"
+            test -f "$local/versions/$1/engine.json"
+            spctl --assess --type execute --verbose=2 "$app"
+          }
+
+          # The update path: the latest release first, when it has the macOS installer and is not this tag.
+          latest=$(gh api "repos/$REPO/releases/latest" --jq 'select(any(.assets[]; .name == "setup-mac.sh")) | .tag_name')
+          if [ -n "$latest" ] && [ "$latest" != "$TAG" ]; then
+            curl -fsSL "https://github.com/$REPO/releases/download/$latest/setup-mac.sh" -o "$RUNNER_TEMP/latest-setup-mac.sh"
+            sh "$RUNNER_TEMP/latest-setup-mac.sh" --yes
+            assert_installed "$latest"
+          else
+            echo "No latest release with the macOS installer other than $TAG; a fresh install only"
+          fi
+
+          sh "$RUNNER_TEMP/setup-mac.sh" --yes
+          assert_installed "$TAG"
+          test "$(ls "$local/versions")" = "$TAG"
+          echo "install OK"
+
+          marker='{"ci":"learning survives a reinstall"}'
+          echo "$marker" > "$learning"
+          sh "$RUNNER_TEMP/setup-mac.sh" --yes
+          assert_installed "$TAG"
+          test "$(cat "$learning")" = "$marker"
+          echo "reinstall OK (learning data kept)"
+
+          sh "$RUNNER_TEMP/uninstall-mac.sh" --yes
+          test ! -e "$app"
+          test ! -e "$local"
+          test -f "$learning"
+          echo "uninstall OK (user data kept)"
+
+          sh "$RUNNER_TEMP/uninstall-mac.sh" --yes | grep -q "インストールされていません"
+          test -f "$learning"
+          echo "uninstall again OK (nothing to do)"

@@ -217,7 +217,7 @@ final class Engine: NSObject, YRWatcherPlatform {
 
     /// Until the end of the stream or an error. read(2), not FileHandle's reading: that one raises
     /// an exception Swift cannot catch when the read fails.
-    private static func lines(of handle: FileHandle, raw: (Data) -> Void, each: (String) -> Void) {
+    static func lines(of handle: FileHandle, raw: (Data) -> Void, each: (String) -> Void) {
         var rest = Data()
         var buffer = [UInt8](repeating: 0, count: 1 << 16)
         while true {

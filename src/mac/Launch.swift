@@ -3,11 +3,12 @@
 import Foundation
 
 enum Launch {
-    static var config: URL {
+    /// The installed version's. The self-test sets the one it is given.
+    static var config: URL = {
         let tag = Bundle.main.object(forInfoDictionaryKey: "YuragiTag") as? String ?? "dev"
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/yuragi-ime/versions/\(tag)/engine.json")
-    }
+    }()
 
     /// A Python process of this version, not started: the engine (`args`) or the settings window's
     /// work (`admin_args`). Also the arguments it is given.

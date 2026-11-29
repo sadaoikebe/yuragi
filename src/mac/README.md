@@ -19,8 +19,9 @@ InputMethodKit の入力プログラム（`Yuragi.app`）。方針は [docs/MACO
 | `logic.h`・`logic.mm` | `src/tip/tip_logic.h` の判断（返事の解釈、食べる表）と `broker_core` の見張りを Swift から使うための層 |
 | `strings/` | OS が入力メニューに出す名前（見出しと、モードの「ひらがな (Yuragi)」「英字 (Yuragi)」。標準の日本語入力のモードと見分けられる名前にする）。日本語と英語 |
 | `Log.swift` | `~/Library/Logs/yuragi-ime/input.log` |
-| `ctl.swift`・`icon.swift` | 入力ソースの登録・有効化・選択の道具、メニューバーのアイコンを作る道具 |
-| `build.sh`・`dev-install.sh`・`dev-uninstall.sh` | ビルド、開発用のインストールと削除 |
+| `SelfTest.swift` | `Yuragi --selftest <engine.json>`。インストーラが切り替えの前に動かす試運転。その `engine.json` のエンジンを起動し、変換を 1 回行って終了コードを返す（Windows のブローカーの `--selftest` と同じ手順と終了コード） |
+| `ctl.swift`・`icon.swift` | 入力ソースの登録・有効化・選択の道具（バンドルの `Contents/MacOS/ctl` になる。インストーラも使う）、メニューバーのアイコンを作る道具 |
+| `build.sh`・`dev-install.sh`・`dev-uninstall.sh` | ビルド、開発用のインストールと削除。`build.sh` は `TAG=<タグ>` で版を刻み（既定は `dev`）、`SIGN_IDENTITY=<Developer ID Application の証明書の名前>` があればその証明書で署名する（リリースのワークフローが使う） |
 | `test.sh` | `tests/` の試験をビルドして動かす。CI は `build.sh` とこれを回す |
 | `dev-identity.sh` | この Mac だけの署名「Yuragi Dev」を専用のキーチェーンに作る（1 回）。あれば `build.sh` が使い、無ければ簡易の署名になる |
 

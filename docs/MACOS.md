@@ -241,6 +241,7 @@ Windows は、日本語キーボードの設定（`kbd101` か `kbd106`）が PC
 | 許可すると、OS が入力プログラムを起動し直す〔実機〕 | 許可の前後で変換中の文字を持ち越さない |
 
 **配布する版は Developer ID で署名し、公証する**〔提案〕。Python と PyTorch は入力プログラムのバンドルに入れず、`shared/` に置く（公証の対象が小さくなる）。
+署名と公証は、リリースのワークフローが macOS ランナーで行う（証明書と公証の資格情報はリポジトリの Secrets。DEVELOPMENT「リリース」）〔リポジトリ〕。
 
 ### 6.3 登録と更新
 
@@ -249,6 +250,22 @@ Windows は、日本語キーボードの設定（`kbd101` か `kbd106`）が PC
   `TISEnableInputSource`（入力プログラム、モードの順）は成功を返しても何も変わらないことがあり、有効な一覧（設定 `com.apple.inputsources` の `AppleEnabledThirdPartyInputSources`）への直接の書き込みも拒まれる。有効でない入力ソースの `TISSelectInputSource` は -50 を返す〔実機〕。
 - **選択**: 有効な入力ソースは `TISSelectInputSource` で選べる〔実機〕。
 - **更新**: ほかの入力ソースへ切り替えてから、プロセスを止め、バンドルを置き換える。次に選ばれたときに新しい版が起動する〔実機〕。選ばれている間に止めない（§4.2）。切り替える前に、変換中の文字を確定する。
+
+### 6.3.1 インストール・更新・アンインストール〔リポジトリ〕
+
+`packaging/mac/setup.sh`（リリースでは `setup-mac.sh`）が、インストールと更新を同じ手順で行う。段の考え方は Windows 版と同じ（DESIGN「インストールと更新」）。
+
+| 段 | すること |
+|---|---|
+| 1 | リリース版のスクリプトであることと、動作環境（Apple シリコン、macOS 13 以降、ディスクの空き）を確かめる |
+| 2 | `staging/<tag>/` に、ソースの zip と公証済みの入力プログラム（`Yuragi-macos-arm64.zip`）を取得して展開する。足りない共有物だけ `shared/` に作る。ランタイムは移動できる形の CPython（版と SHA-256 を `setup.sh` に固定）に、ロックファイル（`packaging/mac/requirements.txt`）のとおりに torch と依存を入れる。言語モデルは medium と small の両方を取る |
+| 3 | 本物の入力プログラムで試運転: `Yuragi --selftest <staging の engine.json>`。`--require-lm` 付きで、利用者のデータは使わない |
+| 4 | `staging/<tag>` を `versions/<tag>` へ改名する。ほかの入力ソース（ABC）を選んでから入力プログラムを止め、`~/Library/Input Methods/Yuragi.app` を置き換えて登録する。ゆらぎを選んでいたなら選び直す |
+| 5 | 旧版と、使われていない共有物を片付ける。有効になっていなければ、入力ソースの追加と「入力監視」の許可を案内する |
+
+- 試運転までは、動いている版に触らない。管理者権限は使わない。
+- 入っている版は、入力プログラムの `Info.plist` の `YuragiTag` で分かる。入力プログラムは `versions/<その tag>/engine.json` を読む。
+- アンインストールは、リリースの `uninstall-mac.sh`（入口。`packaging/mac/uninstall-entry.sh`）が、入っている版の本体（`versions/<tag>/app/packaging/mac/uninstall.sh`）を呼ぶ。入力プログラムと `~/Library/Application Support/yuragi-ime/` を消す。`~/.yuragi-ime/` と記録は、`--remove-data` を付けたときだけ消す。
 
 ### 6.4 アプリごとの差〔実機〕
 

@@ -3,6 +3,7 @@ import Cocoa
 import InputMethodKit
 
 signal(SIGPIPE, SIG_IGN)  // an engine that is gone must not end this process
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--selftest" { exit(SelfTest.run(CommandLine.arguments[2])) }
 Log.write("start pid \(getpid())")
 let server = IMKServer(name: Bundle.main.infoDictionary?["InputMethodConnectionName"] as? String,
                        bundleIdentifier: Bundle.main.bundleIdentifier)

@@ -205,6 +205,12 @@ The regular Python does not ship Tcl's own `license.terms`, so the asset
 does not have it either. Its text (and Tk's) is in the runtime's
 `LICENSE.txt`, which comes with the embeddable package.
 
+On macOS the runtime is a relocatable CPython 3.13.18 build from
+https://github.com/astral-sh/python-build-standalone (release 20261124; the PSF
+License Agreement and the licenses of the components it bundles, in the runtime's
+`lib/python3.13/LICENSE.txt`), pinned by SHA-256 in `packaging/mac/setup.sh`. Its
+packages are pinned in `packaging/mac/requirements.txt`.
+
 The packages above and their dependencies are pinned, each with its version
 and SHA-256 in `packaging/requirements.txt`. These are the dependencies, with
 the licenses their wheels declare:

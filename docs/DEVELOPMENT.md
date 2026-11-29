@@ -109,6 +109,17 @@ powershell -ExecutionPolicy Bypass -File .\src\tip\dev-register.ps1   # タグ d
 `packaging/uninstall-entry.ps1` です（手順は DESIGN「インストール・更新・アンインストール」）。
 公開前の版を実機で試すには、アセットを置いたフォルダを `setup.ps1 -AssetDir <フォルダ>` で渡します。
 ソースの zip は、新しいファイルも含めて作業ツリーから作ります（`git stash create` は未追跡のファイルを含まないので、その zip では起動できません）。
+macOS の配布物も同じワークフローが同じリリースに添えます。macOS ランナーで入力プログラムをタグ入りでビルドし、Developer ID で署名して公証し
+（`Yuragi-macos-arm64.zip`）、公開のあと、まっさらな macOS で入れ、入れ直し、消します。
+`setup-mac.sh` と `uninstall-mac.sh` の元は `packaging/mac/setup.sh` と `packaging/mac/uninstall-entry.sh` です（`sh setup-mac.sh --asset-dir <フォルダ>` でアセットを手元から渡せます）。
+署名と公証に使う値は、リポジトリの Secrets に置きます。
+
+| Secret | 中身 |
+|---|---|
+| `MACOS_CERT_P12` | Developer ID Application の証明書と鍵を書き出した `.p12` を base64 にしたもの |
+| `MACOS_CERT_PASSWORD` | その `.p12` のパスワード |
+| `NOTARY_APPLE_ID`・`NOTARY_PASSWORD` | 公証に使う Apple ID と、App 用パスワード |
+
 実機確認が済むまではプレリリースのままです。正式公開するときは、リポジトリ所有者が GitHub の Releases 画面で対象のタグを選び、
 正式版に切り替えます。README の `releases/latest` は正式版の配布先です。ワークフローはプレリリースの作成前後でこの配布先を照合します。
 

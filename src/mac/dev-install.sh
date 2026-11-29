@@ -12,7 +12,7 @@ ID=io.github.yuragi.inputmethod.Yuragi
 DEST="$HOME/Library/Input Methods/Yuragi.app"
 VERSION="$HOME/Library/Application Support/yuragi-ime/versions/dev"
 ./build.sh
-out/ctl select com.apple.keylayout.ABC >/dev/null 2>&1 || true
+out/Yuragi.app/Contents/MacOS/ctl select com.apple.keylayout.ABC >/dev/null 2>&1 || true
 pkill -f "Input Methods/Yuragi.app/Contents" || true
 mkdir -p "$HOME/Library/Input Methods" "$VERSION"
 ROOT="$ROOT" PYTHON="$PYTHON" DATA_DIR="${DATA_DIR:-}" "$PYTHON" - "$VERSION/engine.json" <<'PY'
@@ -31,13 +31,13 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PY
 rm -rf "$DEST"
 cp -R out/Yuragi.app "$DEST"
-out/ctl register "$DEST" >/dev/null 2>&1
-out/ctl enable "$ID" >/dev/null 2>&1          # the input method first, then its modes
-out/ctl enable "$ID.Japanese" >/dev/null 2>&1
-out/ctl enable "$ID.Roman" >/dev/null 2>&1
-out/ctl list 2>/dev/null | grep "$ID[. ]"
+out/Yuragi.app/Contents/MacOS/ctl register "$DEST" >/dev/null 2>&1
+out/Yuragi.app/Contents/MacOS/ctl enable "$ID" >/dev/null 2>&1          # the input method first, then its modes
+out/Yuragi.app/Contents/MacOS/ctl enable "$ID.Japanese" >/dev/null 2>&1
+out/Yuragi.app/Contents/MacOS/ctl enable "$ID.Roman" >/dev/null 2>&1
+out/Yuragi.app/Contents/MacOS/ctl list 2>/dev/null | grep "$ID[. ]"
 # The enable calls can report success and change nothing (docs/MACOS.md §6.3): then the user adds it.
-if ! out/ctl list 2>/dev/null | grep -q "^$ID type=.* enabled=true"; then
+if ! out/Yuragi.app/Contents/MacOS/ctl list 2>/dev/null | grep -q "^$ID type=.* enabled=true"; then
     echo "not enabled: add Yuragi in System Settings > Keyboard > Input Sources > Edit > + > Japanese (once)"
     open "x-apple.systempreferences:com.apple.Keyboard-Settings.extension" || true
 fi
