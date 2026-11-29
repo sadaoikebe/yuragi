@@ -55,7 +55,6 @@ yuragi/             OS に依る箇所だけ分ける（下の表）
 |---|---|---|
 | `yuragi/ime/broker_client.py` | 名前付きパイプ | macOS では Unix ドメインソケット（設定ウィンドウから入力プログラムへ） |
 | `yuragi/ime/keyboard_setting.py` | `kbd101`／`kbd106` の判定 | 使わない（§5） |
-| `yuragi/ime/power.py` | 電源の状態 | 足さない。電池のときに GPU を避ける規則は CUDA だけのもの |
 | `yuragi/ime/learning.py` | ファイルのロック | 変えない。Windows 以外では POSIX のロックを使う |
 | `yuragi/ime/admin_ui.py` | 設定ウィンドウの処理（`AdminModel`） | そのまま使う。窓は SwiftUI（§4.5） |
 | `yuragi/ime/zenz.py`・`server.py` | LM の装置の候補 | MPS が候補に入っている（§4.4） |

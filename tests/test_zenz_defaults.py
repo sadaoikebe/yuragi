@@ -12,7 +12,7 @@ from unittest import mock
 
 from yuragi.engine import Engine
 from yuragi.ime.session import ConversionRequest
-from yuragi.ime import power, server, session, zenz
+from yuragi.ime import server, session, zenz
 
 
 class DeviceStartupTest(unittest.TestCase):
@@ -46,7 +46,6 @@ class DeviceStartupTest(unittest.TestCase):
             GPT2Tokenizer=SimpleNamespace(from_pretrained=lambda *a, **kw: tokenizer),
         )
         self.enterContext(mock.patch.dict(sys.modules, {"torch": torch, "transformers": transformers}))
-        self.enterContext(mock.patch.object(power, "on_battery", return_value=False))
         self.enterContext(mock.patch.object(zenz, "usable_cpus", return_value=8))
         self.enterContext(mock.patch.object(zenz.ZenzModel, "review", autospec=True,
                                             side_effect=self.warm_up))
@@ -155,8 +154,6 @@ class CalibrationLadderTest(unittest.TestCase):
         self.enterContext(mock.patch.object(zenz, "cuda_devices", lambda: self.gpus))
         self.mac = ()
         self.enterContext(mock.patch.object(zenz, "mps_devices", lambda: self.mac))
-        self.battery = False
-        self.enterContext(mock.patch.object(power, "on_battery", lambda: self.battery))
         self.enterContext(mock.patch("sys.stderr", new_callable=io.StringIO))
 
     def build(self, argv, times, *, require_lm=False):
@@ -172,14 +169,8 @@ class CalibrationLadderTest(unittest.TestCase):
         self.assertEqual(self.loaded, [("cuda:0", "medium")])
         self.assertEqual(converter.calibration_ms, 37)  # the fault deadline is set from it
 
-    def test_on_battery_the_gpu_is_not_tried(self):
-        self.battery = True
-        converter = self.build(self.GPU_INSTALL, {("cpu", "small"): 106})
-        self.assertEqual((converter.model.device, converter.model.name), ("cpu", "small"))
-        self.assertEqual(self.loaded, [("cpu", "small")])
-
-    def test_a_macs_gpu_is_tried_with_the_gpu_model_even_on_battery(self):
-        self.gpus, self.mac, self.battery = (), ("mps",), True
+    def test_a_macs_gpu_is_tried_with_the_gpu_model(self):
+        self.gpus, self.mac = (), ("mps",)
         converter = self.build(self.GPU_INSTALL, {("mps", "medium"): 90})
         self.assertEqual((converter.model.device, converter.model.name), ("mps", "medium"))
         self.loaded.clear()

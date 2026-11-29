@@ -42,7 +42,6 @@ from yuragi.chord.keys import DEFAULT_KEYBOARD
 from yuragi.ime.keyboard_setting import space_sides
 from yuragi.ime.learning import DEFAULT_LEARNING_PATH, LearningStore
 from yuragi.ime.personal import DEFAULT_PERSONAL_PATH, PersonalLexicon
-from yuragi.ime import power
 from yuragi.ime.config import DEFAULTS, SETTINGS
 from yuragi.ime.predict import DEFAULT_MODE as DEFAULT_PREDICTION, MODES as PREDICTION_MODES
 
@@ -209,7 +208,7 @@ class LmTooSlow(RuntimeError):
 def lm_candidates(args) -> list[tuple[str, str]]:
     """(device, model) in the order they are tried (CONVERSION「装置とモデル」).
 
-    Each CUDA device (none on battery) and the Mac's GPU with --lm-model, then the CPU with
+    Each CUDA device and the Mac's GPU with --lm-model, then the CPU with
     each --lm-cpu-model (with --lm-model if none is given). --lm-device: that device and
     --lm-model only."""
     from yuragi.ime.zenz import DEFAULT_MODEL, cuda_devices, mps_devices
@@ -219,9 +218,7 @@ def lm_candidates(args) -> list[tuple[str, str]]:
     if device is not None:
         return [(device, model)]
     cpu_models = args.lm_cpu_model or [model]
-    # On battery the GPU is not even asked: a CUDA context keeps a laptop's GPU awake.
-    # A Mac's GPU is part of its processor and has no such cost.
-    gpus = [*([] if power.on_battery() else cuda_devices()), *mps_devices()]
+    gpus = [*cuda_devices(), *mps_devices()]
     return [(d, model) for d in gpus] + [("cpu", m) for m in cpu_models]
 
 

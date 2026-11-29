@@ -43,13 +43,6 @@ from yuragi.ime.config import DEFAULT_RUNTIME_DIR
 
 PROTO = 1
 MAX_TOKENS = 200  # DESIGN「定数」: the input length a conversion handles
-# DESIGN「見張り」: exiting with this code after ready asks the broker to start the
-# engine again without counting it as a failure (broker_core.h ENGINE_RESTART_CODE).
-RESTART_CODE = 75
-# CONVERSION「装置とモデル」: when the LM device should change (the power source),
-# the engine restarts once nobody has typed for this long.
-IDLE_BEFORE_RESTART_S = 60
-POWER_POLL_S = 15
 # At exit, an LM worker that does not stop (stuck in the LM) is not waited for longer.
 WORKER_EXIT_S = 5
 # CONVERSION「装置とモデル」: an LM found too slow is calibrated once more, this long
@@ -212,11 +205,9 @@ class Engine:
         self.loaded = None
         self.worker = None
         self.settings = None
-        # One request at a time with its reply written, a "lm_done" sent, or the restart: the TIP
+        # One request at a time with its reply written, or a "lm_done" sent: the TIP
         # is told only after the reply that left the conversion waiting.
         self.lock = threading.Lock()
-        self.last_request = time.monotonic()
-        self.lm_on_battery = False  # the power source when the LM device was chosen
         self.lm_retries = 0
 
     # -- startup -----------------------------------------------------------------
@@ -289,9 +280,7 @@ class Engine:
 
     def load_lm(self, server, settings, warm):
         """Load and run a sample conversion on the LM worker (DESIGN「暖機」)."""
-        from yuragi.ime.power import on_battery
         start = time.perf_counter()
-        self.lm_on_battery = on_battery()
 
         def warm_conversion(converter):
             loaded = time.perf_counter()
@@ -412,7 +401,7 @@ class Engine:
                 continue
             op = msg.get("op")
             if op in ("open", "close"):
-                with self.lock:  # watch_device reads the connections under it
+                with self.lock:  # tell_lm_done reads the connections under it
                     if op == "open":
                         self.connections[msg.get("sid")] = Connection(self)
                     else:
@@ -421,49 +410,7 @@ class Engine:
                             connection.close()
             else:
                 with self.lock:
-                    self.last_request = time.monotonic()
                     self.channel.send(self.request(msg))
-
-    # -- choosing the LM device again (CONVERSION「装置とモデル」) ---------------------
-    def device_change(self) -> str | None:
-        """Why the LM should be loaded again on another device, or None."""
-        from yuragi.ime.power import on_battery
-        worker = self.worker
-        if worker is None or worker.state == "loading":
-            return None
-        template = worker.template
-        on_gpu = template is not None and str(template.model.device).startswith("cuda")
-        battery = on_battery()
-        if on_gpu and battery:
-            return "on battery: leaving the GPU"
-        if (not on_gpu and self.lm_on_battery and not battery
-                and self.settings.lm_model is not None):
-            return "on AC power: trying the GPU"
-        return None
-
-    def idle(self) -> bool:
-        """Nobody has typed for a while and no input is under way (caller holds the lock)."""
-        if time.monotonic() - self.last_request < IDLE_BEFORE_RESTART_S:
-            return False
-        for connection in self.connections.values():
-            sess = connection.sess
-            if sess.tokens or sess.converted or sess._await is not None:
-                return False
-        return True
-
-    def watch_device(self) -> None:
-        """Runs on its own thread: restarts the engine for another LM device, when idle."""
-        while True:
-            time.sleep(POWER_POLL_S)
-            reason = self.device_change()
-            if reason is None:
-                continue
-            with self.lock:
-                if not self.idle():
-                    continue
-                log(f"restarting: {reason}")
-                sys.stderr.flush()
-                os._exit(RESTART_CODE)
 
     def request(self, msg: dict) -> dict:
         """One request; whatever goes wrong inside stays inside this one (DESIGN「要求 1 件ごとの防壁」)."""
@@ -535,8 +482,6 @@ def main(argv=None) -> int:
         fatal("lm-unavailable")
     channel.ready(engine.eat_table())
     log(f"ready in {time.perf_counter() - started:.2f} s")
-    if engine.worker is not None and not args.require_lm:
-        threading.Thread(target=engine.watch_device, name="lm-device", daemon=True).start()
     engine.serve(channel.input)
     log("stdin closed; exiting")
     if engine.worker is not None:
