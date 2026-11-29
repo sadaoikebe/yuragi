@@ -439,6 +439,15 @@ public:
         return WriteTo(pipe_, write_done_, line, budget_ms);
     }
 
+    // Let the broker bring a window to the front: only the application in front can give
+    // that right, and this runs inside it (the settings window is started by the broker).
+    void AllowForeground() {
+        std::lock_guard<std::mutex> lock(pipe_lock_);
+        ULONG pid = 0;
+        if (pipe_ != INVALID_HANDLE_VALUE && GetNamedPipeServerProcessId(pipe_, &pid))
+            AllowSetForegroundWindow(pid);
+    }
+
     bool Pop(Item& item) {
         std::lock_guard<std::mutex> lock(queue_lock_);
         if (queue_.empty()) return false;
@@ -1790,6 +1799,7 @@ private:
     // connection the user's action starts, and goes when it is made (DESIGN「接続」).
     void OpenAdmin(const char* request) {
         if (link_.Connected()) {
+            link_.AllowForeground();
             link_.Write(request, Remaining());
             return;
         }
@@ -1808,7 +1818,10 @@ private:
                     link_state_ = Link::Connected;
                     broker_state_.clear();
                     in_flight_.Clear();
-                    if (admin_request_) link_.Write(admin_request_, Remaining());
+                    if (admin_request_) {
+                        link_.AllowForeground();
+                        link_.Write(admin_request_, Remaining());
+                    }
                     admin_request_ = nullptr;
                     break;
                 case BrokerLink::Item::Connecting:

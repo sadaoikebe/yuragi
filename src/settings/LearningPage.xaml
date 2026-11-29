@@ -1,0 +1,59 @@
+<UserControl x:Class="Yuragi.Settings.LearningPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Yuragi.Settings">
+    <Grid Padding="24,16" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBox x:Name="Query" PlaceholderText="読みか変換で検索" Width="240" TextChanged="OnQuery"/>
+            <Button Content="忘れる">
+                <Button.Flyout>
+                    <Flyout x:Name="Confirm">
+                        <Button Content="選んだ変換の学習を忘れる" Click="OnForget"/>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+            <DropDownButton Content="単語登録" ToolTipService.ToolTip="選んだ変換を、品詞を選んで単語登録します。学習履歴を消しても残ります。">
+                <DropDownButton.Flyout>
+                    <MenuFlyout x:Name="PosMenu"/>
+                </DropDownButton.Flyout>
+            </DropDownButton>
+        </StackPanel>
+        <Grid Grid.Row="1" Padding="16,0,12,0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="160"/>
+                <ColumnDefinition Width="120"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="読み" Style="{StaticResource Heading}"/>
+            <TextBlock Grid.Column="1" Text="変換" Style="{StaticResource Heading}"/>
+            <TextBlock Grid.Column="2" Text="最後の確定" Style="{StaticResource Heading}"/>
+            <TextBlock Grid.Column="3" Text="単語として覚えた" Style="{StaticResource Heading}"/>
+        </Grid>
+        <ListView x:Name="List" Grid.Row="2" ItemContainerStyle="{StaticResource Row}">
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="local:Learned">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*"/>
+                            <ColumnDefinition Width="2*"/>
+                            <ColumnDefinition Width="160"/>
+                            <ColumnDefinition Width="120"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{x:Bind Reading}"/>
+                        <TextBlock Grid.Column="1" Text="{x:Bind Surface}"/>
+                        <TextBlock Grid.Column="2" Text="{x:Bind When}"/>
+                        <TextBlock Grid.Column="3" Text="{x:Bind Mark}"/>
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        <TextBlock x:Name="Counts" Grid.Row="3" Style="{StaticResource Heading}"/>
+    </Grid>
+</UserControl>

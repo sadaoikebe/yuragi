@@ -52,7 +52,7 @@
 |---|---|
 | 入力方式の切り替え一覧（TSF のプロファイル） | `src/tip/yuragi_tip.rc` で DLL に `IDI_YURAGI` として入れ、`RegisterProfile` に DLL のパスと `-IDI_YURAGI` を渡す。反映は登録し直したとき |
 | `yuragi-broker.exe` のアイコン | `src/broker/broker.rc` に `IDI_YURAGI` として入れる |
-| 設定ウィンドウ（ゆらぎ 設定）の窓アイコン | `yuragi/ime/admin_ui.py` が `iconbitmap(default=...)` で読む。インストール先はソースの木をそのまま展開したものなので、同じ相対位置にある |
+| 設定ウィンドウ（ゆらぎ 設定）の exe と窓のアイコン | `src/settings/yuragi-settings.csproj` が exe に入れ、exe の横にも置く。窓はその `yuragi.ico` を付ける |
 
 ## 形を変えたいとき
 

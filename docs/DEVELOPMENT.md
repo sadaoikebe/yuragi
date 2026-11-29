@@ -55,6 +55,8 @@ winget install --id Microsoft.VisualStudio.BuildTools -e --accept-package-agreem
 
 `dev-build.ps1` は `vswhere` で最新の Build Tools を探し、開発者環境を自分で読み込む。
 
+設定ウィンドウのビルドに .NET SDK 10（`winget install Microsoft.DotNet.SDK.10`）。
+
 利用者の権限で入れるもの: Python 3.13（64 ビット）。CMake と Ninja は Build Tools の CMake コンポーネントに入っている
 （無ければ `python -m pip install cmake ninja`）。エンジンを開発用に動かすなら、
 `packaging/requirements.txt` の torch と依存も（CPU 版で足りる:
@@ -85,11 +87,11 @@ powershell -ExecutionPolicy Bypass -File .\src\tip\dev-register.ps1   # タグ d
 - TSF を通さずにセッションを試す窓: `python -m yuragi.ime.host_win32`。
   通常起動では製品と同じ `~/.yuragi-ime/learning.jsonl` を読み、候補の選択を確定すると履歴に追記します。
   個人辞書は読み込みません。`--record` では打鍵を指定のファイルに記録します。
-- 設定ウィンドウ: `python -m yuragi.ime.admin_ui`（tkinter、標準ライブラリだけ）。ロジックは tkinter に
-  依存しない `AdminModel`（試験は `tests/test_admin_ui.py`）にあり、画面は薄い殻。画面の文言はすべて日本語
-  （`admin_ui.SETTINGS` などの表）。DPI 対応を申告する。`--runtime-dir` で置き場所を変えられる。
-  macOS の窓は SwiftUI（`src/mac/settings/`）で、同じ `AdminModel` を `python -m yuragi.ime.admin_service`
-  （1 行 1 JSON、試験は `tests/test_admin_service.py`）越しに使う。
+- 設定ウィンドウ: 処理は `AdminModel`（`yuragi/ime/admin_ui.py`、試験は `tests/test_admin_ui.py`）にあり、窓は
+  `python -m yuragi.ime.admin_service`（1 行 1 JSON、試験は `tests/test_admin_service.py`）越しに使う。画面の文言は
+  すべて Python が返す日本語で、窓は並べるだけ。Windows の窓は C# の WinUI 3（`src/settings/`。`App.xaml.cs` が 1 枚だけ開く処理、
+  `MainWindow` が左の一覧と結果の表示、`Service.cs` が Python とのやり取り、`*Page` が各画面）、macOS の窓は SwiftUI（`src/mac/settings/`）。
+  Windows の窓だけを開く: `dist\settings\yuragi-settings.exe <engine.json>`。
 
 - キー入力（TSF に届くキー、Alt、PreservedKey、US 配列の読み替え）の前提は [keybind/windows.md](keybind/windows.md)。
   その前提は、ゆらぎとは別の確認用の TIP と `checks.py` で実機で確かめる。MS-IME の動きを見る道具も同じ所にある（`tools/keyprobe/README.md`）。

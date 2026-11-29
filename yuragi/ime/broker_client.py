@@ -62,38 +62,43 @@ def pipe_address() -> str:
 class _Connection:
     def __init__(self, address: str, timeout: float):
         import _winapi
-        import msvcrt
+        self.api = _winapi
         self.timeout = timeout
-        self.file = open(address, "r+b", buffering=0)  # FileNotFoundError: no broker
-        self.handle = msvcrt.get_osfhandle(self.file.fileno())
-        self.peek = _winapi.PeekNamedPipe
+        # Overlapped, so that a read can be waited for with a time limit. OSError: no broker.
+        self.handle = _winapi.CreateFile(address, _winapi.GENERIC_READ | _winapi.GENERIC_WRITE, 0,
+                                         _winapi.NULL, _winapi.OPEN_EXISTING,
+                                         _winapi.FILE_FLAG_OVERLAPPED, _winapi.NULL)
         self.buffer = b""
 
     def send(self, msg: dict) -> None:
-        self.file.write((json.dumps(msg) + "\n").encode("utf-8"))
+        pending, _ = self.api.WriteFile(self.handle, (json.dumps(msg) + "\n").encode("utf-8"),
+                                        overlapped=True)
+        pending.GetOverlappedResult(True)
 
     def read_line(self, seq: int | None = None) -> dict | None:
         """Read one reply within the timeout, skipping events when waiting for a seq."""
         deadline = time.monotonic() + self.timeout
-        while time.monotonic() < deadline:
+        while True:
             if b"\n" in self.buffer:
                 line, self.buffer = self.buffer.split(b"\n", 1)
                 reply = json.loads(line)
                 if isinstance(reply, dict) and (seq is None or reply.get("seq") == seq):
                     return reply
                 continue
-            available, _ = self.peek(self.handle)
-            if available:
-                chunk = self.file.read(min(4096, available))
-                if not chunk:
-                    return None
-                self.buffer += chunk
-            else:
-                time.sleep(0.005)
-        return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            pending, _ = self.api.ReadFile(self.handle, 4096, overlapped=True)
+            if self.api.WaitForSingleObject(pending.event, int(remaining * 1000)) != self.api.WAIT_OBJECT_0:
+                pending.cancel()
+            try:
+                pending.GetOverlappedResult(True)
+            except OSError:  # cancelled at the time limit, or the broker went away
+                return None
+            self.buffer += pending.getbuffer() or b""
 
     def close(self) -> None:
-        self.file.close()
+        self.api.CloseHandle(self.handle)
 
 
 class _SocketConnection:

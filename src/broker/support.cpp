@@ -64,13 +64,12 @@ bool ReadEngineConfig(const fs::path& path, EngineConfig& config, std::string& e
         error = "engine.json is not a JSON object";
         return false;
     }
+    config.file = path;
     config.python = v.Get("python").text;
-    config.pythonw = v.Get("pythonw").text;
     config.app = v.Get("app").text;
+    config.settings = v.Get("settings").text;
     config.args.clear();
     for (const auto& a : v.Get("args").array) config.args.push_back(a.text);
-    config.admin_args.clear();
-    for (const auto& a : v.Get("admin_args").array) config.admin_args.push_back(a.text);
     if (config.python.empty() || config.app.empty() || config.args.empty()) {
         error = "engine.json lacks python, app or args";
         return false;

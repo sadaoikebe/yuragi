@@ -173,8 +173,7 @@ class BrokerCase(unittest.TestCase):
 
     def write_engine_json(self, args, app=None, python=sys.executable):
         self.engine_json.write_text(json.dumps({
-            "python": python, "pythonw": python,
-            "app": str(app or self.dir), "args": args, "admin_args": []}), encoding="utf-8")
+            "python": python, "app": str(app or self.dir), "args": args}), encoding="utf-8")
 
     def start(self) -> subprocess.Popen:
         argv = [str(broker_binary()), "--data-dir", str(self.data), "--pipe", self.address,

@@ -1,31 +1,18 @@
-"""The management window's logic, without tkinter or a display."""
+"""The settings window's work (AdminModel) and its line to the broker."""
 from __future__ import annotations
 
 from contextlib import redirect_stderr
 import io
 import json
+import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from yuragi.ime import admin_ui, broker_client, config, personal
-from yuragi.ime.admin_ui import SETTINGS, AdminModel
-from yuragi.chord.keys import Chord
-from yuragi.ime.bunsetsu import Candidate
-from yuragi.ime.learning import LearningStore
-from yuragi.ime.personal import read_words
-from yuragi.lattice.mozc_dict import Entry, MozcLex
-from tests import support  # noqa: F401 (Mozc の品詞名)
-
-POS = 2000
-
-
-def small_lex():
-    return MozcLex({"かた": [Entry("肩", "かた", 1851, 1851, 3000)]},
-                   {"か", "かた"}, [0] * (POS * POS), POS)
+from yuragi.ime import broker_client, config
+from yuragi.ime.admin_ui import AdminModel
 
 
 class Base(unittest.TestCase):
@@ -45,30 +32,20 @@ class Base(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.model = AdminModel(runtime_dir=self.dir)
 
-    def learn(self):
-        self.learning.touch()
-        store = LearningStore(self.learning)
-        store.confirm([Candidate("ヌエ", "ぬえ", 0, 1, 1, "kana")], small_lex())
-        store.confirm([Candidate("肩", "かた", 0, 1851, 1851, word_cost=3000)],
-                      small_lex())
-
 
 class SettingsTest(Base):
     def test_saving_one_setting_keeps_what_another_version_wrote(self):
         self.config.write_text('{"learning": "off", "a_later_setting": "x"}', encoding="utf-8")
         self.assertTrue(self.model.set_setting("lm_rescore", "使わない").ok)
-        self.assertTrue(self.model.reset_setting("learning").ok)
         self.assertEqual(json.loads(self.config.read_text(encoding="utf-8")),
-                         {"a_later_setting": "x", "lm_rescore": False})
+                         {"learning": "off", "a_later_setting": "x", "lm_rescore": False})
 
     def test_a_broken_config_file_is_not_used_and_not_overwritten(self):
         self.config.write_text('{"learning":', encoding="utf-8")
         with redirect_stderr(io.StringIO()):
             self.assertEqual(config.load(self.config), config.DEFAULTS)
         self.assertFalse(self.model.set_setting("lm_rescore", "使わない").ok)
-        self.assertFalse(self.model.reset_setting("learning").ok)
         self.assertEqual(self.config.read_text(encoding="utf-8"), '{"learning":')
-
 
 
 class ModelTest(Base):
@@ -78,8 +55,6 @@ class ModelTest(Base):
         self.assertFalse(m.add_word("おやゆび", "親指", "名詞", "多め").ok)
         self.assertFalse(self.personal.exists())
         self.assertFalse(m.restart_engine().ok)  # no broker
-        self.assertTrue(m.reset_setting("learning").ok)  # already the default: not an error,
-        self.assertFalse(self.config.exists())              # and nothing to write
         with mock.patch.object(broker_client, "reload_keymap",
                                return_value={"keymap_reload": "failed", "reason": "壊れた行"}):
             self.assertFalse(m.save_keys(m.key_settings()).ok)
@@ -126,102 +101,36 @@ class SocketClientTest(unittest.TestCase):
         self.assertEqual([request["op"] for request in got], ["hello", "reload_keymap"])
 
 
-@unittest.skipUnless(sys.platform == "win32", "uses Windows named objects")
-class ActivationTest(unittest.TestCase):
-    def test_open_during_startup_signals_existing_instance(self):
+@unittest.skipUnless(sys.platform == "win32", "named pipe")
+class PipeClientTest(unittest.TestCase):
+    """The Windows line (broker_client._Connection) against a small server."""
+
+    def serve(self, lines):
         import _winapi
+        import threading
+        address = rf"\\.\pipe\yuragi-test-{os.getpid()}-{id(self)}"
+        pipe = _winapi.CreateNamedPipe(address, _winapi.PIPE_ACCESS_DUPLEX, 0, 1, 4096, 4096, 0, 0)
+        self.addCleanup(_winapi.CloseHandle, pipe)
 
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "config.json"
-            with admin_ui._windows_activation(path) as event:
-                self.assertIsNotNone(event)
-                self.assertEqual(_winapi.WaitForSingleObject(event, 0), _winapi.WAIT_TIMEOUT)
-                # The owner has no Tk window yet. A second entry point must only signal it.
-                command = ("from yuragi.ime import admin_ui\n"
-                           "admin_ui._run_window = lambda *args: 1\n"
-                           "raise SystemExit(admin_ui.main())")
-                subprocess.run([sys.executable, "-c", command, "--runtime-dir", directory],
-                               check=True, timeout=10)
-                self.assertEqual(_winapi.WaitForSingleObject(event, 0), _winapi.WAIT_OBJECT_0)
-            with admin_ui._windows_activation(path) as event:
-                self.assertIsNotNone(event)
+        def run():
+            _winapi.ConnectNamedPipe(pipe)
+            _winapi.ReadFile(pipe, 4096)  # hello
+            for line in lines:
+                _winapi.WriteFile(pipe, (json.dumps(line) + "\n").encode())
 
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        return address
 
-class FakeVar:
-    def __init__(self, value=""):
-        self.value = value
+    def test_status_is_the_hello_reply(self):
+        address = self.serve([{"proto": 1, "state": "ready", "warnings": ["lm"]}])
+        self.assertEqual(broker_client.status(address), {"state": "ready", "warnings": ["lm"]})
 
-    def get(self):
-        return self.value
-
-    def set(self, value):
-        self.value = value
-
-
-class WidgetLayerTest(Base):
-    """AdminWindow against a stand-in tkinter: the window builds, and the word,
-    learning and setting handlers reach their files. Of the key tab
-    (keymap_ui.py), only KeyTab.__init__ runs; the status tab is not checked."""
-
-    def window(self):
-        tk = mock.MagicMock(StringVar=FakeVar)
-        modules = {"tkinter": tk, "tkinter.ttk": tk.ttk, "tkinter.messagebox": tk.messagebox,
-                   "tkinter.font": tk.font}
-        patcher = mock.patch.dict(sys.modules, modules)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        tk.messagebox.askyesno.return_value = True
-        tk.font.nametofont.return_value.metrics.return_value = 16
-        tk.ttk.Treeview.side_effect = lambda *a, **k: mock.MagicMock()  # one per table
-        root = mock.MagicMock()
-        root.winfo_fpixels.return_value = 144.0  # a 150 % monitor
-        w = admin_ui.AdminWindow(root, self.model)
-        self.assertEqual(w.px(100), 150)
-        return w
-
-    @staticmethod
-    def select(w, tree, values):
-        w._fill(tree, [("other", "row"), values])
-        tree.selection.return_value = ("1",)
-
-    def test_handlers_reach_the_files(self):
-        self.learn()
-        w = self.window()
-        w.w_reading.set("おやゆび")
-        w.w_surface.set("親指")
-        w._add_word()
-        self.assertEqual([x.surface for x in read_words(self.personal)], ["親指"])
-        self.assertEqual(w.w_reading.get(), "")  # cleared after success
-        self.select(w, w.words_tree, ("おやゆび", "親指", "名詞", "2600"))
-        w._remove_word()
-        self.assertEqual(read_words(self.personal), [])
-        self.select(w, w.learning_tree, ("ぬえ", "ヌエ", "1", "", "○"))
-        w.l_pos.set("人名")
-        w._promote()
-        self.assertEqual([(x.surface, x.pos) for x in read_words(self.personal)], [("ヌエ", "人名")])
-        w._forget()
-        self.assertEqual([p.surface for p in self.model.learned()], ["肩"])
-        w.settings_tree.selection.return_value = (str(list(SETTINGS).index("prediction")),)
-        w._pick_setting()
-        self.assertEqual(w.s_help.get(), SETTINGS["prediction"].help)  # whole, not cut by the column
-        w.s_value.set("使わない")
-        w._save_setting()
-        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["prediction"], "off")
-        self.assertIn("再起動", w.message.get())
-        w._reset_setting()
-        self.assertNotIn("prediction", json.loads(self.config.read_text(encoding="utf-8")))
-        w._tab_changed()
-        self.assertEqual(w.message.get(), "")  # a message stays with its tab
-        # A handler that raises (the file cannot be written) says so in the window.
-        with mock.patch.object(personal, "add_word", side_effect=PermissionError("読み取り専用")):
-            w.w_reading.set("おやゆび")
-            w.w_surface.set("親指")
-            try:
-                w._add_word()
-            except PermissionError as exc:
-                w.root.report_callback_exception(PermissionError, exc, None)
-        self.assertIn("読み取り専用", w.message.get())
-        w._refresh_status()
+    def test_a_broker_that_does_not_answer_is_given_up_at_the_time_limit(self):
+        address = self.serve([])
+        self.assertIsNone(broker_client.status(address, timeout=0.1))
+        self.assertIsNone(broker_client.status(address + "-none"))
 
 
 if __name__ == "__main__":

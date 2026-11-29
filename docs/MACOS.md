@@ -57,7 +57,7 @@ yuragi/             OS に依る箇所だけ分ける（下の表）
 | `yuragi/ime/keyboard_setting.py` | `kbd101`／`kbd106` の判定 | 使わない（§5） |
 | `yuragi/ime/power.py` | 電源の状態 | 足さない。電池のときに GPU を避ける規則は CUDA だけのもの |
 | `yuragi/ime/learning.py` | ファイルのロック | 変えない。Windows 以外では POSIX のロックを使う |
-| `yuragi/ime/admin_ui.py` | 窓（tkinter）と、窓まわりの Windows の呼び出し | 処理（`AdminModel`）だけを使う。窓は SwiftUI（§4.5） |
+| `yuragi/ime/admin_ui.py` | 設定ウィンドウの処理（`AdminModel`） | そのまま使う。窓は SwiftUI（§4.5） |
 | `yuragi/ime/zenz.py`・`server.py` | LM の装置の候補 | MPS が候補に入っている（§4.4） |
 | `yuragi/ime/host_win32.py` | 試験用の窓 | 対象外 |
 
@@ -108,7 +108,7 @@ macOS の入力プログラムは、アプリの中ではなく、利用者ご�
 | ブローカー（プロセスの見張り、配る） | 入力プログラムの中の見張り役。判断は `broker_core` を使う |
 | 名前付きパイプ（TIP とブローカー） | 要らない。設定ウィンドウ用に Unix ドメインソケットを 1 本だけ持つ |
 | エンジン（Python、標準入出力） | 同じ。通信も同じ（1 行 1 JSON）。子プロセスの起動は 40 ミリ秒、往復は 0.05 ミリ秒〔実機〕 |
-| 設定ウィンドウ（tkinter） | SwiftUI の窓。処理は同じ Python（§4.5） |
+| 設定ウィンドウ（WinUI 3） | SwiftUI の窓。処理は同じ Python（§4.5） |
 
 DESIGN「守ること」の 7 項目は、macOS 版でもそのまま守る。
 

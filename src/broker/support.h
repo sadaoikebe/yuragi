@@ -67,13 +67,16 @@ std::string Timestamp();  // local time, ISO 8601 with milliseconds
 void RecordStop(const fs::path& logs, Stop reason);
 
 // engine.json (DESIGN「置き場所」): written by the installer next to the version.
-//  {"python":"<abs python.exe>", "pythonw":"<abs pythonw.exe>",
+//  {"python":"<abs python.exe>",
 //   "app":"<abs app dir: the engine's working directory>",
 //   "args":["-c","<bootstrap>","yuragi.engine", ...],
-//   "admin_args":["-c","<bootstrap>","yuragi.ime.admin_ui"]}
+//   "settings":"<abs yuragi-settings.exe>",
+//   "admin_args":["-c","<bootstrap>","yuragi.ime.admin_service"]}
+// The settings window is given this file and reads admin_args itself.
 struct EngineConfig {
-    std::string python, pythonw, app;  // UTF-8
-    std::vector<std::string> args, admin_args;
+    fs::path file;  // where it was read from
+    std::string python, app, settings;  // UTF-8
+    std::vector<std::string> args;
 };
 bool ReadEngineConfig(const fs::path& path, EngineConfig& config, std::string& error);
 

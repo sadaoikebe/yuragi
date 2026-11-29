@@ -84,13 +84,3 @@ def set_setting(path: Path, key: str, value) -> None:
     raw = _object(path)
     raw[key] = value
     write_json(path, raw)
-
-
-def unset_setting(path: Path, key: str) -> bool:
-    """Drop a setting from the file (back to the default)."""
-    raw = _object(path)
-    if key not in raw:
-        return False
-    del raw[key]
-    write_json(path, raw)
-    return True

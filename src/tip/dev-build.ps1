@@ -1,10 +1,10 @@
-﻿# 開発用: TIP とブローカーのビルドと試験だけ (DESIGN「開発時」)。リリースのワークフローもこれを使う。
+﻿# 開発用: TIP・ブローカー・設定ウィンドウのビルドと試験だけ (DESIGN「開発時」)。リリースのワークフローもこれを使う。
 # 管理者権限は要らない。登録は dev-register.ps1 で別に行う。
 #
 #   powershell -ExecutionPolicy Bypass -File .\src\tip\dev-build.ps1 [-Tag dev]
 #
-# 出力: dist\yuragi_tip.dll・dist\yuragi_tip32.dll (32 ビットのアプリ用) と dist\yuragi-broker.exe
-# (Release、タグを埋め込む)。
+# 出力: dist\yuragi_tip.dll・dist\yuragi_tip32.dll (32 ビットのアプリ用)・dist\yuragi-broker.exe
+# (Release、タグを埋め込む) と dist\settings\ (設定ウィンドウ)。
 param([string]$Tag = "dev")
 $ErrorActionPreference = 'Stop'
 $Repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -53,6 +53,10 @@ function Build([string]$part, [string]$buildName) {
 if (-not $env:LIB) { Use-DevEnvironment 'vcvars64.bat' }
 Build 'tip' 'tip-release'
 Build 'broker' 'broker-release'
+# 設定ウィンドウ (WinUI 3、.NET SDK が要る)。exe と、その横に置くものが dist\settings\ に出る。
+& dotnet publish (Join-Path $Repo 'src\settings') -c Release `
+    -o (Join-Path $Repo 'dist\settings') --artifacts-path (Join-Path $Repo 'build\settings')
+if ($LASTEXITCODE -ne 0) { throw '設定ウィンドウのビルドに失敗しました。' }
 # 32 ビットのアプリが読み込む TIP (DESIGN「32 ビットのアプリ」)。最後に x86 の環境へ切り替える。
 Use-DevEnvironment 'vcvars32.bat'
 Build 'tip' 'tip32-release'

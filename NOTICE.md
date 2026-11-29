@@ -6,9 +6,9 @@ runtime and its packages, the language model) are under their own terms.
 Those terms do **not** relicense the IME source. They apply to the named
 items only. None of them is stored in this repository, and all but one
 are not attached to a release: `setup.ps1` downloads each one on the
-user's PC from the source named below. The one exception is the tkinter
-files for the settings window ("Python tkinter files" below), which the
-release attaches as `python-<version>-tkinter-amd64.zip`.
+user's PC from the source named below. The one exception is the settings
+window's runtime ("Settings window runtime" below), which the release
+attaches inside `yuragi-settings.zip`.
 
 One thing that is stored in this repository (and so is in the release's
 source zip) is also not MIT: Mozc's symbol data (`data/symbol.tsv`, under
@@ -186,24 +186,17 @@ The Python embeddable package carries its own `LICENSE.txt` (the PSF
 License Agreement and the licenses of the software incorporated into
 Python); it stays at the top of the runtime folder.
 
-### Python tkinter files (attached to the release)
+### Settings window runtime (attached to the release)
 
-The embeddable package has no tkinter, which the settings window needs.
-The release workflow copies these files, unmodified, from the regular
-Python of the same version (3.13.7, 64-bit, installed on the build runner
-by `actions/setup-python`) into the release asset
-`python-3.13.7-tkinter-amd64.zip`. `setup.ps1` unpacks it into the runtime
-folder.
+The settings window on Windows (`src/settings`) is published with what it
+runs on beside its exe, and the release workflow attaches that folder as
+`yuragi-settings.zip`. The files come, unmodified, from these NuGet packages
+(restored on the build runner):
 
 | Files | Component | License |
 | --- | --- | --- |
-| `_tkinter.pyd`, `Lib\tkinter\` | Python's tkinter | PSF License Agreement (the runtime's `LICENSE.txt`) |
-| `tcl86t.dll`, `tk86t.dll`, `tcl\` | Tcl/Tk 8.6 | Tcl/Tk license (BSD-style); Tk's copy is `tcl\tk8.6\license.terms` |
-| `zlib1.dll` (when the Python build has it) | zlib | zlib License |
-
-The regular Python does not ship Tcl's own `license.terms`, so the asset
-does not have it either. Its text (and Tk's) is in the runtime's
-`LICENSE.txt`, which comes with the embeddable package.
+| `Microsoft.UI.Xaml*`, `Microsoft.WindowsAppRuntime*` and the other Windows App SDK files | Windows App SDK 2.7.0 (WinUI 3) | Microsoft Software License Terms, Microsoft Windows App SDK (`license.txt` in the package `Microsoft.WindowsAppSDK.WinUI`); section 3 permits distributing the files the package places with an application |
+| `coreclr.dll`, `System.*.dll` and the other .NET files | .NET 10 runtime | MIT (`LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT` in the package `Microsoft.NETCore.App.Runtime.win-x64`) |
 
 On macOS the runtime is a relocatable CPython 3.13.18 build from
 https://github.com/astral-sh/python-build-standalone (release 20261124; the PSF

@@ -1,11 +1,10 @@
-"""The management window's work for a window that is not Python (macOS: src/mac/settings).
+"""The settings window's work, for the windows (Windows: src/settings, macOS: src/mac/settings).
 
   python -m yuragi.ime.admin_service [--runtime-dir DIR] [--dict-dir DIR]
 
 One JSON object per line on stdin ({"op": ..., ...}), one reply per line on stdout.
 The work is AdminModel's (admin_ui), on the same files; the key editor's rules are
-keymap's, as in keymap_ui. Everything shown comes from here in Japanese: the window
-only lays it out.
+keymap's. Everything shown comes from here in Japanese: the window only lays it out.
 
 A change replies {"ok", "message"}; the window then asks for what it shows again.
 """
@@ -18,15 +17,34 @@ import sys
 
 from yuragi.chord.keys import Chord, modifier_bits
 from . import broker_client, keymap, personal
-from .admin_ui import RESTART_NOTE, SETTINGS, AdminModel, Outcome
+from .admin_ui import SETTINGS, AdminModel, Outcome
 from .commands import COMMANDS
 from .keyboard_setting import system_keyboard
-from .keymap_ui import PHASES, KeyTab
 
 # The settings of keyboards the input program does not tell apart yet (docs/MACOS.md §8).
 UNUSED = {"keyboard", "space_thumb"} if sys.platform == "darwin" else set()
 FOLLOW_PRESET = "プリセットに従う"
 REMOVE = "割り当てを外す"
+PHASES = {
+    "global": "常時", "empty": "入力なし", "composing": "入力中", "converting": "変換中",
+    "selecting": "候補選択中", "resizing": "文節長変更中", "predicting": "予測の候補",
+    "editing": "文節内入力",
+}
+
+
+def cell(rows, phase, chord) -> str:
+    """What a key does in a phase, as the table shows it."""
+    current = phase
+    while current:
+        command_id = rows.get((current, chord))
+        if command_id is not None:
+            command = COMMANDS[command_id]
+            if keymap.implemented(command):
+                return command.label if current == phase else command.label + "（継承）"
+            if current == phase:
+                return command.label + "（未実装）"
+        current = keymap.PARENT.get(current)
+    return "–"
 
 
 class KeyEditor:
@@ -66,7 +84,7 @@ class KeyEditor:
             "name": settings.custom_name,
             "notes": ([settings.error] if settings.error else []) + settings.notes,
             "phases": list(PHASES.values()),
-            "rows": [{"key": name, "cells": [KeyTab._cell(rows, phase, key) for phase in PHASES]}
+            "rows": [{"key": name, "cells": [cell(rows, phase, key) for phase in PHASES]}
                      for name, key in self.chords.items()],
             "dirty": self.dirty,
         }
@@ -105,7 +123,7 @@ class KeyEditor:
                 command = active[phase, chord]
                 picked = REMOVE if command is None else COMMANDS[command].label
             phases.append({"id": phase, "label": label, "allowed": allowed, "picked": picked,
-                           "now": KeyTab._cell(rows, phase, chord),
+                           "now": cell(rows, phase, chord),
                            "choices": [FOLLOW_PRESET, REMOVE, *self._choices(phase, chord)]
                            if allowed else []})
         return {"key": key, "phases": phases}
@@ -193,10 +211,9 @@ class Service:
         outcome = self.model.set_setting(name, value)
         if not outcome.ok:
             return outcome
-        message = outcome.message.removesuffix(RESTART_NOTE)
         if self.model.restart_engine().ok:
-            return Outcome(True, message)
-        return Outcome(True, message + "変換エンジンが次に起動したときに反映されます。")
+            return outcome
+        return Outcome(True, outcome.message + "変換エンジンが次に起動したときに反映されます。")
 
     def handle(self, msg: dict):
         m, keys, op = self.model, self.keys, msg.get("op")
@@ -235,7 +252,7 @@ class Service:
         return Outcome(False, f"知らない操作です: {op}")
 
     def reply(self, line: str) -> dict:
-        """One request's answer. Whatever goes wrong is said in the window, as AdminWindow does."""
+        """One request's answer. Whatever goes wrong is said in the window."""
         try:
             answer = self.handle(json.loads(line))
         except Exception as exc:  # a file that cannot be written, a request without its field

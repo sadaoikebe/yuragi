@@ -2,7 +2,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File setup.ps1 [-Yes] [-Cpu]
 #
-# -AssetDir: リリースのアセット (DLL 2 つ・ブローカー・ソース zip・tkinter) を GitHub からではなく
+# -AssetDir: リリースのアセット (DLL 2 つ・ブローカー・設定ウィンドウ・ソース zip) を GitHub からではなく
 #   このフォルダから取る (公開前の版を実機で試すため)。
 # -Cpu: NVIDIA の GPU があっても CPU 版の PyTorch を使う (GPU のドライバが不安定な PC など)。
 #
@@ -155,7 +155,7 @@ if ($Cpu) {
 $TorchIndex = "https://download.pytorch.org/whl/$TorchVariant"
 Say ""
 Say "次のものをダウンロードします (取得済みのものは省略):"
-Say "  ゆらぎ本体・TIP・ブローカー・tkinter (GitHub Releases、約 35MB)"
+Say "  ゆらぎ本体・TIP・ブローカー・設定ウィンドウ (GitHub Releases、約 70MB)"
 Say "  Python $EmbedPythonVersion (python.org、約 30MB)"
 if ($TorchVariant -eq "cpu") {
     Say "  PyTorch CPU 版 (download.pytorch.org、約 200MB)"
@@ -191,11 +191,12 @@ function Invoke-App([string]$python, [string]$app, [string[]]$moduleAndArgs) {
 function Write-EngineJson([string]$path, [string]$app, [string[]]$extra) {
     $engine = [ordered]@{
         python = $script:Python
-        pythonw = (Join-Path (Split-Path $script:Python) "pythonw.exe")
         app = $app
         args = @("-c", $Boot, "yuragi.engine", "--dict-dir", $script:Dict,
                  "--cache-dir", $script:Cache) + $script:ModelArgs + $extra
-        admin_args = @("-c", $Boot, "yuragi.ime.admin_ui", "--dict-dir", $script:Dict)
+        # 設定ウィンドウ (app の隣の settings) と、それが起動する Python の引数。
+        settings = (Join-Path (Split-Path $app) "settings\yuragi-settings.exe")
+        admin_args = @("-c", $Boot, "yuragi.ime.admin_service", "--dict-dir", $script:Dict)
     }
     [IO.File]::WriteAllText($path, ($engine | ConvertTo-Json -Depth 4), $Utf8NoBom)
 }
@@ -219,6 +220,10 @@ Get-Asset "$baseUrl/yuragi_tip32.dll" $dll32Path
 Get-Asset "$baseUrl/yuragi-broker.exe" $brokerPath
 $StageApp = Join-Path $Stage "app"
 Expand-Archive -LiteralPath $sourceZip -DestinationPath $StageApp
+$settingsZip = Join-Path $Download "yuragi-settings.zip"
+Get-Asset "$baseUrl/yuragi-settings.zip" $settingsZip
+Expand-Archive -LiteralPath $settingsZip -DestinationPath (Join-Path $Stage "settings")
+Remove-Item -LiteralPath $settingsZip
 
 # 同梱ランタイム: Python の版・PyTorch の種類・ロックファイル (torch と依存の版とハッシュ) で名前が決まる。
 # 中身が同じなら共有する。
@@ -235,10 +240,6 @@ New-Shared $Runtime {
         Fail "SHA-256 不一致: python-$EmbedPythonVersion-embed-amd64.zip"
     }
     Expand-Archive -LiteralPath $embedZip -DestinationPath $dir
-    # 埋め込み版に無い tkinter 一式 (_tkinter.pyd と Tcl/Tk の DLL は直下、tcl\、Lib\tkinter\)。
-    $tkZip = Join-Path $Download "python-tkinter.zip"
-    Get-Asset "$baseUrl/python-$EmbedPythonVersion-tkinter-amd64.zip" $tkZip
-    Expand-Archive -LiteralPath $tkZip -DestinationPath $dir
     $pth = Get-ChildItem -LiteralPath $dir -Filter "python*._pth" | Select-Object -First 1 -ExpandProperty FullName
     @(("python" + $EmbedPythonVersion.Substring(0, 4).Replace(".", "") + ".zip"), ".", "Lib", "Lib\site-packages", "import site") |
         Set-Content -LiteralPath $pth -Encoding ASCII

@@ -1,41 +1,25 @@
-"""The management window: word registration, learning, settings, keys, status.
+"""What the settings window does: word registration, learning, settings, keys, status.
 
-  python -m yuragi.ime.admin_ui [--runtime-dir DIR] [--dict-dir DIR]
-
---dict-dir is the dictionary the engine was given (the installer's shared copy).
-
-A thin shell over personal, learning_admin and config, on the same files the
-engine uses. AdminModel holds everything the
-window does and imports no tkinter, so it is tested without a display;
-AdminWindow only lays out widgets and forwards to it.
+A thin shell over personal, learning_admin and config, on the same files the engine uses.
+The windows (Windows: src/settings, macOS: src/mac/settings) reach it through admin_service.
 
 Everything the window shows is Japanese: setting names, values, descriptions,
 status and messages come from the tables here.
 
 Word and learning changes reach a running engine at its next conversion or
-keystroke; settings are read when the engine starts (状態タブ: 変換エンジンを再起動).
+keystroke; settings are read when the engine starts.
 """
 from __future__ import annotations
 
-import argparse
 import contextlib
 from dataclasses import dataclass
 from datetime import datetime
-import hashlib
 import io
-import os
 from pathlib import Path
-import sys
 
 from . import broker_client, config, keymap, learning_admin, personal
-from .keymap_ui import KeyTab
 from .learning import LearningStore
 
-POS_NAMES = list(personal.POS_NAMES)
-RESTART_NOTE = "変換エンジンを再起動すると反映されます（「状態」タブ）。"
-# The product icon (assets/icon/THEME.md). The installed app is the source tree,
-# so the same relative place holds there too.
-ICON = Path(__file__).resolve().parents[2] / "assets" / "icon" / "yuragi.ico"
 
 
 @dataclass(frozen=True)
@@ -77,7 +61,7 @@ LEARNING_STATES = {"on": "学習中", "off": "使わない設定"}
 ENGINE_STATES = {"ready": "動作中", "starting": "起動中", "down": "停止中"}
 WARNINGS = {
     "lm": "言語モデルを使えません（辞書だけで変換しています）",
-    "keymap": "キー設定を読み込めませんでした（「キー」タブを確認してください）",
+    "keymap": "キー設定を読み込めませんでした（「キー」画面を確認してください）",
 }
 STOP_REASONS = {
     "exited": "変換エンジンが繰り返し止まった（理由は記録のフォルダの engine.log）",
@@ -145,12 +129,10 @@ class AdminModel:
         """The history read once: what one refresh of the window shows comes from it."""
         return LearningStore(self.learning_file) if self.learning_file.exists() else None
 
-    def learned(self, query: str = "", store: LearningStore | None = None
-                ) -> list[learning_admin.LearnedPair]:
+    def learned(self, store: LearningStore | None = None) -> list[learning_admin.LearnedPair]:
         if store is None and (store := self.learning_store()) is None:
             return []
-        query = query.strip()
-        return [p for p in learning_admin.pairs(store) if query in p.reading or query in p.surface]
+        return learning_admin.pairs(store)
 
     @staticmethod
     def learned_row(pair: learning_admin.LearnedPair) -> tuple[str, str, str, str]:
@@ -211,17 +193,7 @@ class AdminModel:
             config.set_setting(self.config_file, name, value)
         except ValueError:
             return Outcome(False, f"設定ファイル {self.config_file} が壊れているため保存できません")
-        return Outcome(True, f"「{text.label}」を「{shown.strip()}」にしました。{RESTART_NOTE}")
-
-    def reset_setting(self, name: str) -> Outcome:
-        label = SETTINGS[name].label
-        try:
-            removed = config.unset_setting(self.config_file, name)
-        except ValueError:
-            return Outcome(False, f"設定ファイル {self.config_file} が壊れているため保存できません")
-        if not removed:
-            return Outcome(True, f"「{label}」は既定値のままです")
-        return Outcome(True, f"「{label}」を既定値に戻しました。{RESTART_NOTE}")
+        return Outcome(True, f"「{text.label}」を「{shown.strip()}」にしました。")
 
     def key_settings(self) -> keymap.KeymapSettings:
         return keymap.load_keymap(self.runtime_dir, list_presets=True)
@@ -244,7 +216,7 @@ class AdminModel:
     # -- status ----------------------------------------------------------------
 
     def status_rows(self, store: LearningStore | None = None) -> list[tuple[str, str]]:
-        """What the 状態 tab shows (DESIGN「メニュー」), in Japanese."""
+        """What the status pane shows (DESIGN「メニュー」), in Japanese."""
         rows = []
         broker = broker_client.status()
         if broker is None:
@@ -286,429 +258,3 @@ class AdminModel:
             return Outcome(True, "変換エンジンを新しい設定で起動し直します")
         return Outcome(False, "ゆらぎの常駐プログラムが動いていません")
 
-
-def declare_dpi_aware() -> None:
-    """Tell Windows this process draws for the monitor's scale itself.
-
-    Without it the window is drawn at 96 dpi and stretched as a picture (blurred
-    on a scaled 4K monitor). Tk then reads the real dpi and sizes its fonts.
-    """
-    if sys.platform == "win32":
-        import ctypes
-        ctypes.OleDLL("shcore").SetProcessDpiAwareness(1)  # PROCESS_SYSTEM_DPI_AWARE
-
-
-def application_in_front() -> bool:
-    """Whether the foreground window belongs to this process (always, off Windows)."""
-    if sys.platform != "win32":
-        return True
-    import ctypes
-    from ctypes import wintypes
-    user32 = ctypes.WinDLL("user32")
-    user32.GetForegroundWindow.restype = wintypes.HWND
-    user32.GetForegroundWindow.argtypes = []
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    pid = wintypes.DWORD()
-    user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
-    return pid.value == os.getpid()
-
-
-def work_area(root, x: int, y: int) -> tuple[int, int, int, int]:
-    """Left, top, right, bottom of the monitor at (x, y) without the taskbar
-    (the screen, off Windows)."""
-    if sys.platform != "win32":
-        return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
-    import ctypes
-    from ctypes import wintypes
-
-    class MonitorInfo(ctypes.Structure):
-        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
-                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
-
-    user32 = ctypes.WinDLL("user32")
-    user32.MonitorFromPoint.restype = wintypes.HMONITOR
-    user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
-    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MonitorInfo)]
-    info = MonitorInfo(cbSize=ctypes.sizeof(MonitorInfo))
-    monitor = user32.MonitorFromPoint(wintypes.POINT(x, y), 2)  # MONITOR_DEFAULTTONEAREST
-    user32.GetMonitorInfoW(monitor, ctypes.byref(info))
-    work = info.rcWork
-    return work.left, work.top, work.right, work.bottom
-
-
-class AdminWindow:
-    """Widgets only: every button calls AdminModel and redraws from it."""
-
-    def __init__(self, root, model: AdminModel):
-        import tkinter as tk
-        from tkinter import ttk
-        self.tk, self.ttk, self.root, self.model = tk, ttk, root, model
-        self._rows = {}  # tree -> {item id: row as given}
-        self._setting_rows = {}  # settings tree item id -> SettingRow
-        self._comboboxes = []
-        # Pixel sizes below are at 96 dpi; the window is dpi aware (declare_dpi_aware).
-        self.scale = root.winfo_fpixels("1i") / 96
-        root.report_callback_exception = self._failed
-        root.title("ゆらぎ 設定")
-        if sys.platform == "win32":  # .ico is a Windows icon; Tk elsewhere keeps its own
-            root.iconbitmap(default=str(ICON))  # default: the dialogs get it too
-        root.geometry(f"{self.px(860)}x{self.px(540)}")
-        from tkinter import font
-        line = font.nametofont("TkDefaultFont").metrics("linespace")
-        ttk.Style(root).configure("Treeview", rowheight=int(line * 1.4))
-        notebook = ttk.Notebook(root)
-        notebook.pack(fill="both", expand=True, padx=self.px(6), pady=self.px(6))
-        self.message = tk.StringVar()
-        self.message_label = ttk.Label(root, textvariable=self.message, anchor="w")
-        self.message_label.pack(fill="x", padx=self.px(8), pady=(0, self.px(6)))
-        for title, build in (("単語登録", self._words_tab), ("学習", self._learning_tab),
-                             ("設定", self._settings_tab), ("キー", self._keys_tab),
-                             ("状態", self._status_tab)):
-            frame = ttk.Frame(notebook, padding=self.px(6))
-            build(frame)
-            notebook.add(frame, text=title)
-        self.notebook, self.status_frame = notebook, frame
-        notebook.bind("<<NotebookTabChanged>>", lambda e: self._tab_changed())
-        root.bind_class("ComboboxPopdown", "<Map>", lambda e: self._close_lists_when_left(),
-                        add="+")
-        self._keep_committed_text(root)
-        self.refresh()
-
-    def _keep_committed_text(self, root):
-        # Tk gets an IME's committed text as key events with the modifiers held then and a
-        # keysym from the character's low byte (え, U+3048, comes as "h"). Committed by a
-        # Ctrl key (Ctrl+Q while converting: commit and pass), it was ignored or ran
-        # TEntry's Ctrl+H, D or K. A real Ctrl+letter carries a control character or none.
-        root.bind_class("CommittedText", "<Control-Key>",
-                        "if {[string is print -strict %A] && ![string equal %A { }]} "
-                        "{ttk::entry::Insert %W %A; break}")
-        widgets = [root]
-        while widgets:
-            widget = widgets.pop()
-            widgets.extend(widget.winfo_children())
-            if widget.winfo_class() == "TEntry":
-                widget.bindtags(("CommittedText", *widget.bindtags()))
-
-    def px(self, pixels: int) -> int:
-        return round(pixels * self.scale)
-
-    def work_area(self, x: int, y: int) -> tuple[int, int, int, int]:
-        return work_area(self.root, x, y)
-
-    def _combobox(self, parent, variable, values, width):
-        box = self.ttk.Combobox(parent, textvariable=variable, values=values, state="readonly",
-                                width=width)
-        self._comboboxes.append(box)
-        return box
-
-    def _close_lists_when_left(self):
-        # An open Combobox list holds Tk's grab, and on Windows Tk then reports no
-        # FocusOut (nor Deactivate) when the user switches to another application:
-        # Tk's own "close on FocusOut" never runs and the list stays on screen over
-        # the other windows. While a list is open, watch the foreground window.
-        tcl = self.root.tk
-        posted = [box for box in self._comboboxes
-                  if tcl.call("winfo", "exists", f"{box}.popdown")
-                  and tcl.call("winfo", "ismapped", f"{box}.popdown")]
-        if not posted:
-            return
-        if application_in_front():
-            self.root.after(200, self._close_lists_when_left)
-            return
-        for box in posted:
-            tcl.call("ttk::combobox::Unpost", str(box))
-
-    # helpers
-    def _table(self, parent, columns, widths, *, horizontal=False):
-        ttk = self.ttk
-        frame = ttk.Frame(parent)
-        tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="browse")
-        for col, width in zip(columns, widths):
-            tree.heading(col, text=col)
-            tree.column(col, width=self.px(width), stretch=not horizontal and col == columns[-1])
-        bar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=bar.set)
-        tree.grid(row=0, column=0, sticky="nsew")
-        bar.grid(row=0, column=1, sticky="ns")
-        if horizontal:
-            scroll = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
-            tree.configure(xscrollcommand=scroll.set)
-            scroll.grid(row=1, column=0, sticky="ew")
-        frame.rowconfigure(0, weight=1)
-        frame.columnconfigure(0, weight=1)
-        frame.pack(fill="both", expand=True)
-        return tree
-
-    def _fill(self, tree, rows):
-        # The rows are kept here and read back by item id: Tk's own copy of the
-        # values comes back converted (a surface "10" as the int 10).
-        tree.delete(*tree.get_children())
-        self._rows[tree] = {}
-        for i, row in enumerate(rows):
-            iid = str(i)
-            self._rows[tree][iid] = tuple(row)
-            tree.insert("", "end", iid=iid, values=row)
-
-    def _selected(self, tree):
-        sel = tree.selection()
-        return self._rows.get(tree, {}).get(sel[0]) if sel else None
-
-    def _show(self, outcome: Outcome):
-        self.message.set(outcome.message)
-        self.message_label.configure(foreground="" if outcome.ok else "red")
-        self.refresh()
-
-    def _failed(self, _kind, error, _traceback):
-        """A button's handler raised, e.g. a file could not be written (disk
-        full, read-only). The window has no console to print to: say it here."""
-        self.message.set(f"できませんでした（{error}）")
-        self.message_label.configure(foreground="red")
-
-    def _tab_changed(self):
-        # A message belongs to the tab it came from.
-        self.message.set("")
-        self.refresh()
-
-    def _ask(self, question: str) -> bool:
-        from tkinter import messagebox
-        return messagebox.askyesno("ゆらぎ", question, parent=self.root)
-
-    # tabs
-    def _words_tab(self, frame):
-        tk, ttk = self.tk, self.ttk
-        form = ttk.Frame(frame)
-        form.pack(fill="x", pady=(0, self.px(6)))
-        self.w_reading, self.w_surface = tk.StringVar(), tk.StringVar()
-        self.w_pos, self.w_cost = tk.StringVar(value="名詞"), tk.StringVar()
-        for label, var, width in (("読み", self.w_reading, 16), ("単語", self.w_surface, 16)):
-            ttk.Label(form, text=label).pack(side="left")
-            ttk.Entry(form, textvariable=var, width=width).pack(side="left", padx=(2, self.px(8)))
-        ttk.Label(form, text="品詞").pack(side="left")
-        self._combobox(form, self.w_pos, POS_NAMES, 9).pack(side="left", padx=(2, self.px(8)))
-        ttk.Label(form, text="コスト").pack(side="left")
-        ttk.Entry(form, textvariable=self.w_cost, width=6).pack(side="left", padx=(2, self.px(8)))
-        ttk.Button(form, text="登録", command=self._add_word).pack(side="left")
-        ttk.Button(form, text="選択を削除", command=self._remove_word).pack(side="right")
-        ttk.Label(frame, text=f"コストは小さいほど上位に出ます（空欄なら {personal.DEFAULT_COST}）"
-                  ).pack(fill="x", pady=(0, self.px(4)))
-        self.words_tree = self._table(frame, ("読み", "単語", "品詞", "コスト"),
-                                      (180, 220, 120, 80))
-
-    def _add_word(self):
-        outcome = self.model.add_word(self.w_reading.get(), self.w_surface.get(),
-                                      self.w_pos.get(), self.w_cost.get())
-        if outcome.ok:
-            self.w_reading.set("")
-            self.w_surface.set("")
-        self._show(outcome)
-
-    def _remove_word(self):
-        row = self._selected(self.words_tree)
-        if row and self._ask(f"{row[0]} → {row[1]} を削除しますか？"):
-            self._show(self.model.remove_word(row[0], row[1]))
-
-    def _learning_tab(self, frame):
-        tk, ttk = self.tk, self.ttk
-        top = ttk.Frame(frame)
-        top.pack(fill="x", pady=(0, self.px(6)))
-        self.l_query, self.l_pos = tk.StringVar(), tk.StringVar(value="名詞")
-        ttk.Label(top, text="検索").pack(side="left")
-        entry = ttk.Entry(top, textvariable=self.l_query, width=16)
-        entry.pack(side="left", padx=(2, self.px(8)))
-        entry.bind("<Return>", lambda e: self.refresh())
-        ttk.Button(top, text="検索", command=self.refresh).pack(side="left")
-        self.l_counts = tk.StringVar()
-        ttk.Label(frame, textvariable=self.l_counts).pack(fill="x")
-        actions = ttk.Frame(frame)
-        actions.pack(side="bottom", fill="x", pady=(self.px(6), 0))
-        ttk.Button(actions, text="選択を忘れる", command=self._forget).pack(side="left")
-        ttk.Label(actions, text="品詞").pack(side="left", padx=(self.px(16), 2))
-        self._combobox(actions, self.l_pos, POS_NAMES, 9).pack(side="left", padx=(0, self.px(4)))
-        ttk.Button(actions, text="選択を単語登録", command=self._promote).pack(side="left")
-        self.learning_tree = self._table(
-            frame, ("読み", "変換", "最後の確定", "単語として覚えた"),
-            (160, 200, 140, 110))
-
-    def _forget(self):
-        row = self._selected(self.learning_tree)
-        if row and self._ask(f"{row[0]} → {row[1]} の学習を忘れますか？"):
-            self._show(self.model.forget(row[0], row[1]))
-
-    def _promote(self):
-        row = self._selected(self.learning_tree)
-        if row:
-            self._show(self.model.promote(row[0], row[1], self.l_pos.get()))
-
-    def _settings_tab(self, frame):
-        tk, ttk = self.tk, self.ttk
-        edit = ttk.Frame(frame)
-        edit.pack(side="bottom", fill="x", pady=(self.px(6), 0))
-        self.s_name, self.s_label, self.s_value = "", tk.StringVar(), tk.StringVar()
-        ttk.Label(edit, textvariable=self.s_label).pack(side="left")
-        self.s_box = self._combobox(edit, self.s_value, [], 30)
-        self.s_box.configure(state="disabled")  # until an item is picked
-        self.s_box.pack(side="left", padx=self.px(4))
-        ttk.Button(edit, text="保存", command=self._save_setting).pack(side="left")
-        ttk.Button(edit, text="既定に戻す", command=self._reset_setting
-                   ).pack(side="left", padx=self.px(4))
-        # The description column is cut at its width: the picked item's is shown here whole.
-        self.s_help = tk.StringVar(value="項目を選ぶと、ここに説明が出て、下で変更できます。"
-                                         "変更は、変換エンジンを再起動すると反映されます（「状態」タブ）。")
-        ttk.Label(frame, textvariable=self.s_help, wraplength=self.px(820), justify="left"
-                  ).pack(side="bottom", fill="x", pady=(self.px(6), 0))
-        self.settings_tree = self._table(frame, ("項目", "値", "説明"), (260, 200, 400))
-        self.settings_tree.bind("<<TreeviewSelect>>", self._pick_setting)
-
-    def _pick_setting(self, _event=None):
-        sel = self.settings_tree.selection()
-        if not sel:
-            return
-        row = self._setting_rows[sel[0]]
-        self.s_name = row.name
-        self.s_label.set(row.label)
-        self.s_help.set(row.help)
-        self.s_value.set(row.edit)
-        self.s_box.configure(values=row.choices, state="readonly")
-
-    def _save_setting(self):
-        if self.s_name:
-            self._show(self.model.set_setting(self.s_name, self.s_value.get()))
-
-    def _reset_setting(self):
-        if self.s_name:
-            self._show(self.model.reset_setting(self.s_name))
-
-    def _status_tab(self, frame):
-        ttk = self.ttk
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", pady=(0, self.px(6)))
-        ttk.Button(buttons, text="表示を更新", command=self._refresh_status).pack(side="right")
-        ttk.Button(buttons, text="変換エンジンを再起動",
-                   command=lambda: self._show(self.model.restart_engine())
-                   ).pack(side="right", padx=self.px(6))
-        self.status_tree = self._table(frame, ("項目", "内容"), (240, 560))
-
-    def _keys_tab(self, frame):
-        self.keys_frame, self.keys_tab = frame, KeyTab(self, frame)
-
-    def refresh(self):
-        m = self.model
-        store = m.learning_store()
-        self._fill(self.words_tree, [(w.reading, w.surface, w.pos, w.cost) for w in m.words()])
-        self._fill(self.learning_tree,
-                   [m.learned_row(p) for p in m.learned(self.l_query.get(), store)])
-        self.l_counts.set(m.learning_counts(store))
-        rows = m.setting_rows()
-        self._fill(self.settings_tree, [(r.label, r.value, r.help) for r in rows])
-        self._setting_rows = {str(i): r for i, r in enumerate(rows)}
-        # Query the broker when the status tab is visible.
-        if self.notebook.select() == str(self.status_frame):
-            self._refresh_status(store)
-        elif self.notebook.select() == str(self.keys_frame):
-            self.keys_tab.open()
-
-    def _refresh_status(self, store=None):
-        self._fill(self.status_tree, self.model.status_rows(store))
-
-
-@contextlib.contextmanager
-def _windows_activation(config_file: Path):
-    """Own this config's window, or signal its owner and yield None."""
-    import _winapi
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel32.CreateEventW.restype = wintypes.HANDLE
-    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel32.CreateMutexW.restype = wintypes.HANDLE
-    kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
-    kernel32.SetEvent.argtypes = [wintypes.HANDLE]
-
-    path = os.path.normcase(str(config_file.resolve()))
-    name = "Local\\yuragi-ime-admin-" + hashlib.sha256(os.fsencode(path)).hexdigest()
-    with contextlib.ExitStack() as handles:
-        # Create the event first so a second launch can signal us during startup.
-        event = kernel32.CreateEventW(None, False, False, name + "-activate")
-        if not event:
-            raise ctypes.WinError(ctypes.get_last_error())
-        handles.callback(_winapi.CloseHandle, event)
-        mutex = kernel32.CreateMutexW(None, False, name)
-        if not mutex:
-            raise ctypes.WinError(ctypes.get_last_error())
-        handles.callback(_winapi.CloseHandle, mutex)
-        if _winapi.WaitForSingleObject(mutex, 0) == _winapi.WAIT_TIMEOUT:
-            if not kernel32.SetEvent(event):
-                raise ctypes.WinError(ctypes.get_last_error())
-            yield None
-            return
-        handles.callback(kernel32.ReleaseMutex, mutex)
-        yield event
-
-
-def _raise_windows_admin(root):
-    import ctypes
-    from ctypes import wintypes
-
-    if root.state() in ("iconic", "withdrawn"):
-        root.deiconify()
-    # An already active window can still be covered by an inactive one.
-    root.lift()
-    user32 = ctypes.WinDLL("user32")
-    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
-    user32.GetAncestor.restype = wintypes.HWND
-    user32.GetLastActivePopup.argtypes = [wintypes.HWND]
-    user32.GetLastActivePopup.restype = wintypes.HWND
-    user32.IsWindowVisible.argtypes = [wintypes.HWND]
-    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-    hwnd = user32.GetAncestor(root.winfo_id(), 2)  # GA_ROOT, Tk's outer window
-    popup = user32.GetLastActivePopup(hwnd)
-    target = popup if popup and user32.IsWindowVisible(popup) else hwnd
-    if not user32.SetForegroundWindow(target):
-        # The background broker may start us without permission to take focus.
-        # Move above regular windows and immediately return to the normal Z order.
-        root.attributes("-topmost", True)
-        root.attributes("-topmost", False)
-
-
-def _watch_windows_activation(root, event):
-    import _winapi
-
-    if _winapi.WaitForSingleObject(event, 0) == _winapi.WAIT_OBJECT_0:
-        _raise_windows_admin(root)
-    root.after(100, _watch_windows_activation, root, event)
-
-
-def _run_window(model: AdminModel, dict_dir: Path | None, event=None) -> int:
-    if dict_dir is not None:
-        from yuragi.lattice import mozc_dict
-        mozc_dict.DICT_DIR = dict_dir
-    import tkinter as tk
-    declare_dpi_aware()
-    root = tk.Tk()
-    AdminWindow(root, model)  # opens on 単語登録
-    if event is not None:
-        root.update_idletasks()
-        _raise_windows_admin(root)
-        root.after(100, _watch_windows_activation, root, event)
-    root.mainloop()
-    return 0
-
-
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--runtime-dir", type=Path, default=None)
-    parser.add_argument("--dict-dir", type=Path, default=None)
-    args = parser.parse_args(argv)
-    model = AdminModel(args.runtime_dir)
-    if sys.platform != "win32":
-        return _run_window(model, args.dict_dir)
-    with _windows_activation(model.config_file) as event:
-        if event is None:
-            return 0
-        return _run_window(model, args.dict_dir, event)
-
-
-if __name__ == "__main__":
-    sys.exit(main())

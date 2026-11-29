@@ -59,17 +59,16 @@ void StopsAreRecordedForTheManagementWindow(const fs::path& dir) {
 void EngineConfigIsRead(const fs::path& dir) {
     Write(dir / "engine.json", "\xEF\xBB\xBF{\r\n"
           "    \"python\":  \"C:\\\\Users\\\\\xE5\xB1\xB1\xE7\x94\xB0\\\\py\\\\python.exe\",\r\n"
-          "    \"pythonw\":  \"C:\\\\py\\\\pythonw.exe\",\r\n"
           "    \"app\":  \"C:\\\\app\",\r\n"
           "    \"args\":  [\"-c\", \"boot\", \"yuragi.engine\"],\r\n"
-          "    \"admin_args\":  [\"-c\", \"boot\", \"yuragi.ime.admin_ui\"]\r\n}\r\n");
+          "    \"settings\":  \"C:\\\\app\\\\yuragi-settings.exe\"\r\n}\r\n");
     EngineConfig config;
     std::string error;
     assert(ReadEngineConfig(dir / "engine.json", config, error));
     assert(config.python == "C:\\Users\\\xE5\xB1\xB1\xE7\x94\xB0\\py\\python.exe");
-    assert(config.pythonw == "C:\\py\\pythonw.exe" && config.app == "C:\\app");
+    assert(config.settings == "C:\\app\\yuragi-settings.exe" && config.app == "C:\\app");
     assert((config.args == std::vector<std::string>{"-c", "boot", "yuragi.engine"}));
-    assert(config.admin_args.size() == 3 && config.admin_args[2] == "yuragi.ime.admin_ui");
+    assert(config.file == dir / "engine.json");
 
     // Not installed for this user, or cut short: the broker runs without an engine.
     assert(!ReadEngineConfig(dir / "none.json", config, error));

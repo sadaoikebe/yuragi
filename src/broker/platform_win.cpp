@@ -623,16 +623,19 @@ public:
         if (ui_) ui_->ClearStopped();
     }
 
+    // The window starts its Python (admin_args in engine.json) with the environment it is given.
     void OpenAdmin() override {
-        if (config_.pythonw.empty()) return;
-        std::wstring command = CommandLine(config_.pythonw, config_.admin_args);
+        if (config_.settings.empty()) return;
+        std::wstring command = CommandLine(config_.settings, {config_.file.u8string()});
         std::vector<wchar_t> environment = EngineEnvironment();
         std::wstring app = Wide(config_.app);
         STARTUPINFOW si = {};
         si.cb = sizeof si;
         PROCESS_INFORMATION pi{};
-        if (CreateProcessW(Wide(config_.pythonw).c_str(), command.data(), nullptr, nullptr, FALSE,
+        if (CreateProcessW(Wide(config_.settings).c_str(), command.data(), nullptr, nullptr, FALSE,
                            CREATE_UNICODE_ENVIRONMENT, environment.data(), app.c_str(), &si, &pi)) {
+            // The TIP that asked passed its right to come to the front; pass it on.
+            AllowSetForegroundWindow(pi.dwProcessId);
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         } else {

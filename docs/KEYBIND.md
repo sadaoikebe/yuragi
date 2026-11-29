@@ -123,7 +123,7 @@
 |---|---|---|---|
 | `ime_toggle` / `ime_on` / `ime_off` | global（`ime_toggle` は predicting にも割り当て可） | ○ / ○ / ○ | 直接入力とかな入力の切り替え。入力があれば確定してから切り替える。TIP が実行 |
 | `mode_hiragana` / `mode_katakana` / `mode_full_alnum` | global | ○ | ひらがな／全角カタカナ／全角英数の入力モードにする。直接入力ならオンにする。TIP が実行 |
-| `open_settings` / `open_word_register` | global（`open_word_register` は empty にも割り当て可） | ○ / ○ | 設定ウィンドウを開く（後者は単語登録のタブ）。TIP が実行 |
+| `open_settings` / `open_word_register` | global（`open_word_register` は empty にも割り当て可） | ○ / ○ | 設定ウィンドウを開く（後者は単語登録の画面）。TIP が実行 |
 | `open_menu` | empty | ○ | タスクバーの右クリックと同じ IME メニューを開く。TIP が実行 |
 | `send_backspace` / `send_delete` / `send_left` / `send_right` / `send_up` / `send_down` / `send_home` / `send_end` / `send_page_up` / `send_page_down` / `send_enter` / `send_escape` / `send_tab` | global | ○ | 押したキーの代わりに、そのキーを修飾なしでアプリに送る（Ctrl+H で Backspace など）。局面の表に同じキーの行があれば、その局面ではそちらが効く。入力があれば確定してから送る。TIP が実行（§7.5） |
 | `insert_space` | empty | ○ | 全角の空白を入れる（入力中の空白は `insert_full_space`・`insert_half_space`） |
@@ -337,7 +337,7 @@ TIP はどちらのファイルも読まない（§8）。
 
 #### macOS プリセット
 
-設定ウィンドウの「キー」タブから「macOS」を選んで保存する。割り当ては [macos.json](../yuragi/data/keymaps/macos.json)。ライブ変換と「Windows風のキー操作」をオフにした Mac の実機を基準にした。
+設定ウィンドウの「キー」画面から「macOS」を選んで保存する。割り当ては [macos.json](../yuragi/data/keymaps/macos.json)。ライブ変換と「Windows風のキー操作」をオフにした Mac の実機を基準にした。
 
 - 変換の候補窓では Enter で候補を選んで窓を閉じ、文節が複数なら次の文節へ移る。数字の 1〜9 は候補を選んで窓を閉じる。確定は窓を閉じた状態の Enter。Esc は入力全体を読みに戻す。
 - 文節の伸縮は、その場で境界が変わった文節を変換し直す。ほかの文節の区切り、候補の並び、未変換時の表示、親指シフトの文字配列と数字の幅はゆらぎの規則に従う。
@@ -351,7 +351,7 @@ TIP はどちらのファイルも読まない（§8）。
 
 #### Japanist プリセット
 
-設定ウィンドウの「キー」タブから「Japanist」を選んで保存する。割り当ては [japanist.json](../yuragi/data/keymaps/japanist.json)。
+設定ウィンドウの「キー」画面から「Japanist」を選んで保存する。割り当ては [japanist.json](../yuragi/data/keymaps/japanist.json)。
 富士通 Japanist 2003 の既定のキー割り当て（親指シフトキーボード指定時の表と、その利用者の記録。出典は [NOTICE.md](../NOTICE.md) の「Other references」）を、ゆらぎにあるコマンドへ写した。
 新しいコマンドは作らず、行き先の無い働きは割り当てない（下の「再現しないもの」）。単文節変換や入力予測などエンジンの振る舞いと、かな配列（NICOLA）は他のプリセットと同じ。
 
@@ -372,7 +372,7 @@ TIP はどちらのファイルも読まない（§8）。
 | 入力予測の次・前の候補（Ctrl+変換・Ctrl+無変換） | `predict`（composing の Ctrl+変換）、`next_candidate`・`prev_candidate`（predicting） | 予測候補が出ていない入力中の Ctrl+変換は、Japanist では語尾変換 |
 | 予測候補の削除（Ctrl+M、Delete） | `forget_candidate`（predicting） | ゆらぎは予測の学習を忘れる。辞書の単語は消さない |
 | 英字に戻す（Ctrl+X） | `to_half_alnum`（composing 以降） | 半角に決まる。確定済みの文字には効かない |
-| 単語登録（Ctrl+T） | `open_word_register`（empty） | 単語登録のタブを開くだけで、読みや候補は渡らない。入力がある間の Ctrl+T は何もしない |
+| 単語登録（Ctrl+T） | `open_word_register`（empty） | 単語登録の画面を開くだけで、読みや候補は渡らない。入力がある間の Ctrl+T は何もしない |
 | 確定（Enter） | `commit`（composing 以降） | — |
 | 取消（Esc） | `cancel`（composing）、`cancel_conversion`（converting 以降、predicting）、`cancel_resize`（resizing） | — |
 | 後退（BackSpace） | `delete_before`（composing、converting 以降）、`cancel_conversion`（predicting） | — |
@@ -450,8 +450,8 @@ TIP はどちらのファイルも読まない（§8）。
 | まだ実装していないコマンド | 行を無視する（記録には残さない。プリセットに先に書いておける） |
 | `version` が知らない値 | 読める行だけ読む |
 
-- 無視した行の一覧は、エンジンのログと、設定ウィンドウの「キー」タブに出す。
-- 注意 `keymap` は、注意 `lm` と同じ道（エンジン → ブローカー → 設定ウィンドウの「状態」タブ）で出す。通知は出さない。
+- 無視した行の一覧は、エンジンのログと、設定ウィンドウの「キー」画面に出す。
+- 注意 `keymap` は、注意 `lm` と同じ道（エンジン → ブローカー → 設定ウィンドウの「状態」画面）で出す。通知は出さない。
 - DLL に埋め込む食べる表も、ビルド時に同じ規則で `ms-ime.json` を読んで作る（§7.2）。
 
 ---
@@ -769,7 +769,7 @@ MS-IME では A は次の欄に入る（キーを 1 打ずつその場で処理�
 | 向き | 項目 | 中身 |
 |---|---|---|
 | TIP → ブローカー | `{"op":"set_mode","mode":"katakana"}` | 入力モード（`hiragana`・`katakana`・`full_alnum`）。`mode_hiragana`・`mode_katakana`・`mode_full_alnum`（§7.5） |
-| TIP → ブローカー | `{"op":"open_admin"}` | 設定ウィンドウを開く。`open_settings`・`open_word_register` のどちらも、最初のタブ（単語登録）で開く |
+| TIP → ブローカー | `{"op":"open_admin"}` | 設定ウィンドウを開く。`open_settings`・`open_word_register` のどちらも、最初の画面（単語登録）で開く |
 | エンジン → ブローカー | `ready` に `"keymap":{…}` | 食べる表（§7.1） |
 | エンジン → ブローカー | `{"event":"keymap","keymap":{…}}` | 読み直したあとの表 |
 | ブローカー → エンジン | `{"op":"reload_keymap","sid":3,"seq":1}` | 設定ファイルを読み直す |
@@ -822,23 +822,21 @@ TIP: rev が違えば表を入れ替え、常時のキーを登録し直す
 | 表を知らない DLL（v0.2.7 まで。開いたままのアプリに残る）＋ 表を送るエンジン | DLL は `keymap`・`phase`・`eat` を無視し、自分の決まった規則と、返事を見て食べたかを決める規則で動く。その DLL が通すキー（Ctrl 付きなど）の割り当ては、そのアプリを開き直すまで届かない。切り替えキーは `tip.json` の値（§5.3） |
 | 表を使う DLL ＋ 表を送らないエンジン | 更新の途中の短い間だけ。表が届かないので DLL に埋め込んだ食べる表を使い、`eat` が無いので `WantKey` の判定どおり。`global` も来ないので、判定待ちの間に送った常時のキーは送り直しになり、アプリに通る |
 
-設定ウィンドウの「キー」タブに、「旧版の DLL が残っているアプリは、開き直すと変更が反映されます。」と 1 行書く
-（更新の直後だけ起きる。ふだんは全部のアプリにすぐ届く）。
-
 ---
 
 ## 9. 設定ウィンドウと試験
 
-### 9.1 「キー」タブ
+### 9.1 「キー」の画面
 
-設定ウィンドウに「キー」タブを置く。表は旧 MS-IME のキー設定と同じく、キーを行、局面を列にする（[ms-ime.md](keybind/ms-ime.md) §3.2）。
+設定ウィンドウに「キー」の画面を置く。表は旧 MS-IME のキー設定と同じく、キーを行、局面を列にする（[ms-ime.md](keybind/ms-ime.md) §3.2）。
 
 | 部品 | 中身 |
 |---|---|
 | キー設定 | プリセットの一覧と「ユーザー定義」から選ぶ。表を変えると「ユーザー定義」になる（§5.3） |
 | 表 | 行がキー、列が局面（常時・入力なし・入力中・変換中・候補選択中・文節長変更中・予測の候補・文節内入力）。欄に機能の名前を出し、割り当てなしは「–」 |
-| 変更 | 欄をダブルクリックするか［変更］を押すと、その局面で使える機能の一覧が開き、そこから選ぶ |
-| キー追加 | 表に無いキーを、キーと修飾の一覧から選んで足す。§4.2 で割り当てられない和音は一覧に出さない。Alt 付き（Ctrl なし）の和音は、常時の列だけを変えられる |
+| 変更 | キーの行を選ぶと、表の下に局面ごとの一覧が出る。その局面で使える機能を、そこから選ぶ |
+| キーを押して選ぶ | 押したキーの行を選ぶ。表に無いキーは行を足す。§4.2 で割り当てられない和音は足さない |
+| 元に戻す | 保存していない変更を捨てる |
 | 読み込みの記録 | `keymap.json` に無視した行があれば、理由と一緒に出す（§5.4） |
 
 - 選べるのは用意したキーと機能だけなので、§4.2 に反する行や、同じ（局面, キー）の重なりは作れない。

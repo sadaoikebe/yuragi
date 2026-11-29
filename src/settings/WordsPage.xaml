@@ -1,0 +1,57 @@
+<UserControl x:Class="Yuragi.Settings.WordsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Yuragi.Settings">
+    <Grid Padding="24,16" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <!-- The fields' names differ from the columns': a column's binding would find the field. -->
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBox x:Name="NewReading" Header="読み" Width="160"/>
+            <TextBox x:Name="NewSurface" Header="単語" Width="160"/>
+            <ComboBox x:Name="NewPos" Header="品詞" Width="140"/>
+            <TextBox x:Name="NewCost" Header="コスト" Width="90" ToolTipService.ToolTip="小さいほど上位に出ます"/>
+            <Button Content="登録" Click="OnAdd" VerticalAlignment="Bottom" Style="{StaticResource AccentButtonStyle}"/>
+            <Button Content="削除" VerticalAlignment="Bottom">
+                <Button.Flyout>
+                    <Flyout x:Name="Confirm">
+                        <Button Content="選んだ単語を削除する" Click="OnRemove"/>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+        </StackPanel>
+        <Grid Grid.Row="1" Padding="16,0,12,0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="読み" Style="{StaticResource Heading}"/>
+            <TextBlock Grid.Column="1" Text="単語" Style="{StaticResource Heading}"/>
+            <TextBlock Grid.Column="2" Text="品詞" Style="{StaticResource Heading}"/>
+            <TextBlock Grid.Column="3" Text="コスト" Style="{StaticResource Heading}"/>
+        </Grid>
+        <ListView x:Name="List" Grid.Row="2" ItemContainerStyle="{StaticResource Row}">
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="local:Word">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*"/>
+                            <ColumnDefinition Width="2*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{x:Bind Reading}"/>
+                        <TextBlock Grid.Column="1" Text="{x:Bind Surface}"/>
+                        <TextBlock Grid.Column="2" Text="{x:Bind Pos}"/>
+                        <TextBlock Grid.Column="3" Text="{x:Bind CostText}"/>
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </Grid>
+</UserControl>

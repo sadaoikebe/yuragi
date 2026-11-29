@@ -6,5 +6,4 @@
 /src export-ignore
 /tests export-ignore
 /tools/keyprobe export-ignore
-/assets/icon/** export-ignore
-/assets/icon/yuragi.ico -export-ignore
+/assets/icon export-ignore

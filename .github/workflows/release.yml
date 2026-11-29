@@ -1,6 +1,6 @@
 # リリース作成 (DESIGN「インストール・更新・アンインストール」): タグ v* を push すると、Windows ランナーで
-# TIP (64・32 ビット) とブローカーをタグ入りの Release でビルド・試験し、setup が
-# 取得するアセット (DLL 2 つ・ブローカー・ソース zip・tkinter 一式・タグ/ハッシュを刻んだ setup.ps1)
+# TIP (64・32 ビット)・ブローカー・設定ウィンドウをタグ入りの Release でビルド・試験し、setup が
+# 取得するアセット (DLL 2 つ・ブローカー・設定ウィンドウの zip・ソース zip・タグ/ハッシュを刻んだ setup.ps1)
 # と、アンインストールの入口 uninstall.ps1 を公開する。macOS ランナーでは入力プログラムをタグ入りでビルドし、
 # Developer ID で署名して公証し、setup-mac.sh・uninstall-mac.sh と一緒に同じリリースに添える (MACOS.md §6.2)。
 # 公開前の検証が1つでも失敗すればリリースは出ない。
@@ -106,15 +106,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: TIP とブローカーのビルドと試験 (Release、タグを埋め込む。登録はしない)
+      - name: TIP・ブローカー・設定ウィンドウのビルドと試験 (Release、タグを埋め込む。登録はしない)
         shell: pwsh
         run: ./src/tip/dev-build.ps1 -Tag "${{ github.ref_name }}"
-
-      # setup.ps1 の同梱ランタイムと同じ版 ($EmbedPythonVersion)。埋め込み版に無い tkinter 一式を
-      # この通常版から取る。
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ needs.pins.outputs.python }}
 
       - name: モデルの固定リビジョンの存在確認
         shell: pwsh
@@ -135,21 +129,9 @@ jobs:
           Copy-Item dist/yuragi_tip.dll .
           Copy-Item dist/yuragi_tip32.dll .
           Copy-Item dist/yuragi-broker.exe .
+          # 設定ウィンドウは exe と、その横に置くもの一式。setup.ps1 が版のフォルダに展開する。
+          Compress-Archive -Path dist/settings/* -DestinationPath yuragi-settings.zip
           $pyVersion = "${{ needs.pins.outputs.python }}"
-          # 設定ウィンドウ用の tkinter 一式。埋め込み版には無いので、同じ版の通常版
-          # (setup-python が入れたもの) から取り、setup.ps1 がランタイムの直下に展開する。
-          $base = @(python -c "import sys, platform; print(platform.python_version()); print(platform.architecture()[0]); print(sys.base_prefix)")
-          if ($base[0] -ne $pyVersion -or $base[1] -ne "64bit") { throw "setup-python gave $($base[0]) $($base[1]), not $pyVersion 64bit" }
-          $tkDir = Join-Path $env:RUNNER_TEMP "tkinter"
-          New-Item -ItemType Directory (Join-Path $tkDir "Lib") | Out-Null
-          Get-ChildItem (Join-Path $base[2] "DLLs") -File | Where-Object { $_.Name -match '^(_tkinter\.pyd|tcl.*\.dll|tk.*\.dll|zlib.*\.dll)$' } |
-            Copy-Item -Destination $tkDir
-          Copy-Item (Join-Path $base[2] "tcl") (Join-Path $tkDir "tcl") -Recurse
-          Copy-Item (Join-Path $base[2] "Lib\tkinter") (Join-Path $tkDir "Lib\tkinter") -Recurse
-          Get-ChildItem $tkDir -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
-          Get-ChildItem $tkDir -File | ForEach-Object { Write-Host "tkinter asset: $($_.Name)" }
-          $tkName = "python-$pyVersion-tkinter-amd64.zip"
-          Compress-Archive -Path (Join-Path $tkDir "*") -DestinationPath $tkName
           # setup.ps1 にタグと、同梱 Python の公式ハッシュを刻む。
           $embedName = "python-$pyVersion-embed-amd64.zip"
           Invoke-WebRequest -UseBasicParsing "https://www.python.org/ftp/python/$pyVersion/$embedName" -OutFile $embedName
@@ -203,8 +185,8 @@ jobs:
             yuragi_tip.dll
             yuragi_tip32.dll
             yuragi-broker.exe
+            yuragi-settings.zip
             yuragi-source.zip
-            python-${{ needs.pins.outputs.python }}-tkinter-amd64.zip
             Yuragi-macos-arm64.zip
             setup-mac.sh
             uninstall-mac.sh
@@ -227,7 +209,7 @@ jobs:
 
   # 公開したプレリリースの setup.ps1 で、まっさらなランナーに実際に入れる (経路は 1 本)。
   # 1 つ前の正式版 (releases/latest。あれば) のインストール → この版への更新 (旧版の Program Files と
-  # versions が残らないか) → 動作 (ブローカーが ready、同梱ランタイムで tkinter と zenz の変換が動くか)
+  # versions が残らないか) → 動作 (ブローカーが ready、設定ウィンドウとその処理があるか、同梱ランタイムで zenz の変換が動くか)
   # → 同じ版の入れ直し (学習データが残るか)
   # → リリースの uninstall.ps1 でアンインストール (プログラムは全部消え、利用者のデータは残るか)
   # → もう一度 uninstall.ps1 (入っていないと伝えて、何もせずに終わるか)。
@@ -319,10 +301,13 @@ jobs:
           }
           Write-Host "install OK"
 
-          # The settings window (admin_args in engine.json) needs tkinter in the bundled runtime.
+          # The settings window, and its work in the bundled runtime (admin_args in engine.json).
           $engine = Get-Content (Join-Path $local "versions\$env:TAG\engine.json") -Raw | ConvertFrom-Json
-          & $engine.python -c "import tkinter; r = tkinter.Tk(); r.withdraw(); print('tkinter OK: Tk', r.tk.call('info', 'patchlevel')); r.destroy()"
-          if ($LASTEXITCODE -ne 0) { throw "tkinter does not load in the bundled runtime ($($engine.python))" }
+          if (-not (Test-Path -LiteralPath $engine.settings)) { throw "no settings window at $($engine.settings)" }
+          Push-Location -LiteralPath $engine.app
+          $reply = '{"op":"state"}' | & $engine.python @($engine.admin_args) | ConvertFrom-Json
+          Pop-Location
+          if (-not $reply.settings) { throw "the settings window's work does not answer in the bundled runtime" }
 
           # Exercise the installed runtime, dictionary and model with LM required.
           # A runner has no GPU: the CPU model (small) only.

@@ -23,10 +23,10 @@ $Utf8NoBom = New-Object Text.UTF8Encoding($false)
 function Write-DevEngineConfig([string]$Path, [string]$Python, [string]$Repo, $Product = $null) {
     $engine = [ordered]@{
         python = $Python
-        pythonw = (Join-Path (Split-Path $Python) 'pythonw.exe')
         app = $Repo
         args = @('-m', 'yuragi.engine', '--require-lm')
-        admin_args = @('-m', 'yuragi.ime.admin_ui')
+        settings = (Join-Path $Repo 'dist\settings\yuragi-settings.exe')
+        admin_args = @('-m', 'yuragi.ime.admin_service')
     }
     if ($Product) {
         # 同梱の Python は埋め込み版で、-m では作業フォルダを探さない。製品版と同じ -c の前置きで読む。
@@ -43,9 +43,8 @@ function Write-DevEngineConfig([string]$Path, [string]$Python, [string]$Repo, $P
             if ($given[$i] -eq '--dict-dir') { $dict = @($given[$i], $given[$i + 1]) }
         }
         $engine.python = $Product.python
-        $engine.pythonw = $Product.pythonw
         $engine.args = @($given[0], $given[1], 'yuragi.engine', '--require-lm') + $borrowed
-        $engine.admin_args = @($given[0], $given[1], 'yuragi.ime.admin_ui') + $dict
+        $engine.admin_args = @($given[0], $given[1], 'yuragi.ime.admin_service') + $dict
     }
     [IO.File]::WriteAllText($Path, ($engine | ConvertTo-Json -Depth 3), [Text.UTF8Encoding]::new($false))
 }
@@ -72,7 +71,7 @@ if (-not $Python) {
     $Python = $product.python
 }
 if (-not (Test-Path -LiteralPath $Python)) { throw "Python が見つかりません: $Python" }
-foreach ($f in @('yuragi_tip.dll', 'yuragi-broker.exe')) {
+foreach ($f in @('yuragi_tip.dll', 'yuragi-broker.exe', 'settings\yuragi-settings.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $Dist $f))) { throw "$f がありません。先に dev-build.ps1 を実行してください。" }
 }
 

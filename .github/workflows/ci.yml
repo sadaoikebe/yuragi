@@ -96,8 +96,14 @@ jobs:
           cmake --build build/tip --config Release --target yuragi_tip
           if ($LASTEXITCODE -ne 0) { throw "TIP build failed" }
 
-      # インストーラの脚本は、利用者が使う Windows PowerShell 5.1 で動かす。設定ウィンドウの二重起動の試験は Windows だけ。
-      - name: ブローカーのプロセスの試験 (名前付きパイプ・1 利用者に 1 つ・自己試験)、インストーラの脚本、設定ウィンドウ
+      - name: 設定ウィンドウのビルド (WinUI 3)
+        shell: pwsh
+        run: |
+          dotnet publish src/settings -c Release -o dist/settings --artifacts-path build/settings
+          if ($LASTEXITCODE -ne 0) { throw "settings window build failed" }
+
+      # インストーラの脚本は、利用者が使う Windows PowerShell 5.1 で動かす。ブローカーへのパイプの試験は Windows だけ。
+      - name: ブローカーのプロセスの試験 (名前付きパイプ・1 利用者に 1 つ・自己試験)、インストーラの脚本、設定ウィンドウの処理
         shell: pwsh
         env:
           YURAGI_BROKER: ${{ github.workspace }}\dist\yuragi-broker.exe

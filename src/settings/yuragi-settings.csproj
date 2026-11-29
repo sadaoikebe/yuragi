@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The settings window on Windows (docs/DESIGN.md): WinUI 3, published as a folder with
+       everything it needs beside the exe. Built by src/tip/dev-build.ps1. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64</Platforms>
+    <AssemblyName>yuragi-settings</AssemblyName>
+    <RootNamespace>Yuragi.Settings</RootNamespace>
+    <Nullable>enable</Nullable>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\icon\yuragi.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The window's icon is set from the file beside the exe. -->
+    <Content Include="..\..\assets\icon\yuragi.ico" Link="yuragi.ico" CopyToOutputDirectory="PreserveNewest"/>
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+  </ItemGroup>
+</Project>
+
