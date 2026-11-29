@@ -13,7 +13,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 (cd "$ROOT" && "$PYTHON" -m yuragi.ime.keymap src/mac/out/default_keymap.h)
 clang++ $TARGET -std=c++17 -fobjc-arc -O2 -I../tip -Iout -c logic.mm -o out/logic.o
 clang++ $TARGET -std=c++17 -O2 -c ../broker/broker_core.cpp -o out/broker_core.o
-swiftc $TARGET -O -swift-version 5 -import-objc-header logic.h main.swift Candidates.swift Controller.swift Engine.swift Launch.swift Peers.swift Keys.swift KeyOrder.swift KeyTap.swift Log.swift SentKeys.swift SelfTest.swift \
+swiftc $TARGET -O -swift-version 5 -import-objc-header logic.h main.swift Candidates.swift Controller.swift Engine.swift Launch.swift Peers.swift Keys.swift KeyOrder.swift KeyTap.swift Log.swift Register.swift SentKeys.swift SelfTest.swift \
     out/logic.o out/broker_core.o -lc++ -o "$APP/Contents/MacOS/Yuragi"
 swiftc $TARGET -O -swift-version 5 ctl.swift -o "$APP/Contents/MacOS/ctl"
 swiftc -O -swift-version 5 icon.swift -o out/icon

@@ -31,12 +31,9 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 PY
 rm -rf "$DEST"
 cp -R out/Yuragi.app "$DEST"
-out/Yuragi.app/Contents/MacOS/ctl register "$DEST" >/dev/null 2>&1
-out/Yuragi.app/Contents/MacOS/ctl enable "$ID" >/dev/null 2>&1          # the input method first, then its modes
-out/Yuragi.app/Contents/MacOS/ctl enable "$ID.Japanese" >/dev/null 2>&1
-out/Yuragi.app/Contents/MacOS/ctl enable "$ID.Roman" >/dev/null 2>&1
+"$DEST/Contents/MacOS/Yuragi" --register
 out/Yuragi.app/Contents/MacOS/ctl list 2>/dev/null | grep "$ID[. ]"
-# The enable calls can report success and change nothing (docs/MACOS.md §6.3): then the user adds it.
+# Enabling can report success and change nothing (docs/MACOS.md §6.3): then the user adds it.
 if ! out/Yuragi.app/Contents/MacOS/ctl list 2>/dev/null | grep -q "^$ID type=.* enabled=true"; then
     echo "not enabled: add Yuragi in System Settings > Keyboard > Input Sources > Edit > + > Japanese (once)"
     open "x-apple.systempreferences:com.apple.Keyboard-Settings.extension" || true

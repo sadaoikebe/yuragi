@@ -5,6 +5,7 @@ import notify
 
 signal(SIGPIPE, SIG_IGN)  // an engine that is gone must not end this process
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--selftest" { exit(SelfTest.run(CommandLine.arguments[2])) }
+if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "--register" { exit(Register.run()) }
 Log.write("start pid \(getpid())")
 let server = IMKServer(name: Bundle.main.infoDictionary?["InputMethodConnectionName"] as? String,
                        bundleIdentifier: Bundle.main.bundleIdentifier)

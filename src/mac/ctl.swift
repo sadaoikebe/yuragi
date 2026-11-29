@@ -1,4 +1,4 @@
-// ctl list | register <app path> | enable <id> | disable <id> | select <id> | current | leave
+// ctl list | disable <id> | select <id> | current | leave
 // The input sources of Yuragi and of its probe (and the current one), through Text Input Sources.
 import Carbon
 import Foundation
@@ -22,12 +22,6 @@ let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "" {
 case "list":
     for s in all() where ((prop(s, kTISPropertyInputSourceID) as String?) ?? "").contains("io.github.yuragi.") { print(line(s)) }
-case "register":
-    print("register status=\(TISRegisterInputSource(URL(fileURLWithPath: a[2]) as CFURL))")
-case "enable":
-    if let s = find(a[2]) { print("enable status=\(TISEnableInputSource(s))") } else { print("not found") }
-    RunLoop.current.run(until: Date().addingTimeInterval(1))
-    if let s = find(a[2]) { print(line(s)) }
 case "disable":
     if let s = find(a[2]) { print("disable status=\(TISDisableInputSource(s))") } else { print("not found") }
 case "select":
@@ -48,5 +42,5 @@ case "leave":
     print(line(current))
     if ours(current) { exit(1) }
 default:
-    print("usage: ctl list | register <app> | enable <id> | disable <id> | select <id> | current | leave")
+    print("usage: ctl list | disable <id> | select <id> | current | leave")
 }

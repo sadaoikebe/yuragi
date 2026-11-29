@@ -188,14 +188,15 @@ mv "$STAGE" "$VERSION"
 rm -rf "$VERSION/selftest-data"
 write_engine_json "$VERSION/engine.json" "$VERSION/app"
 pkill -f "Input Methods/Yuragi.app/Contents" || true
+UPDATE=""
+if [ -e "$DEST" ]; then UPDATE=1; fi   # その場で置き換える: 入力メニューに残る (MACOS.md §6.3)
 rm -rf "$DEST"
 mkdir -p "$(dirname "$DEST")"
 mv "$VERSION/Yuragi.app" "$DEST"
 SWITCHED=1
 CTL="$DEST/Contents/MacOS/ctl"
-"$CTL" register "$DEST" >/dev/null
-# 有効化は成功を返しても何も変わらないことがある (MACOS.md §6.3)。そのときは下で利用者に案内する。
-for source in "$ID" "$ID.Japanese" "$ID.Roman"; do "$CTL" enable "$source" >/dev/null; done
+# 登録は入力プログラム本体が行う (MACOS.md §6.3): まだ有効でなければ、有効にして選ぶ。有効なら何も変えない。
+"$DEST/Contents/MacOS/Yuragi" --register >/dev/null
 case "$WAS" in "$ID".*) "$CTL" select "$WAS" >/dev/null ;; esac
 mkdir -p "$USER_DATA"
 say "  入力プログラム: $DEST  OK"
@@ -218,17 +219,20 @@ rm -rf "$STAGING" "$VERSION/download" "$VERSION/selftest.txt"
 say ""
 say "ゆらぎ $TAG のインストールが完了しました。"
 say ""
-if "$CTL" list | grep -q "^$ID type=.* enabled=true"; then
-    say "使い方: 入力メニューで「ひらがな (Yuragi)」を選びます。再起動は不要です。"
+if [ -n "$UPDATE" ]; then
+    say "そのまま使えます。再起動は不要です。"
 else
-    say "初回だけ、システム設定 > キーボード > 入力ソース > 編集 > ＋ > 日本語 で「Yuragi」を追加してください。"
-    say "そのあと、入力メニューで「ひらがな (Yuragi)」を選びます。"
-    open "x-apple.systempreferences:com.apple.Keyboard-Settings.extension" || true
+    # アプリを消して入れ直したあとは、ログインし直すまで入力メニューに出ない。プログラムからは有効にできない (MACOS.md §6.3)。
+    say "使い始めるまでの手順:"
+    say "  1. Mac からログアウトして、ログインし直します。"
+    say "  2. 入力メニューに「ひらがな (Yuragi)」が無ければ、"
+    say "     システム設定 > キーボード > 入力ソース > 編集 > ＋ > 日本語 で「Yuragi」を追加します。"
+    say "  3. 入力メニューで「ひらがな (Yuragi)」を選びます。"
+    say "  4. 許可を求める表示が 2 回出ます。1 回目は「入力監視」、2 回目は「アクセシビリティ」で、別の許可です。"
+    say "     どちらも、表示からシステム設定を開き、一覧の「Yuragi」をオンにします。"
+    say "     「入力監視」をオンにすると、Yuragi を終了して開き直すか聞かれます。開き直します。"
+    say "     表示が出ないときは、入力メニューの「許可の設定を開く」で同じ一覧が開きます。"
 fi
-say "初めて選んだときに、「入力監視」と「アクセシビリティ」の許可を求める表示が出ます。どちらも:"
-say "  表示からシステム設定を開き、一覧の「Yuragi」をオンにします。"
-say "  「入力監視」では、Yuragi を終了して開き直すか聞かれたら、開き直します。"
-say "表示が出ないときは、入力メニューの「許可の設定を開く」で同じ一覧が開きます。"
 say "更新: インストールと同じ 1 行を再実行します。"
 say "アンインストール (ターミナル):"
 # 取得できたときだけ実行する (取得に失敗して空のファイルが走らないように)。
