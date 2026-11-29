@@ -142,11 +142,14 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         guard table.sendsVk(vk, shift: flags.contains(.shift), ctrl: flags.contains(.control),
                             alt: flags.contains(.option), win: flags.contains(.command),
                             phase: phase, unsettled: !waiting.isEmpty || timer != nil) else { return nil }
-        let seq = engine.nextSeq()
-        var request: [String: Any] = ["seq": seq, "op": "down", "vk": vk, "keyboard": key.keyboard,
+        var request: [String: Any] = ["op": "down", "vk": vk, "keyboard": key.keyboard,
                                       "t": key.t ?? nowMs(), "mods": Keys.mods(flags)]
         if flags.contains(.capsLock) { request["caps_lock"] = true }
+        // The context calls the application, and handle() may be entered for the next key:
+        // the number is taken after it, so the downs reach the engine in their order.
         if phase == .empty { addContext(&request) }
+        let seq = engine.nextSeq()
+        request["seq"] = seq
         waiting.append(seq)
         undecided[seq] = (key.code, flags)
         lastSent = seq
@@ -244,8 +247,12 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         guard m.hasSeq else { return }
         let seq = Int(m.seq)
         waiting.removeAll { $0 <= seq }
-        // The engine did not get this request (it is starting or down): its key stays eaten.
-        if !m.state.isEmpty { return }
+        // DESIGN「打鍵の処理」4: the engine did not get this request (it is starting or down):
+        // its key goes to the application.
+        if !m.state.isEmpty {
+            if asked.contains(seq) { answers[seq] = (false, false) }
+            return
+        }
         if Log.debug {
             Log.write("reply \(seq) eat \(m.hasEat ? "\(m.eat)" : "none") commit \(m.commit.count) shown \(m.composition.count)"
                       + " phase \(m.phase.rawValue) global \(m.global) again \(m.again)")

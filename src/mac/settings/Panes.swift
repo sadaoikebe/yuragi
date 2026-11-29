@@ -8,7 +8,7 @@ struct GeneralPane: View {
         Form {
             ForEach(model.settings) { setting in
                 if setting.slider {
-                    StepSlider(setting: setting).id(setting.value)
+                    StepSlider(setting: setting)
                 } else {
                     Picker(selection: Binding(
                         get: { setting.value },
@@ -26,29 +26,45 @@ struct GeneralPane: View {
     }
 }
 
-/// A setting whose choices are the steps of a range. It is saved when the knob is let go.
+/// A setting whose choices are the milliseconds of a range, one each. The knob stops every
+/// 5 milliseconds (the ends of the ranges are multiples of 5); a value written in config.json
+/// by hand is shown as it is. It is saved once the knob has stayed still for 0.4 seconds.
+/// When saving fails, the knob goes back to the saved value.
 struct StepSlider: View {
     @EnvironmentObject private var model: Model
     let setting: Setting
-    @State private var step: Double
+    @State private var position: Double
+    @State private var saving: Task<Void, Never>?
 
     init(setting: Setting) {
         self.setting = setting
-        _step = State(initialValue: Double(setting.choices.firstIndex(of: setting.value)!))
+        _position = State(initialValue: Double(setting.choices.firstIndex(of: setting.value)!))
     }
+
+    private var index: Int { Int(position) }
 
     var body: some View {
         LabeledContent {
-            Slider(value: $step, in: 0...Double(setting.choices.count - 1), step: 1) { editing in
-                if !editing {
-                    Task { await model.act("set_setting", ["name": setting.name, "value": setting.choices[Int(step)]]) }
-                }
-            }
-            .frame(width: 200)
-            Text(setting.choices[Int(step)]).monospacedDigit().frame(width: 70, alignment: .trailing)
+            // No step: with one, macOS draws a tick for each of up to 40 steps.
+            Slider(value: Binding(get: { position }, set: { position = ($0 / 5).rounded() * 5 }),
+                   in: 0...Double(setting.choices.count - 1))
+                .frame(width: 200)
+                .onChange(of: index) { save($0) }
+            Text(setting.choices[index]).monospacedDigit().frame(width: 70, alignment: .trailing)
         } label: {
             Text(setting.label)
             Text(setting.help)
+        }
+    }
+
+    private func save(_ index: Int) {
+        saving?.cancel()
+        let saved = setting.value
+        if setting.choices[index] == saved { return }  // also the knob put back after a failure
+        saving = Task {
+            guard (try? await Task.sleep(nanoseconds: 400_000_000)) != nil else { return }
+            let outcome = await model.act("set_setting", ["name": setting.name, "value": setting.choices[index]])
+            if !outcome.ok { position = Double(setting.choices.firstIndex(of: saved)!) }
         }
     }
 }
