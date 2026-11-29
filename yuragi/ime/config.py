@@ -13,7 +13,8 @@ Eight settings, each one of its values (the first is the default):
                milliseconds, in a range: the chord timings CHORD_WAIT_MS, SEQUENTIAL_SPLIT_MS and
                THUMB_JOIN_MS (docs/JIS-FSM.md §3)
 
-A key the engine does not know is ignored, and a value is not checked. No file
+A key the engine does not know is ignored. A timing outside its range becomes the
+nearest one in it, and any other value the setting does not have becomes the default. No file
 means the defaults; a file that cannot be used (broken JSON) means the defaults
 too, and the engine logs why. The engine reads the file when it starts; the management
 window (admin_ui) edits it. The TIP keeps its own tip.json (read by the C++ side).
@@ -37,17 +38,30 @@ def _range(default: int, first: int, last: int) -> tuple:
     return (default, *(ms for ms in range(first, last + 1) if ms != default))
 
 
+RANGES = {"chord_wait": (50, 250), "sequential_split": (0, 40), "thumb_join": (10, 60)}
 SETTINGS = {
     "learning": ("on", "off"),
     "prediction": ("auto", "tab", "off"),
     "lm_rescore": (True, False),
     "keyboard": ("auto", "kb232"),
     "space_thumb": ("auto", "right", "left"),
-    "chord_wait": _range(CHORD_WAIT_MS, 50, 250),
-    "sequential_split": _range(SEQUENTIAL_SPLIT_MS, 0, 40),
-    "thumb_join": _range(THUMB_JOIN_MS, 10, 60),
+    "chord_wait": _range(CHORD_WAIT_MS, *RANGES["chord_wait"]),
+    "sequential_split": _range(SEQUENTIAL_SPLIT_MS, *RANGES["sequential_split"]),
+    "thumb_join": _range(THUMB_JOIN_MS, *RANGES["thumb_join"]),
 }
 DEFAULTS = {name: values[0] for name, values in SETTINGS.items()}
+
+
+def _fit(name: str, value):
+    """A value the setting has: a timing is brought into its range, and anything else the
+    setting does not have is the default."""
+    if name in RANGES:
+        first, last = RANGES[name]
+        try:
+            return min(max(int(value), first), last)
+        except (TypeError, ValueError, OverflowError):  # no number
+            return DEFAULTS[name]
+    return value if value in SETTINGS[name] else DEFAULTS[name]
 
 
 def _object(path: Path) -> dict:
@@ -67,9 +81,9 @@ def stored(path: Path) -> dict:
 
 
 def load(path: Path) -> dict:
-    """Every setting: the file's value or the default."""
+    """Every setting: the file's value, fitted to the setting, or the default."""
     try:
-        return {**DEFAULTS, **stored(path)}
+        return {**DEFAULTS, **{name: _fit(name, value) for name, value in stored(path).items()}}
     except (OSError, ValueError) as exc:  # UnicodeDecodeError is a ValueError
         print(f"{path}: not used, built-in defaults instead ({exc})", file=sys.stderr)
         return dict(DEFAULTS)
