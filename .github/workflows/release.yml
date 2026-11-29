@@ -130,7 +130,8 @@ jobs:
       - name: アセットの組み立て
         shell: pwsh
         run: |
-          git archive --format=zip -o yuragi-source.zip HEAD
+          # 行の終わりはリポジトリのまま (LF) にする: macOS のインストールが sh で読む (Windows の git は CRLF に変える)
+          git -c core.autocrlf=false archive --format=zip -o yuragi-source.zip HEAD
           Copy-Item dist/yuragi_tip.dll .
           Copy-Item dist/yuragi_tip32.dll .
           Copy-Item dist/yuragi-broker.exe .
