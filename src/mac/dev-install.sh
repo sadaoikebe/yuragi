@@ -2,7 +2,7 @@
 # Builds the input program, puts it in ~/Library/Input Methods as the tag "dev" and enables its modes.
 # The engine runs from this working tree with $PYTHON (default: the repository's .venv).
 #   DATA_DIR=<folder>  the engine's --data-dir (default: ~/.yuragi-ime, the user's own data)
-# Moves to ABC first: stopping the input program while it is selected leaves running apps unable
+# Moves to another input source first: stopping the input program while it is selected leaves running apps unable
 # to reach it until they are reopened (docs/MACOS.md §6.3).
 set -eu
 cd "$(dirname "$0")"
@@ -12,7 +12,7 @@ ID=io.github.yuragi.inputmethod.Yuragi
 DEST="$HOME/Library/Input Methods/Yuragi.app"
 VERSION="$HOME/Library/Application Support/yuragi-ime/versions/dev"
 ./build.sh
-out/Yuragi.app/Contents/MacOS/ctl select com.apple.keylayout.ABC >/dev/null 2>&1 || true
+out/Yuragi.app/Contents/MacOS/ctl leave >/dev/null 2>&1 || true
 pkill -f "Input Methods/Yuragi.app/Contents" || true
 mkdir -p "$HOME/Library/Input Methods" "$VERSION"
 ROOT="$ROOT" PYTHON="$PYTHON" DATA_DIR="${DATA_DIR:-}" "$PYTHON" - "$VERSION/engine.json" <<'PY'

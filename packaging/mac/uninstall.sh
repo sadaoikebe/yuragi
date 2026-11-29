@@ -35,10 +35,13 @@ if [ -n "$REMOVE_DATA" ] && [ -e "$USER_DATA" ]; then
 fi
 
 echo "== 入力ソースの一覧から削除と、入力プログラムの終了"
-# 入力プログラムは、ほかの入力ソースを選んでから止める (MACOS.md §6.3)。
+# 入力プログラムは、有効なほかの入力ソースを選んでから止める (MACOS.md §6.3)。
 CTL="$DEST/Contents/MacOS/ctl"
 if [ -x "$CTL" ]; then
-    "$CTL" select com.apple.keylayout.ABC >/dev/null
+    if ! "$CTL" leave >/dev/null; then
+        echo "エラー: ゆらぎ以外に選べる入力ソースがないため、入力プログラムを止められません。システム設定で入力ソース (ABC など) を追加して選んでから、もう一度実行してください。何も削除していません。" >&2
+        exit 1
+    fi
     for source in "$ID.Roman" "$ID.Japanese" "$ID"; do "$CTL" disable "$source" >/dev/null; done
 fi
 pkill -f "Input Methods/Yuragi.app/Contents" || true

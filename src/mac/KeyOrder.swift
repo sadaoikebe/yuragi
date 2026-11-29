@@ -3,7 +3,8 @@
 //
 // The tap keeps each key from the OS until it has seen it (KeyTap.swift), so it sees a down before
 // handle() gets it, and may see its up, and other keys' ups, before that too. The engine must get them in the order they happened, so an up waits here until every down
-// before it has reached handle() (or has been given up: a key that never comes to this input method).
+// before it has reached handle() (or has been given up: a key that never comes to this input method),
+// and until handle() has sent that down to the engine (settle): before that, the up has nowhere to go.
 // A down the tap took from the OS (a thumb key of a JIS keyboard) never comes to handle(): it waits
 // here the same way, and then goes to its input field from here.
 
@@ -38,7 +39,8 @@ struct KeyOrder {
         let keyboard: Int  // a down: the keyboard type of its event
         let taken: Held?  // a down the tap took: who gets it
         let made: Bool  // a down made by this input program (SentKeys.swift)
-        var settled = false  // a down: handle() has got it (or it was given up, or the tap took it)
+        var arrived = false  // a down handle() has got, until settle()
+        var settled = false  // a down: handle() has sent it on (or it was given up, or the tap took it)
     }
 
     private var queue: [Entry] = []
@@ -62,37 +64,42 @@ struct KeyOrder {
     /// the time the key really went down and keyboard its keyboard type, or nil when the tap has
     /// not seen it. made: the down was made by this input program.
     mutating func arrive(_ code: UInt16) -> (t: UInt64?, keyboard: Int?, made: Bool, keys: [Event]) {
-        guard let index = queue.firstIndex(where: { $0.down && !$0.settled && $0.code == code }) else {
+        guard let index = queue.firstIndex(where: { onItsWay($0) && $0.code == code }) else {
             return (nil, nil, false, [])
         }
-        // Downs before it that handle() never got were not for this input method.
-        for i in 0..<index where queue[i].down { queue[i].settled = true }
-        queue[index].settled = true
-        let found = queue[index]
+        // Downs before it that handle() never got were not for this input method. One handle() has
+        // got is not: handle() may be called again for the next key before it settles the first.
+        for i in 0..<index where onItsWay(queue[i]) { queue[i].settled = true }
         // What the tap saw after this down waits for settle().
-        let after = Array(queue[(index + 1)...])
-        queue.removeSubrange((index + 1)...)
-        let keys = flush()
-        queue.append(contentsOf: after)
-        return (found.t, found.keyboard, found.made, keys)
+        queue[index].arrived = true
+        let found = queue[index]
+        return (found.t, found.keyboard, found.made, flush())
     }
 
     /// The down handle() just had went to the engine (receiver) or not (nil). Then the keys after it go.
     mutating func settle(_ code: UInt16, vk: UInt32, sentTo receiver: KeyReceiver?) -> [Event] {
         if let receiver = receiver { held[code] = Held(receiver: receiver, vk: vk) }
+        if let index = queue.firstIndex(where: { $0.arrived && !$0.settled && $0.code == code }) {
+            queue[index].settled = true
+        }
         return flush()
     }
 
     /// Gives up the downs handle() has not got in transitMs. more: some are still on their way.
     mutating func sweep(now: UInt64) -> (keys: [Event], more: Bool) {
-        for i in queue.indices where queue[i].down && now >= queue[i].t + KeyOrder.transitMs {
+        for i in queue.indices where onItsWay(queue[i]) && now >= queue[i].t + KeyOrder.transitMs {
             queue[i].settled = true
         }
         let keys = flush()
-        return (keys, queue.contains { $0.down && !$0.settled })
+        return (keys, queue.contains(where: onItsWay))
     }
 
-    /// Takes what is at the head of the queue, up to the first down still on its way to handle().
+    /// A down that has not reached handle().
+    private func onItsWay(_ entry: Entry) -> Bool {
+        entry.down && !entry.arrived && !entry.settled
+    }
+
+    /// Takes what is at the head of the queue, up to the first down not yet settled.
     private mutating func flush() -> [Event] {
         var keys: [Event] = []
         while let first = queue.first, !first.down || first.settled {

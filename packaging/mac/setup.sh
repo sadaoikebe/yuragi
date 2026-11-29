@@ -175,17 +175,18 @@ say "  変換  OK"
 # 試運転を終えたファイルをインストール先に移す。
 say ""
 say "== 新しい版への切り替え"
+# 入力プログラムは、有効なほかの入力ソースを選んでから止めて置き換える (MACOS.md §6.3)。
+# ゆらぎを選んでいたなら、置き換えたあとで選び直す (新しい版が起動する)。
+CTL="$STAGE/Yuragi.app/Contents/MacOS/ctl"
+WAS=$("$CTL" current | cut -d " " -f 1)
+"$CTL" leave >/dev/null ||
+    fail "ゆらぎ以外に選べる入力ソースがないため、入力プログラムを止められません。システム設定で入力ソース (ABC など) を追加して選んでください。"
 VERSION="$VERSIONS/$TAG"
 mkdir -p "$VERSIONS"
 if [ -e "$VERSION" ]; then mv "$VERSION" "$VERSION.old-$$"; fi
 mv "$STAGE" "$VERSION"
 rm -rf "$VERSION/selftest-data"
 write_engine_json "$VERSION/engine.json" "$VERSION/app"
-# 入力プログラムは、ほかの入力ソースを選んでから止めて置き換える (MACOS.md §6.3)。
-# ゆらぎを選んでいたなら、置き換えたあとで選び直す (新しい版が起動する)。
-CTL="$VERSION/Yuragi.app/Contents/MacOS/ctl"
-WAS=$("$CTL" current | cut -d " " -f 1)
-"$CTL" select com.apple.keylayout.ABC >/dev/null
 pkill -f "Input Methods/Yuragi.app/Contents" || true
 rm -rf "$DEST"
 mkdir -p "$(dirname "$DEST")"

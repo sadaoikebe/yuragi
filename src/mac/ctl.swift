@@ -1,4 +1,4 @@
-// ctl list | register <app path> | enable <id> | disable <id> | select <id> | current
+// ctl list | register <app path> | enable <id> | disable <id> | select <id> | current | leave
 // The input sources of Yuragi and of its probe (and the current one), through Text Input Sources.
 import Carbon
 import Foundation
@@ -34,6 +34,19 @@ case "select":
     if let s = find(a[2]) { print("select status=\(TISSelectInputSource(s))") } else { print("not found") }
 case "current":
     print(line(TISCopyCurrentKeyboardInputSource().takeRetainedValue()))
+case "leave":
+    // Before Yuragi is stopped (MACOS.md §6.3): an enabled keyboard input source that is not
+    // Yuragi's is selected. Exit status 1 when Yuragi's is still the current one.
+    func ours(_ s: TISInputSource) -> Bool { ((prop(s, kTISPropertyInputSourceID) as String?) ?? "").hasPrefix("io.github.yuragi.") }
+    if ours(TISCopyCurrentKeyboardInputSource().takeRetainedValue()),
+       let other = all().first(where: { !ours($0) && (prop($0, kTISPropertyInputSourceIsEnabled) ?? false)
+           && (prop($0, kTISPropertyInputSourceIsSelectCapable) ?? false)
+           && (prop($0, kTISPropertyInputSourceCategory) as String?) == (kTISCategoryKeyboardInputSource as String) }) {
+        print("select status=\(TISSelectInputSource(other))")
+    }
+    let current = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
+    print(line(current))
+    if ours(current) { exit(1) }
 default:
-    print("usage: ctl list | register <app> | enable <id> | disable <id> | select <id> | current")
+    print("usage: ctl list | register <app> | enable <id> | disable <id> | select <id> | current | leave")
 }

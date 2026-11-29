@@ -6,6 +6,7 @@
 #
 # 入っている版 (入力プログラムの Info.plist の YuragiTag) を見つけて、その版に入っている本体
 # (packaging/mac/uninstall.sh) を呼ぶ。本体はその版の置き場所を知っているので、消すのは入れた版自身に任せる。
+# 版が分からないのにプログラムのフォルダが残っていれば、その残りをここで消す。
 # 引数はそのまま本体に渡す (--remove-data を付けたときだけ利用者のデータも消す)。
 set -eu
 
@@ -21,17 +22,35 @@ if [ -n "$TAG" ] && [ -f "$BODY" ]; then
     exec sh "$BODY" "$@"
 fi
 
-echo "ゆらぎはインストールされていません。"
+# 本体は入力プログラムを消してからプログラムのフォルダを消すので、版が分からないのにフォルダが
+# 残っていれば、本体がそこで止まったか、入力プログラムだけが消されたもので、残りをここで消す。
+LOCAL="$HOME/Library/Application Support/yuragi-ime"
+LEFTOVER=""
+if [ -z "$TAG" ] && [ -e "$LOCAL" ]; then
+    LEFTOVER=1
+    echo "プログラムのフォルダが残っています。削除します: $LOCAL"
+else
+    echo "ゆらぎはインストールされていません。"
+fi
 # README の「全部消す場合」の 1 行は、先にアンインストールしたあとでも利用者のデータを消す
-# (本体の --remove-data と同じく、場所と大きさを見せて確かめてから)。
+# (本体の --remove-data と同じく、場所と大きさを見せて確かめてから。取り消したら何も消さない)。
 USER_DATA="$HOME/.yuragi-ime"
-case " $* " in *" --remove-data "*) ;; *) exit 0 ;; esac
-if [ ! -e "$USER_DATA" ]; then exit 0; fi
-echo "学習データ・登録した単語・設定を削除します: $USER_DATA ($(du -sk "$USER_DATA" | cut -f 1) KB)"
-case " $* " in *" --yes "*) ;; *)
-    printf "削除すると元に戻せません。続行しますか? [y/N] "
-    read -r answer
-    case "$answer" in [Yy]*) ;; *) echo "キャンセルしました。何も変更していません。"; exit 1 ;; esac ;;
-esac
-rm -rf "$USER_DATA" "$HOME/Library/Logs/yuragi-ime"
-echo "  削除: $USER_DATA"
+REMOVE_USER_DATA=""
+case " $* " in *" --remove-data "*) if [ -e "$USER_DATA" ]; then REMOVE_USER_DATA=1; fi ;; esac
+if [ -n "$REMOVE_USER_DATA" ]; then
+    echo "学習データ・登録した単語・設定を削除します: $USER_DATA ($(du -sk "$USER_DATA" | cut -f 1) KB)"
+    case " $* " in *" --yes "*) ;; *)
+        printf "削除すると元に戻せません。続行しますか? [y/N] "
+        read -r answer
+        case "$answer" in [Yy]*) ;; *) echo "キャンセルしました。何も変更していません。"; exit 1 ;; esac ;;
+    esac
+fi
+if [ -n "$LEFTOVER" ]; then
+    rm -rf "$LOCAL"
+    echo "  削除: $LOCAL"
+fi
+if [ -n "$REMOVE_USER_DATA" ]; then
+    rm -rf "$USER_DATA" "$HOME/Library/Logs/yuragi-ime"
+    echo "  削除: $USER_DATA"
+fi
+if [ -n "$LEFTOVER" ]; then echo "アンインストールが完了しました。"; fi

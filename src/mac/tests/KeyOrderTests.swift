@@ -180,6 +180,42 @@ func tests() {
         field = nil
         check(order.seen(A, t: 150, down: false).count, 0, "no up for a field that is gone")
     }
+    do {  // a key seen while handle() is between arrive() and settle() does not drop the up before it
+        var order = KeyOrder()
+        let field = Field()
+        deliver(order.seen(A, t: 100, down: true))
+        deliver(order.seen(A, t: 110, down: false))
+        deliver(order.arrive(A).keys)
+        deliver(order.seen(B, t: 130, down: true))
+        deliver(order.settle(A, vk: vkA, sentTo: field))
+        check(field.ups, ["0/65@110"], "the up of A")
+    }
+    do {  // handle() called again before it settles: the first down is not passed over
+        var order = KeyOrder()
+        let field = Field()
+        deliver(order.seen(A, t: 100, down: true))
+        deliver(order.seen(A, t: 110, down: false))
+        deliver(order.seen(B, t: 120, down: true))
+        deliver(order.seen(B, t: 130, down: false))
+        deliver(order.arrive(A).keys)
+        deliver(order.arrive(B).keys)
+        deliver(order.settle(B, vk: vkB, sentTo: field))
+        check(field.ups, [], "A is not settled yet")
+        deliver(order.settle(A, vk: vkA, sentTo: field))
+        check(field.ups, ["0/65@110", "11/66@130"], "both ups, in order")
+    }
+    do {  // a down handle() has got is not given up while it waits for the engine
+        var order = KeyOrder()
+        let field = Field()
+        deliver(order.seen(A, t: 100, down: true))
+        deliver(order.seen(A, t: 110, down: false))
+        deliver(order.arrive(A).keys)
+        let swept = order.sweep(now: 100 + KeyOrder.transitMs)
+        deliver(swept.keys)
+        check(swept.more, false, "nothing on its way")
+        deliver(order.settle(A, vk: vkA, sentTo: field))
+        check(field.ups, ["0/65@110"], "the up of A")
+    }
 }
 
 @main

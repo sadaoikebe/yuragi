@@ -270,7 +270,7 @@ Windows は、日本語キーボードの設定（`kbd101` か `kbd106`）が PC
 - **有効化は、利用者がシステム設定で行うものとして設計する**〔提案〕。キーボード > 入力ソース > 編集 > ＋ > 日本語 で追加する。一度追加すれば、バンドルを消して入れ直しても有効のまま残る〔実機〕。
   `TISEnableInputSource`（入力プログラム、モードの順）は成功を返しても何も変わらないことがあり、有効な一覧（設定 `com.apple.inputsources` の `AppleEnabledThirdPartyInputSources`）への直接の書き込みも拒まれる。有効でない入力ソースの `TISSelectInputSource` は -50 を返す〔実機〕。
 - **選択**: 有効な入力ソースは `TISSelectInputSource` で選べる〔実機〕。
-- **更新**: ほかの入力ソースへ切り替えてから、プロセスを止め、バンドルを置き換える。次に選ばれたときに新しい版が起動する〔実機〕。選ばれている間に止めない（§4.2）。切り替える前に、変換中の文字を確定する。
+- **更新**: 有効なほかの入力ソースへ切り替えてから、プロセスを止め、バンドルを置き換える。次に選ばれたときに新しい版が起動する〔実機〕。選ばれている間に止めない（§4.2）。切り替えられなければ止めない。切り替える前に、変換中の文字を確定する。
 
 ### 6.3.1 インストール・更新・アンインストール〔リポジトリ〕
 
@@ -281,12 +281,12 @@ Windows は、日本語キーボードの設定（`kbd101` か `kbd106`）が PC
 | 1 | リリース版のスクリプトであることと、動作環境（Apple シリコン、macOS 13 以降、ディスクの空き）を確かめる |
 | 2 | `staging/<tag>/` に、ソースの zip と公証済みの入力プログラム（`Yuragi-macos-arm64.zip`）を取得して展開する。足りない共有物だけ `shared/` に作る。ランタイムは移動できる形の CPython（版と SHA-256 を `setup.sh` に固定）に、ロックファイル（`packaging/mac/requirements.txt`）のとおりに torch と依存を入れる。言語モデルは medium と small の両方を取る |
 | 3 | 本物の入力プログラムで試運転: `Yuragi --selftest <staging の engine.json>`。`--require-lm` 付きで、利用者のデータは使わない |
-| 4 | `staging/<tag>` を `versions/<tag>` へ改名する。ほかの入力ソース（ABC）を選んでから入力プログラムを止め、`~/Library/Input Methods/Yuragi.app` を置き換えて登録する。ゆらぎを選んでいたなら選び直す |
+| 4 | 有効なほかの入力ソースを選ぶ（`ctl leave`。ゆらぎ以外に選べる入力ソースが無ければ、追加を案内して止まる）。`staging/<tag>` を `versions/<tag>` へ改名し、入力プログラムを止め、`~/Library/Input Methods/Yuragi.app` を置き換えて登録する。ゆらぎを選んでいたなら選び直す |
 | 5 | 旧版と、使われていない共有物を片付ける。有効になっていなければ、入力ソースの追加と「入力監視」「アクセシビリティ」の許可を案内する |
 
 - 試運転までは、動いている版に触らない。管理者権限は使わない。
 - 入っている版は、入力プログラムの `Info.plist` の `YuragiTag` で分かる。入力プログラムは `versions/<その tag>/engine.json` を読む。
-- アンインストールは、リリースの `uninstall-mac.sh`（入口。`packaging/mac/uninstall-entry.sh`）が、入っている版の本体（`versions/<tag>/app/packaging/mac/uninstall.sh`）を呼ぶ。入力プログラムと `~/Library/Application Support/yuragi-ime/` を消す。`~/.yuragi-ime/` と記録は、`--remove-data` を付けたときだけ消す。
+- アンインストールは、リリースの `uninstall-mac.sh`（入口。`packaging/mac/uninstall-entry.sh`）が、入っている版の本体（`versions/<tag>/app/packaging/mac/uninstall.sh`）を呼ぶ。入力プログラムと `~/Library/Application Support/yuragi-ime/` を消す。`~/.yuragi-ime/` と記録は、`--remove-data` を付けたときだけ消す。本体は入力プログラムを先に、`~/Library/Application Support/yuragi-ime/` をあとに消す。入口は、版が分からないのにこのフォルダが残っていれば（本体がフォルダの削除で止まった、または入力プログラムだけが消された）、残りを消す。
 
 ### 6.4 アプリごとの差〔実機〕
 
