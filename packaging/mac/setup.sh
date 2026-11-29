@@ -65,10 +65,11 @@ say "  Python $PYTHON_VERSION (github.com/astral-sh/python-build-standalone、�
 say "  PyTorch・transformers ほか (PyPI、約 100MB)"
 say "  Mozc 辞書 (github.com/google/mozc、約 93MB)"
 say "  言語モデル zenz-v2.5-small・zenz-v2.5-medium (huggingface.co、約 790MB)"
+say "ライセンス一覧: https://github.com/$REPO/blob/$TAG/NOTICE.md"
 if [ -n "$YES" ]; then
-    say "続行しますか? [Y/n] Y (--yes)"
+    say "ライセンスに同意して続行しますか? [Y/n] Y (--yes)"
 else
-    printf "続行しますか? [Y/n] "
+    printf "ライセンスに同意して続行しますか? [Y/n] "
     read -r answer
     case "$answer" in ""|[Yy]*) ;; *) fail "キャンセルしました。" ;; esac
 fi

@@ -166,9 +166,8 @@ Say "  transformers・huggingface_hub ほか (PyPI)"
 Say "  Mozc 辞書 (github.com/google/mozc、約 93MB)"
 Say "  言語モデル zenz-v2.5-small (CPU 用、huggingface.co、約 170MB)"
 if ($TorchVariant -ne "cpu") { Say "  言語モデル zenz-v2.5-medium (GPU 用、huggingface.co、約 620MB)" }
-Say "これらには、それぞれのライセンスが付きます (Microsoft の部品、Python、PyTorch、Mozc 辞書、言語モデル)。"
-Say "続行すると、それらに同意したことになります: https://github.com/$Repo/blob/$Tag/NOTICE.md"
-if (-not (Ask "続行しますか?")) { Fail "キャンセルしました。" }
+Say "ライセンス一覧: https://github.com/$Repo/blob/$Tag/NOTICE.md"
+if (-not (Ask "ライセンスに同意して続行しますか?")) { Fail "キャンセルしました。" }
 
 function Get-Asset([string]$url, [string]$dest) {
     if ($AssetDir) { Copy-Item -LiteralPath (Join-Path $AssetDir ($url.Split("/")[-1])) -Destination $dest }
