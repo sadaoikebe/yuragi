@@ -255,7 +255,7 @@ class ProcessTest(BrokerCase):
 
 
 class SelfTestTest(BrokerCase):
-    def test_conversion_completes_after_a_timer(self):
+    def test_conversion_completes_after_lm_done(self):
         self.plan("pending_conversion")
         self.assert_selftest_converts()
 

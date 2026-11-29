@@ -301,6 +301,7 @@ class ContextLearningTest(unittest.TestCase):
         self.learn(None, "原稿", reading="げんこう")
         # The learned whole clause makes the starting interval unambiguous.
         self.learn(None, "原稿の", reading="げんこうの")
+        s._learning.sync()
         k = Keys(lambda msg: dispatch(s, msg))
         self.plain(s, "げんこうの")
         k.tap(SPACE)
@@ -369,6 +370,7 @@ class ContextLearningTest(unittest.TestCase):
         k.tap(SPACE)
         self.assert_hidden_head(k, k.tap(RIGHT), "私製校正")
         self.learn("原稿の", "厚生")
+        s._learning.sync()
         k.tap(LEFT)
         self.assert_hidden_head(k, k.tap(RIGHT), "私製校正")
         for _ in range(4):  # closes the window first
@@ -450,6 +452,7 @@ class ContextLearningTest(unittest.TestCase):
                 prefetch = pipe.spec
                 if mode in ("miss", "deadline"):
                     self.learn(None, "厚生", cost=50_000)
+                    s._learning.sync()
                 reply = k.send("up", SPACE)
                 if mode == "hit":
                     self.assertEqual(len(worker.jobs), 1)
@@ -498,6 +501,7 @@ class ContextLearningTest(unittest.TestCase):
         contexts = [Bunsetsu("", s) for s in ("原稿の", "資料の", "会議の")]
 
         def view():
+            store.sync()
             snap = store.snapshot()
             paths = [{"kind": "plain", "kana": c} for c in "こうせい"]
             return (learning_admin.pairs(LearningStore(self.path)), list(snap.learned()),
@@ -545,7 +549,6 @@ class ContextLearningTest(unittest.TestCase):
                 store.confirm([word("こうせい", "構成")], self.lex)
         self.assertEqual(store.records(), list(view.learned()))
         self.assertEqual(list(store.snapshot().learned()), list(view.learned()))
-        self.assertEqual(store.skipped, 1)
         store.confirm([word("こうせい", "構成")], self.lex)
         self.assertEqual(LearningStore(self.path).snapshot().head("こうせい").surface, "構成")
 

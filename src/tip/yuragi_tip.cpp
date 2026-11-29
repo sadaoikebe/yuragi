@@ -2015,8 +2015,7 @@ private:
         pending_ = r.pending;
         fsm_idle_ = r.fsm_idle;
         composing_ = phase_ != tip_logic::Phase::Empty && phase_ != tip_logic::Phase::Direct;
-        // While a conversion waits for the LM, the engine says when it is done (lm_done): its
-        // timer is for older TIPs that ask again and again.
+        // While a conversion waits for the LM, the engine says when it is done (lm_done).
         timer_pending_ = r.has_timer && !r.direct && !r.pending;
         NoteCandidates(r);
         timeout_due_ = false;  // the reply arms its own deadline

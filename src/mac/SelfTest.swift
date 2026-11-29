@@ -10,6 +10,8 @@ enum SelfTest {
         let toEngine = Pipe(), fromEngine = Pipe()
         child.standardInput = toEngine
         child.standardOutput = fromEngine
+        let exited = DispatchSemaphore(value: 0)
+        child.terminationHandler = { _ in exited.signal() }
         do { try child.run() } catch { return end(5, "the engine could not be started: \(error.localizedDescription)") }
         let arrived = NSCondition()
         var lines: [String] = [], closed = false
@@ -29,9 +31,7 @@ enum SelfTest {
         func write(_ line: String) { try? toEngine.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8)) }
         func stop(_ code: Int32, _ why: String) -> Int32 {
             try? toEngine.fileHandleForWriting.close()
-            let deadline = Date(timeIntervalSinceNow: 10)
-            while child.isRunning && Date() < deadline { usleep(50_000) }
-            if child.isRunning { kill(child.processIdentifier, SIGKILL) }
+            if exited.wait(timeout: .now() + 10) == .timedOut { kill(child.processIdentifier, SIGKILL) }
             return end(code, why)
         }
 
@@ -40,7 +40,7 @@ enum SelfTest {
             guard let message = read(deadline) else { return stop(1, "the engine was not ready") }
             if message["ready"] as? Bool == true { break }
         }
-        var sent = 0, answered = 0, converted = false
+        var sent = 0, answered = 0, converted = false, last = 0
         func send(_ op: String, _ vk: Int, _ t: Int) {
             sent += 1
             write("{\"sid\":1,\"seq\":\(sent),\"op\":\"\(op)\",\"vk\":\(vk),\"t\":\(t)}")
@@ -49,19 +49,18 @@ enum SelfTest {
         // かいはつ on the NICOLA-A plain layer, then Space: one conversion.
         for (i, vk) in [0x57, 0x4C, 0x48, 0x4F, 0x20].enumerated() {
             send("down", vk, i * 300)
-            send("up", vk, i * 300 + 20)
+            last = i * 300 + 20
+            send("up", vk, last)
         }
         deadline = Date(timeIntervalSinceNow: 15)  // a conversion that needs the LM can wait up to 10 s
         while true {
             guard let message = read(deadline) else { return stop(4, "no reply from the engine") }
+            if message["event"] as? String == "lm_done" { send("resolve", 0, last) }
             if message["seq"] == nil { continue }
             if message["error"] as? Bool == true { return stop(2, "the conversion request failed") }
             answered += 1
             if message["converted"] as? Bool == true { converted = true }
-            if answered < sent { continue }
-            guard message["pending"] as? Bool == true, let timer = message["timer"] as? Int else { break }
-            usleep(10_000)
-            send("timeout", 0, timer)
+            if answered == sent && message["pending"] as? Bool != true { break }
         }
         return converted ? stop(0, "converted") : stop(2, "the conversion did not convert")
     }

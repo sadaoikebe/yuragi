@@ -1,4 +1,4 @@
-"""The management tools' line to the broker for status, restart and keymap reload.
+"""The management tools' line to the broker for status, restart, keymap reload and data reload.
 
 On Windows the broker listens on \\\\.\\pipe\\yuragi-ime-<user SID>-<session>; on macOS
 the input program does, on a Unix domain socket (SOCKET_PATH; docs/MACOS.md). Elsewhere
@@ -194,6 +194,22 @@ def reload_keymap(address: str | None = None, timeout: float = 1.0) -> dict | No
         return connection.read_line(seq=1)
     except (OSError, ValueError):
         return None
+    finally:
+        connection.close()
+
+
+def reload_data(address: str | None = None, timeout: float = 1.0) -> None:
+    """Tell the engine that the learning history or the word list was written."""
+    connection = _connect(address, timeout)
+    if connection is None:
+        return
+    try:
+        connection.send(HELLO)
+        if connection.read_line() is not None:
+            connection.send({"op": "reload_data", "seq": 1})
+            connection.read_line(seq=1)
+    except (OSError, ValueError):
+        pass
     finally:
         connection.close()
 

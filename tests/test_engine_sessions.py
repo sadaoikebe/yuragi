@@ -278,7 +278,7 @@ class LmPipelineTest(EngineCase):
         self.request(engine, 1, {"op": "down", "vk": 32, "t": 100})
         reply = self.request(engine, 1, {"op": "up", "vk": 32, "t": 130})
         self.assertEqual((reply["pending"], reply["converted"], reply["composition"],
-                          reply["candidates"], reply["timer"]), (True, False, "宇", [], 140))
+                          reply["candidates"]), (True, False, "宇", []))
         t = 130
         while reply["pending"]:
             time.sleep(0.016)

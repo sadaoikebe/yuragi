@@ -11,6 +11,7 @@ Broker → engine:
       op as for yuragi.ime.server: down/up/timeout/reset/set_direct/set_mode/suggest
       resolve asks for a conversion the engine said was ready (lm_done); it is no key
       reload_keymap reloads the key settings for all sessions
+      reload_data reads the learning history and the word list again
 Engine → broker:
   {"ready":true,"proto":1,"warnings":[...],"keymap":{...}}
   {"sid":3,"seq":17, ...the reply of yuragi.ime.server...}   one per request, in order
@@ -475,6 +476,12 @@ class Engine:
                 log(f"keymap: {where(exc)}")
                 self.channel.warning("keymap")
                 reply = {"keymap_reload": "failed", "reason": "キー設定を読み直せませんでした"}
+        elif msg.get("op") == "reload_data":
+            # The settings window wrote the learning history or the word list.
+            if self.loaded._learning is not None:
+                self.loaded._learning.sync()
+            self.loaded._sync_personal()
+            reply = {}
         elif connection is None:
             log(f"request for a session that is not open (op {msg.get('op')!r})")
             reply = {"error": True}

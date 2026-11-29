@@ -5,7 +5,7 @@
 STATE_DIR/plan.json lists what each start does, in order (the last entry repeats):
   "normal"                 ready, then one reply per request
   "oversized_ready"        ready with a diagnostic longer than the protocol's line limit
-  "pending_conversion"     Space is settled by a timer, as with an async LM
+  "pending_conversion"     Space is settled after lm_done, as with an async LM
 Each start appends "pid birth" to STATE_DIR/starts.
 """
 import json
@@ -55,12 +55,13 @@ def main() -> int:
         if msg.get("op") in ("open", "close"):
             continue
         op = msg["op"]
-        converted = pending and op == "timeout"
+        converted = pending and op == "resolve"
         pending = mode == "pending_conversion" and op == "up" and msg.get("vk") == 0x20
         out.write(json.dumps({"sid": msg["sid"], "seq": msg["seq"], "direct": False,
                               "composition": f"{op}:{msg.get('vk')}", "commit": "",
-                              "converted": converted, "pending": pending,
-                              "timer": msg["t"] + 10 if pending else None}) + "\n")
+                              "converted": converted, "pending": pending, "timer": None}) + "\n")
+        if pending:
+            out.write(json.dumps({"event": "lm_done", "sid": msg["sid"]}) + "\n")
         out.flush()
     return 0
 

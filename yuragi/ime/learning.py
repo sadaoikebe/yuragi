@@ -24,10 +24,9 @@ prediction).
 
 This process appends its own rows and updates the index directly. A file that
 changed otherwise (the management window forgot a pair) is read again from the
-start at the next conversion: one stat per conversion tells. Compaction runs
-once at engine start (compact_if_needed). A file that cannot be read or
-written leaves learning off for now, with a line on stderr when it starts;
-an unreadable file is tried again once its stat changes, or at the next write.
+start when the window says so (the engine's reload_data). Compaction runs
+once at engine start (compact_if_needed). A file that cannot be read
+leaves learning empty, with a line on stderr, until it is read again.
 """
 from __future__ import annotations
 
@@ -50,7 +49,6 @@ DEFAULT_LEARNING_PATH = DEFAULT_RUNTIME_DIR / "learning.jsonl"
 USER_WORD_COST = 6000
 COMPACT_MIN_LINES = 5000  # DESIGN「定数」
 LOCK_WAIT_S = 1.0  # a request waits this long at most, well under the broker's ENGINE_HANG_MS (5 s)
-_UNREAD = object()
 
 
 @dataclass(frozen=True)
@@ -251,8 +249,6 @@ class LearningStore:
         self.revision = 0
         self.lines = 0  # lines of the file, valid or not
         self.skipped = 0  # lines that were not JSON with the needed fields
-        self._seen = None  # the file's (st_dev, st_ino, st_size, st_mtime_ns) when last read
-        self._failed = None  # its stamp when reading it last failed
         # (reading, surface, word) -> the latest such confirmation, oldest first
         self._rows: dict[tuple[str, str, bool], tuple[int, Confirmation]] = {}
         # Pair -> left surface -> latest confirmation in that context.
@@ -260,10 +256,6 @@ class LearningStore:
         # Older rows not used (Confirmation.used), kept through compaction.
         self._index: tuple | None = None  # built when a view needs it
         self.sync()
-
-    @staticmethod
-    def _stamp(st) -> tuple:
-        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
 
     def _changed(self) -> None:
         self.revision += 1
@@ -293,46 +285,31 @@ class LearningStore:
     def _lock(self):
         # Lock a stable sidecar, since compaction replaces the history inode.
         with self.path.with_name(self.path.name + ".lock").open("a+b") as lock:
-            deadline = time.monotonic() + LOCK_WAIT_S
-            while True:
-                try:
-                    if os.name == "nt":
-                        import msvcrt
+            if os.name == "nt":
+                import msvcrt
+                deadline = time.monotonic() + LOCK_WAIT_S
+                while True:
+                    try:
                         lock.seek(0)
                         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("learning history lock held elsewhere") from None
-                    time.sleep(0.02)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("learning history lock held elsewhere") from None
+                        time.sleep(0.02)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)  # waits until the other writer is done
             yield  # closing the file releases the lock
 
     # -- reading the file ----------------------------------------------------
-    def _stat(self):
-        try:
-            return self._stamp(self.path.stat())
-        except FileNotFoundError:
-            return None
-
-    def _clear(self, stamp) -> None:
+    def _read(self) -> None:
+        """The whole file, under the lock."""
         self._rows.clear()
         self._contexts.clear()
         self.lines = self.skipped = 0
-        self._seen = stamp
         self._changed()
-
-    def _sync_locked(self) -> None:
-        stamp = self._stat()
-        if stamp == self._seen:
-            return
-        if stamp is None:
-            self._clear(None)
-            return
         data = self.path.read_bytes().removeprefix(codecs.BOM_UTF8)  # an editor's BOM
-        self._clear(stamp)
         for raw in data.split(b"\n"):
             if not raw.strip():
                 continue
@@ -344,26 +321,18 @@ class LearningStore:
                 self._apply(event, self.lines)
 
     def sync(self) -> None:
-        """Read a changed file with the same lock used by its writers.
-
-        A file that could not be read is not tried again until its stat changes."""
-        stamp = _UNREAD
+        """Read the file again: at the start, and when another program wrote it (reload_data)."""
         try:
-            stamp = self._stat()
-            if stamp == self._seen or (self._seen is _UNREAD and stamp == self._failed):
-                return
-            if stamp is None:
-                self._clear(None)
-            else:
+            if self.path.exists():
                 with self._lock():
-                    self._sync_locked()
+                    self._read()
+            elif self._rows:
+                self._rows.clear()
+                self._contexts.clear()
+                self.lines = self.skipped = 0
+                self._changed()
         except OSError as exc:
-            # A lock held elsewhere is let go of; the same file is tried again.
-            self._failed = None if isinstance(exc, TimeoutError) else stamp
-            if self._seen is not _UNREAD:
-                self._clear(_UNREAD)
-                print(f"learning history unreadable ({type(exc).__name__}); not used for now",
-                      file=sys.stderr, flush=True)
+            print(f"learning history not read ({type(exc).__name__})", file=sys.stderr, flush=True)
 
     def records(self) -> list[Confirmation]:
         """One surviving confirmation per pair, oldest first."""
@@ -379,7 +348,6 @@ class LearningStore:
 
     # -- what conversions read -------------------------------------------------
     def snapshot(self) -> LearningView | None:
-        self.sync()
         if not self._rows:
             return None
         if self._index is None:
@@ -391,11 +359,9 @@ class LearningStore:
     def _writing(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._lock():
-            self._sync_locked()
             yield
 
     def _write_failed(self, exc: OSError) -> None:
-        self._seen = _UNREAD
         print(f"learning history not written ({type(exc).__name__})",
               file=sys.stderr, flush=True)
 
@@ -507,8 +473,6 @@ class LearningStore:
                     stream.write(b"\n")
             stream.write(_encode(rows))
             stream.flush()
-            stamp = self._stamp(os.fstat(stream.fileno()))
-        self._seen = stamp
         for row in rows:
             self.lines += 1
             self._apply(row, self.lines)
@@ -517,23 +481,19 @@ class LearningStore:
     # -- compaction (engine start) -------------------------------------------
     def compact_if_needed(self, *, min_lines: int = COMPACT_MIN_LINES) -> tuple[int, int] | None:
         """Compact when more than half the rows can be dropped."""
-        if self._stat() is None:
+        if not self.path.exists():
             return None
         with self._lock():
-            self._sync_locked()
+            self._read()
             live = dict(self._rows.values())
             live.update(self._context_rows())
             if self.lines <= 2 * len(live) or self.lines <= min_lines:
                 return None
             before = self.lines
             tmp = self.path.with_name(self.path.name + ".tmp")
-            try:
-                tmp.write_bytes(_encode(live[i] for i in sorted(live)))
-                os.replace(tmp, self.path)
-                self._sync_locked()
-            except OSError:
-                self._seen = _UNREAD
-                raise
+            tmp.write_bytes(_encode(live[i] for i in sorted(live)))
+            os.replace(tmp, self.path)
+            self._read()
             return before, len(live)
 
 

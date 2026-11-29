@@ -15,7 +15,7 @@ class ServiceTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.service = admin_service.Service(AdminModel(self.dir))
-        for name in ("status", "retry", "reload_keymap"):  # no input program here
+        for name in ("status", "retry", "reload_keymap", "reload_data"):  # no input program here
             patch = mock.patch.object(broker_client, name, return_value=None)
             patch.start()
             self.addCleanup(patch.stop)

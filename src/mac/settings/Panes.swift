@@ -204,12 +204,6 @@ struct StatusPane: View {
             }
         }
         .formStyle(.grouped)
-        .task {
-            // Shown while it changes: a restart takes a moment.
-            while !Task.isCancelled {
-                await model.loadStatus()
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-            }
-        }
+        .task { await model.loadStatus() }
     }
 }

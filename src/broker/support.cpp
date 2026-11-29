@@ -114,27 +114,24 @@ void SelfTest::OnEngineLine(const std::string& line) {
             int t = 0;
             for (int vk : SELFTEST_KEYS) {
                 Send("down", vk, t);
-                Send("up", vk, t + 20);
+                last_t_ = t + 20;
+                Send("up", vk, last_t_);
                 t += 300;
             }
             deadline_ = platform_.Now() + SELFTEST_REPLY_MS;
         }
         return;
     }
-    if (phase_ != Converting || v.Get("seq").kind == tip_json::Value::Null) return;
+    if (phase_ != Converting) return;
+    if (v.Get("event").text == "lm_done") Send("resolve", 0, last_t_);
+    if (v.Get("seq").kind == tip_json::Value::Null) return;
     if (v.Get("error").boolean) {
         Done(SELFTEST_NOT_CONVERTED, "the conversion request failed");
         return;
     }
     ++answered_;
     if (v.Get("converted").boolean) converted_ = true;
-    if (answered_ < sent_) return;
-    long long timer = 0;
-    if (v.Get("pending").boolean && v.Get("timer").Int(timer)) {
-        poll_key_time_ = static_cast<int>(timer);
-        poll_at_ = platform_.Now() + 10;
-        return;
-    }
+    if (answered_ < sent_ || v.Get("pending").boolean) return;
     if (converted_) Done(SELFTEST_OK, "converted");
     else Done(SELFTEST_NOT_CONVERTED, "the conversion did not convert");
 }
@@ -163,10 +160,6 @@ void SelfTest::OnEngineExit(int code) {
 }
 
 void SelfTest::OnTimer() {
-    if (phase_ == Converting && platform_.Now() >= poll_at_) {
-        poll_at_ = NEVER;
-        Send("timeout", 0, poll_key_time_);
-    }
     if (platform_.Now() < deadline_ || phase_ == Finished) return;
     if (phase_ == Ending) {
         platform_.Log("selftest: the engine did not exit; ending it");
@@ -182,6 +175,6 @@ void SelfTest::OnTimer() {
     platform_.KillEngine();
 }
 
-int64_t SelfTest::NextDeadline() const { return phase_ == Finished ? NEVER : std::min(deadline_, poll_at_); }
+int64_t SelfTest::NextDeadline() const { return phase_ == Finished ? NEVER : deadline_; }
 
 }  // namespace broker

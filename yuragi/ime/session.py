@@ -713,7 +713,6 @@ class ImeSession:
         return self._conversion_input(parts)
 
     def _conversion_input(self, parts: list) -> ConversionRequest:
-        self._sync_personal()
         learning = self._learning.snapshot() if self._learning is not None else None
         prev = self._left_bunsetsu
         repeat = self._repeat and not self._partial
@@ -852,7 +851,6 @@ class ImeSession:
         """Open the predictions for the trailing reading, if there are any."""
         if self.prediction == "off" or not self.tokens or self.converted or self._lex is None:
             return
-        self._sync_personal()
         learning = self._learning.snapshot() if self._learning is not None else None
         personal_revision = self.personal.revision if self.personal is not None else None
         if (self.suggestion is not None and self.suggestion.personal_revision == personal_revision

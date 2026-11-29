@@ -59,12 +59,14 @@ class PersonalFileTest(TempFile):
         keys = Keys(lambda msg: dispatch(session, msg))
 
         add_word(self.path, "かか", "花歌")
+        session._sync_personal()
         keys.tap("W")
         keys.tap("W")
         self.assertEqual(keys.tap(SPACE)["composition"], "花歌")
         self.assertEqual(keys.tap(ENTER)["commit"], "花歌")
 
         remove_word(self.path, "かか", "花歌")
+        session._sync_personal()
         keys.tap("W")
         keys.tap("W")
         self.assertEqual(keys.tap(SPACE)["composition"], "かか")
@@ -81,6 +83,7 @@ class PersonalFileTest(TempFile):
         keys.tap("W")
         self.assertEqual(keys.tap("W")["composition"], "佳歌")
         add_word(self.path, "かか", "花歌")  # the default cost is below 佳歌's
+        session._sync_personal()
         self.assertEqual(keys.tap(SPACE)["composition"], "花歌")
 
     def test_conversion_survives_an_unreadable_personal_dictionary(self):
@@ -97,6 +100,7 @@ class PersonalFileTest(TempFile):
         self.assertEqual(keys.tap(ENTER)["commit"], "か")
 
         def convert():
+            session._sync_personal()
             keys.tap("W")
             keys.tap("W")
             keys.tap(SPACE)

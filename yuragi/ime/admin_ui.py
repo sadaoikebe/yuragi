@@ -121,12 +121,14 @@ class AdminModel:
             word = personal.add_word(self.personal_file, reading, surface, pos, cost_value)
         except ValueError as exc:
             return Outcome(False, str(exc))
+        broker_client.reload_data()
         return Outcome(True, f"登録しました: {word.reading} → {word.surface}"
                              f"（{word.pos}、コスト {word.cost}）")
 
     def remove_word(self, reading: str, surface: str) -> Outcome:
         if not personal.remove_word(self.personal_file, reading, surface):
             return Outcome(False, f"登録されていません: {reading} → {surface}")
+        broker_client.reload_data()
         return Outcome(True, f"削除しました: {reading} → {surface}")
 
     # -- learning --------------------------------------------------------------
@@ -167,6 +169,7 @@ class AdminModel:
             return Outcome(False, "学習履歴がまだありません")
         if not learning_admin.forget(self.learning_file, reading, surface):
             return Outcome(False, f"学習していません: {reading} → {surface}")
+        broker_client.reload_data()
         return Outcome(True, f"忘れました: {reading} → {surface}")
 
     def promote(self, reading: str, surface: str, pos: str = "名詞") -> Outcome:
@@ -179,6 +182,7 @@ class AdminModel:
             return Outcome(False, str(exc))
         if word is None:
             return Outcome(False, f"学習していません: {reading} → {surface}")
+        broker_client.reload_data()
         return Outcome(True, f"単語登録しました: {word.reading} → {word.surface}（{word.pos}）。"
                              "学習履歴を消しても残ります")
 

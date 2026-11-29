@@ -589,7 +589,6 @@ class DeadlineTest(unittest.TestCase):
         for event in tail.events[:3]:  # still pending: keys queue up
             reply = pipe.handle(dict(event))
             self.assertTrue(reply["pending"])
-            self.assertEqual(reply["timer"], min(reply["timer"], event["t"] + 10))
         clock.now += DEADLINE_MS / 1000
         log = io.StringIO()
         with redirect_stderr(log):

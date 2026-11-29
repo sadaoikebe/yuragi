@@ -43,7 +43,6 @@ DEADLINE_MS = 600
 DEADLINE_CALIBRATIONS = 10
 REQUIRED_LM_DEADLINE_MS = 10_000
 LM_FAULTS = 2  # in a row: the LM is not used any more
-POLL_MS = 10
 PREFETCH_DELAY_MS = 30
 
 
@@ -293,7 +292,6 @@ class ConnectionPipeline:
         self.queue: deque[tuple[dict, Keymap]] = deque()
         self.deferred_down: dict | None = None
         self.await_keymap: Keymap | None = None
-        self.last_t = 0
         self.job: Job | None = None  # the awaited conversion's job
         self.spec: Job | None = None  # the last prefetch
         self.spec_key: tuple | None = None
@@ -302,8 +300,6 @@ class ConnectionPipeline:
         op = msg.get("op")
         if op == "suggest":
             return suggestion_reply(self.sess, msg, busy=self.worker.busy())
-        if "t" in msg:
-            self.last_t = int(msg["t"])
         if op == "reset" or (op == "set_direct" and msg["direct"] != self.sess.direct
                              and msg.get("commit") is not True):
             self._abandon()
@@ -385,9 +381,6 @@ class ConnectionPipeline:
             reply["resolved_keys"] = resolved_keys
         set_reply_commit(self.sess, msg, reply, commit)
         reply["pending"] = self.sess._await is not None
-        if reply["pending"]:
-            poll = self.last_t + POLL_MS
-            reply["timer"] = poll if reply["timer"] is None else min(reply["timer"], poll)
         return reply
 
     def close(self) -> None:

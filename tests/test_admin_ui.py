@@ -37,8 +37,8 @@ class Base(unittest.TestCase):
         self.learning = self.dir / "learning.jsonl"
         self.personal = self.dir / "personal_lexicon.jsonl"
         # Never the broker of the machine running the tests: no broker by default.
-        self.broker = {"status": None, "retry": False}
-        for name in ("status", "retry"):
+        self.broker = {"status": None, "retry": False, "reload_data": None}
+        for name in ("status", "retry", "reload_data"):
             patcher = mock.patch.object(broker_client, name,
                                         side_effect=lambda *a, n=name: self.broker[n])
             patcher.start()

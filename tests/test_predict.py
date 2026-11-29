@@ -201,9 +201,11 @@ class AutomaticPredictionTest(Fixture):
             path = Path(tmp) / "personal.jsonl"
             self.s.personal = PersonalLexicon(path)
             add_word(path, "とうきゆらぎ", "登記ゆらぎ")
+            self.s._sync_personal()
             due = self.type_prefix()["suggest_at"]
             self.assertEqual(self.suggest(due)["candidates"], ["登記ゆらぎ"])
             remove_word(path, "とうきゆらぎ", "登記ゆらぎ")
+            self.s._sync_personal()
             dispatch(self.s, {"op": "reset"})
             due = self.type_prefix(due + 100)["suggest_at"]
             self.assertNotIn("candidates", self.suggest(due))

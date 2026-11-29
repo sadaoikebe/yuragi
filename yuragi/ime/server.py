@@ -23,7 +23,7 @@ eat: whether the down was consumed (present on down replies). While the LM
       is pending, a down that could be consumed is reserved for later dispatch.
 predicting: the candidates are predictions (Tab acted; the TIP eats that Tab).
 suggest_at: optional idle deadline for the TIP to send {"op":"suggest","t":...}.
-pending: the conversion awaits the LM (engine); poll with timeout at "timer".
+pending: the conversion awaits the LM (engine).
 """
 
 from __future__ import annotations
@@ -311,7 +311,7 @@ def load_session(args, *, lex=None, keyboard=None) -> ImeSession:
     if sess.prediction != "off":
         # Sort the base readings once. Personal additions have their own small index.
         sess.predict_index.keys(sess._lex)
-        sess._sync_personal()
+    sess._sync_personal()
     return sess
 
 
