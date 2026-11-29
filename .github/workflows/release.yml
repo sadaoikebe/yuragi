@@ -16,11 +16,15 @@ permissions:
 
 jobs:
   # 同梱 Python の版の数字は setup.ps1 の 1 か所だけに書く。以降のジョブはここで読んだものを使う。
+  # タグはスクリプトの文字列に刻まれる (setup.ps1 の $Tag = "…"、sed の置換) ので、v<数>.<数>.<数> だけを通す。
   pins:
     runs-on: ubuntu-latest
     outputs:
       python: ${{ steps.read.outputs.python }}
     steps:
+      - name: タグの形を確かめる
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the tag is not v<major>.<minor>.<patch>: $GITHUB_REF_NAME"; exit 1; }
       - uses: actions/checkout@v4
       - id: read
         run: |
@@ -32,6 +36,7 @@ jobs:
   # 秘密の値: MACOS_CERT_P12 (Developer ID Application の証明書と鍵の .p12 を base64 にしたもの)、
   # MACOS_CERT_PASSWORD (その .p12 のパスワード)、NOTARY_APPLE_ID・NOTARY_PASSWORD (公証に使う Apple ID と App 用パスワード)。
   macos:
+    needs: pins
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,7 +113,7 @@ jobs:
 
       - name: TIP・ブローカー・設定ウィンドウのビルドと試験 (Release、タグを埋め込む。登録はしない)
         shell: pwsh
-        run: ./src/tip/dev-build.ps1 -Tag "${{ github.ref_name }}"
+        run: ./src/tip/dev-build.ps1 -Tag $env:GITHUB_REF_NAME
 
       - name: モデルの固定リビジョンの存在確認
         shell: pwsh
