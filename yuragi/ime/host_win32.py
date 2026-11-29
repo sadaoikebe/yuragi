@@ -281,8 +281,12 @@ def dispatch(hwnd, msg, wparam, lparam):
                 document += extra
             redraw_if_changed(hwnd)
         return 0
-    if msg in (WM_SETFOCUS, WM_KILLFOCUS) and recorder is not None:
-        recorder.on_focus(msg == WM_SETFOCUS, now_ms())
+    if msg in (WM_SETFOCUS, WM_KILLFOCUS):
+        if recorder is not None:
+            recorder.on_focus(msg == WM_SETFOCUS, now_ms())
+        elif msg == WM_KILLFOCUS:
+            # The keys held now (Alt of Alt+Tab) go up in another window, as with the TIP's reset.
+            session.reset()
         redraw_if_changed(hwnd)
         return 0
     if msg in (WM_KEYDOWN, WM_SYSKEYDOWN):
