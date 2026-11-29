@@ -29,8 +29,11 @@ public sealed partial class KeysPage : UserControl, IPane
         Presets.ItemsSource = table.Presets;
         Presets.SelectedIndex = table.Selected;
         Table.ItemsSource = table.Rows;
-        Table.SelectedItem = table.Rows.FirstOrDefault(row => row.Key == selected);
-        if (Table.SelectedItem is not null) Table.ScrollIntoView(Table.SelectedItem);
+        // A key that has left the table (another preset, 元に戻す) is no longer selected.
+        var row = table.Rows.FirstOrDefault(each => each.Key == selected);
+        selected = row?.Key;
+        Table.SelectedItem = row;
+        if (row is not null) Table.ScrollIntoView(row);
         Presets.SelectionChanged += OnPreset;
         Table.SelectionChanged += OnKey;
         Rename.Visibility = table.Custom ? Visibility.Visible : Visibility.Collapsed;
