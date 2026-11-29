@@ -197,6 +197,43 @@ runs on beside its exe, and the release workflow attaches that folder as
 | --- | --- | --- |
 | `Microsoft.UI.Xaml*`, `Microsoft.WindowsAppRuntime*` and the other Windows App SDK files | Windows App SDK 2.7.0 (WinUI 3) | Microsoft Software License Terms, Microsoft Windows App SDK (`license.txt` in the package `Microsoft.WindowsAppSDK.WinUI`); section 3 permits distributing the files the package places with an application |
 | `coreclr.dll`, `System.*.dll` and the other .NET files | .NET 10 runtime | MIT (`LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT` in the package `Microsoft.NETCore.App.Runtime.win-x64`) |
+| `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.Core.Projection.dll`, `WebView2Loader.dll` | Microsoft Edge WebView2 SDK 1.0.3719.77 (placed by the Windows App SDK package) | BSD-style, below (`LICENSE.txt` in the package `Microsoft.Web.WebView2`) |
+
+The Windows App SDK files are not under this project's MIT license: whoever
+installs or passes on `yuragi-settings.zip` does so under the Microsoft
+Software License Terms named above. The installer says so before it downloads.
+
+The WebView2 SDK's license:
+
+```
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * The name of Microsoft Corporation, or the names of its contributors
+may not be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 On macOS the runtime is a relocatable CPython 3.13.18 build from
 https://github.com/astral-sh/python-build-standalone (release 20261124; the PSF
