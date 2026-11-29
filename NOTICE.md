@@ -307,6 +307,9 @@ from a photo and traced into an outline (`assets/icon/src/glyph.json`); the
 | SampleIME (Windows-classic-samples) | MIT。TSF の読み物。ソースは同梱していない |
 | CorvusSKK | MIT ほか。TSF の読み物。ソースは同梱していない |
 | Mozc win32 tip | BSD-3-Clause。作法の参照。ソースは同梱していない |
+| Mozc の macOS 版（`src/mac/main.mm`） https://github.com/google/mozc | BSD-3-Clause。macOS 版で入力ソースを登録する手順（`src/mac/Register.swift`）の参照。ソースは同梱していない |
+| Zenzai（AzooKeyKanaKanjiConverter） https://github.com/azooKey/AzooKeyKanaKanjiConverter | MIT。zenz に表記を書かせる手順とプロンプトの書式（`yuragi/ime/zenz.py`、`docs/CONVERSION.md`）の参照。ソースは同梱していない |
+| axwatch https://github.com/AprilNEA/axwatch | Apache-2.0 または MIT。macOS の許可が変わったときに OS が出す知らせについての測定結果の参照。ソースは同梱していない |
 | NICOLA 配列規格書（日本語入力コンソーシアム） http://nicola.sunicom.co.jp/spec/kikaku.htm | かな配列と同時打鍵の判定規則はこの規格に基づく |
 | 「Ｊａｐａｎｉｓｔのキー割り当て（デフォルト設定）～親指シフト・キーボード（FMV－KB２３２、FKB７６２８）指定時～」（shibue、ブログ「東京の空の下より」、2011年） http://dohenkutsu.cocolog-nifty.com/japanist_key_assign.pdf | Japanist プリセット（`yuragi/data/keymaps/japanist.json`）の、キーの働きの参照 |
 
