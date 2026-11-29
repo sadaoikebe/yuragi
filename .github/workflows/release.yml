@@ -329,6 +329,9 @@ jobs:
           # The settings window, and its work in the bundled runtime (admin_args in engine.json).
           $engine = Get-Content (Join-Path $local "versions\$env:TAG\engine.json") -Raw | ConvertFrom-Json
           if (-not (Test-Path -LiteralPath $engine.settings)) { throw "no settings window at $($engine.settings)" }
+          # A piped native command's stdin is written in the console's encoding, which on the runner
+          # (code page 65001) puts a BOM first. The settings window sends none (src/settings/Service.cs).
+          [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
           Push-Location -LiteralPath $engine.app
           $reply = '{"op":"state"}' | & $engine.python @($engine.admin_args) | ConvertFrom-Json
           Pop-Location
