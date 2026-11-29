@@ -252,6 +252,19 @@ class ProcessTest(BrokerCase):
         tip.send({"op": "quit"})
         self.assertEqual(proc.wait(timeout=WAIT), 0)
 
+    def test_quit_ends_the_broker_while_the_engine_reads_nothing(self):
+        # The requests the engine does not read fill its input pipe (a few KiB): quit still
+        # ends the broker, before the engine counts as hung.
+        self.plan("stalled")
+        proc = self.start()
+        tip = self.tip()
+        tip.hello()
+        tip.wait_state("ready")
+        for seq in range(1, 501):
+            tip.key(seq)
+        tip.send({"op": "quit"})
+        self.assertEqual(proc.wait(timeout=WAIT), 0)
+
 
 class SelfTestTest(BrokerCase):
     def test_conversion_completes_after_lm_done(self):

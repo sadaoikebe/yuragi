@@ -6,12 +6,14 @@ STATE_DIR/plan.json lists what each start does, in order (the last entry repeats
   "normal"                 ready, then one reply per request
   "oversized_ready"        ready with a diagnostic longer than the protocol's line limit
   "pending_conversion"     Space is settled after lm_done, as with an async LM
+  "stalled"                ready, then reads nothing (its input pipe fills up)
 Each start appends "pid birth" to STATE_DIR/starts.
 """
 import json
 import os
 from pathlib import Path
 import sys
+import time
 
 
 def birth(pid: int):
@@ -49,6 +51,9 @@ def main() -> int:
         ready["diagnostic"] = "x" * (1024 * 1024)
     out.write(json.dumps(ready) + "\n")
     out.flush()
+    if mode == "stalled":
+        time.sleep(3600)  # the broker's job object ends it
+        return 0
     pending = False
     for line in sys.stdin:
         msg = json.loads(line)

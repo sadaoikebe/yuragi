@@ -496,6 +496,11 @@ public:
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits, sizeof limits);
     }
+    // The engine goes first (the job's KILL_ON_JOB_CLOSE): an engine that reads nothing would
+    // otherwise keep input_'s writer in WriteFile, and the broker from ending.
+    ~WinPlatform() {
+        if (job_) CloseHandle(job_);
+    }
 
     void SetHandler(Handler* handler) { handler_ = handler; }
     void StartUi() {
