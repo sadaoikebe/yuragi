@@ -982,7 +982,9 @@ class ImeSession:
         self._clear_cands()
         self.editing = False
         self._cursor = None
-        segment.fixed, segment.raw = True, False
+        # An edited clause that holds typed text stays raw: conversion takes it part by part
+        # (_convert_edited_segment), so the typed text does not become part of a reading.
+        segment.fixed, segment.raw = True, segment.raw and segment.literal
         segment.index = -1
         selected = segment.selected
         # A literal keeps its kind: a symbol or a run of digits has its own rows.

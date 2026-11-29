@@ -419,6 +419,19 @@ class PartialCommitTest(unittest.TestCase):
         self.assertEqual(k.press(VK_RETURN)["commit"], "私は学校に")
         self.assertEqual(self.rows(), [])
 
+    def test_width_cycle_on_an_edited_clause_keeps_the_typed_text_out_of_learning(self):
+        # Backspace leaves 学校 as typed text. After Shift+無変換, conversion still takes it
+        # as typed text, so learning gets no row whose reading is 学校.
+        k = self.typed("わたしはがっこうにいく", learning=True)
+        k.convert()
+        for _ in range(3):
+            edited = k.press(0x08)
+        self.assertEqual((edited["phase"], self.surfaces(edited)), ("editing", ["私は", "学校"]))
+        k.press(VK_NONCONVERT, ["shift"])
+        k.press(VK_SPACE)
+        self.assertEqual(k.press(VK_RETURN)["commit"], "私は学校")
+        self.assertEqual(self.rows(), [])
+
     def test_deleting_a_one_character_last_clause_opens_the_previous_one(self):
         lex = MozcLex({"き": [Entry("木", "き", 1, 1, 100)], "か": [Entry("蚊", "か", 1, 1, 100)]},
                       {"き", "か"}, [0] * 4, 2)
