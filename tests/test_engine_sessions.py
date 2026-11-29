@@ -108,9 +108,8 @@ class KeyDispatchTest(EngineCase):
         self.assertEqual(reply["global"], "ime_toggle")
         self.assertEqual((reply["phase"], reply["commit"]), ("empty", ""))
 
-    def test_tip_toggle_takes_priority_over_composing_binding(self):
-        (self.dir / "tip.json").write_text('{"toggle_vk": 32, "toggle_mods": ["ctrl"]}',
-                                          encoding="utf-8")
+    def test_a_global_toggle_takes_priority_over_composing_binding(self):
+        self.write_keymap(["global", "Ctrl+Space", "ime_toggle"])
         engine = self.engine()
         engine.keymap = load_keymap(self.dir).compile()
         self.open(engine, 1)

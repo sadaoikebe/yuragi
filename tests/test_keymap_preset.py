@@ -1,5 +1,5 @@
 """Reading the key settings: a damaged bundled preset stops the engine through
-its startup error path; keymap.json rows and tip.json are checked row by row;
+its startup error path; keymap.json rows are checked row by row;
 the compiled map gives the TIP its eat table."""
 
 import json

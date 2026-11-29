@@ -52,9 +52,6 @@ class KeyEditor:
         settings = self._open()
         self.presets = list(settings.presets)
         labels = [preset.label for preset in settings.presets.values()]
-        if settings.legacy:
-            self.presets.append(None)
-            labels.append(settings.presets[keymap.DEFAULT_PRESET].label + "（従来の切り替えキー）")
         if settings.base is not None:
             self.presets.append(keymap.CUSTOM)
             label = settings.custom_name or "ユーザー定義"
@@ -64,7 +61,7 @@ class KeyEditor:
         self.chords = {str(key): key for key in keys}
         return {
             "presets": labels,
-            "selected": self.presets.index(None if settings.legacy else settings.use),
+            "selected": self.presets.index(settings.use),
             "custom": settings.use == keymap.CUSTOM,
             "name": settings.custom_name,
             "notes": ([settings.error] if settings.error else []) + settings.notes,
@@ -77,9 +74,8 @@ class KeyEditor:
     def select_preset(self, index: int) -> Outcome:
         settings = self._open()
         use = self.presets[index]
-        if use is not None and (use != settings.use or settings.legacy):
+        if use != settings.use:
             settings.use = use
-            settings.legacy.clear()
             self.dirty = True
         return Outcome(True, "")
 
@@ -99,7 +95,7 @@ class KeyEditor:
     def detail(self, key: str) -> dict:
         """What one key does in each phase, and what it can be given there."""
         settings, chord = self._open(), self.chords[key]
-        active = settings.overrides if settings.use == keymap.CUSTOM else settings.legacy
+        active = settings.overrides if settings.use == keymap.CUSTOM else {}
         rows = settings.bindings()
         phases = []
         for phase, label in PHASES.items():

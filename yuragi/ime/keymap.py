@@ -10,10 +10,7 @@ from functools import cache
 from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
-from yuragi.chord.keys import (
-    ALT, DEFAULT_KEYBOARD, KEYBOARDS, MODE_KEYS, MODIFIER_VKS, SPACE, VK_OEM_3, WIN, Chord, Keyboard,
-    modifier_bits,
-)
+from yuragi.chord.keys import DEFAULT_KEYBOARD, MODE_KEYS, SPACE, WIN, Chord, Keyboard
 from . import config
 from .commands import COMMANDS, Command, INPUT, SEND_KEYS
 
@@ -23,8 +20,6 @@ DEFAULT_PRESET = "ms-ime"
 PLATFORM_PRESET = "macos" if sys.platform == "darwin" else DEFAULT_PRESET
 KEYMAP_NAME = "keymap.json"
 CUSTOM = "custom"
-DEFAULT_TOGGLE = Chord("`", ALT)  # tip.json's default: Alt+` as pressed, which Windows makes 漢字
-KANJI = Chord("漢字")
 
 PARENT = {
     "direct": "global",
@@ -215,36 +210,12 @@ def default_keymap() -> Keymap:
     return Keymap(preset.bindings, preset.unbound_input)
 
 
-def _legacy_overrides(data_dir: Path) -> Bindings:
-    """Carry the previous tip.json toggle through to the negotiated table. The versions that
-    wrote tip.json knew only the US keyboard, so its key code is read as one."""
-    try:
-        tip = _read_object(data_dir / "tip.json")
-    except (OSError, ValueError):
-        return {}
-    vk = tip.get("toggle_vk", VK_OEM_3)
-    mods = tip.get("toggle_mods", ["alt"])
-    if type(vk) is not int or not (0 < vk <= 0xFF) or vk in MODIFIER_VKS:
-        return {}
-    if not isinstance(mods, list) or any(m not in ("shift", "ctrl", "alt") for m in mods):
-        return {}
-    chord = KEYBOARDS["ansi101"].chord(vk, modifier_bits(mods, set()))
-    if chord == DEFAULT_TOGGLE or chord.typing:
-        return {}
-    try:
-        Chord.parse(str(chord))
-    except ValueError:
-        return {}
-    return {("global", KANJI): None, ("global", chord): "ime_toggle"}
-
-
 @dataclass
 class KeymapSettings:
     presets: dict[str, Preset]
     use: str = DEFAULT_PRESET
     base: str | None = None
     overrides: Bindings = field(default_factory=dict)
-    legacy: Bindings = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     error: str | None = None
     custom_name: str = ""
@@ -252,10 +223,10 @@ class KeymapSettings:
     def bindings(self) -> Bindings:
         if self.use == CUSTOM:
             return merged_bindings(self.presets[self.base].bindings, self.overrides)
-        return merged_bindings(self.presets[self.use].bindings, self.legacy)
+        return self.presets[self.use].bindings
 
     def compile(self) -> Keymap:
-        if self.use == DEFAULT_PRESET and not self.legacy:
+        if self.use == DEFAULT_PRESET:
             return default_keymap()
         preset = self.presets[self.base if self.use == CUSTOM else self.use]
         return Keymap(self.bindings(), preset.unbound_input)
@@ -264,8 +235,7 @@ class KeymapSettings:
         if self.use != CUSTOM:
             self.base, self.use = self.use, CUSTOM
             self.custom_name = ""
-            self.overrides = self.legacy.copy()
-            self.legacy.clear()
+            self.overrides = {}
 
     def save(self, data_dir: Path) -> None:
         raw = {"version": 1, "use": self.use}
@@ -296,9 +266,7 @@ def load_keymap(data_dir: Path, *, list_presets: bool = False) -> KeymapSettings
     try:
         raw = _read_object(data_dir / KEYMAP_NAME)
     except FileNotFoundError:
-        settings.legacy = _legacy_overrides(data_dir)
-        if not settings.legacy:
-            settings.use = load_preset(PLATFORM_PRESET)
+        settings.use = load_preset(PLATFORM_PRESET)
     except (OSError, ValueError) as exc:
         settings.error = f"{KEYMAP_NAME} を読めません ({exc})"
     else:

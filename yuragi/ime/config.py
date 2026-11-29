@@ -9,9 +9,9 @@ Five settings, each one of a few values (the first is the default):
   space_thumb  "auto", "right" or "left": the thumb that presses Space on a JIS keyboard
                ("auto": either, decided at conversion)
 
-A key the engine does not know is ignored. No file means the defaults; a file
-that cannot be used (broken JSON, a wrong value) means the defaults too, and
-the engine logs why. The engine reads the file when it starts; the management
+A key the engine does not know is ignored, and a value is not checked. No file
+means the defaults; a file that cannot be used (broken JSON) means the defaults
+too, and the engine logs why. The engine reads the file when it starts; the management
 window (admin_ui) edits it. The TIP keeps its own tip.json (read by the C++ side).
 """
 from __future__ import annotations
@@ -43,10 +43,6 @@ def _object(path: Path) -> dict:
         return {}
     if not isinstance(raw, dict):
         raise ValueError(f"{path} does not hold a JSON object")
-    for key, value in raw.items():
-        if key in SETTINGS and (value not in SETTINGS[key] or isinstance(value, bool) != isinstance(
-                SETTINGS[key][0], bool)):
-            raise ValueError(f"{key} is one of {list(SETTINGS[key])}, not {value!r}")
     return raw
 
 

@@ -616,9 +616,7 @@ class ImeSession:
         elif alnum and alnum_key:
             literal = keyboard.alnum_character(vk, shift, caps_lock=caps_lock)
         if literal == "":
-            # A key or face with nothing on it (JIS :, Shift+0): eaten, the input stays.
-            pending = self._finish_pending()
-            return self._after(pending, lambda: None)
+            return None  # a key or face with nothing on it (JIS :, Shift+0): eaten, the input stays
         if literal is not None:
             pending = self._finish_pending()
             continues = alnum or (alnum_key and literal.isascii() and literal.isalpha())

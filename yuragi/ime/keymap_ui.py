@@ -76,15 +76,12 @@ class KeyTab:
         settings = self.settings
         self.presets = list(settings.presets)
         labels = [preset.label for preset in settings.presets.values()]
-        if settings.legacy:
-            self.presets.append(None)
-            labels.append(settings.presets[keymap.DEFAULT_PRESET].label + "（従来の切り替えキー）")
         if settings.base is not None:
             self.presets.append(keymap.CUSTOM)
             label = settings.custom_name or "ユーザー定義"
             labels.append(label + "（ユーザー定義）" if label in labels else label)
         self.preset_box.configure(values=labels)
-        self.preset_box.current(self.presets.index(None if settings.legacy else settings.use))
+        self.preset_box.current(self.presets.index(settings.use))
         self.rename_button.configure(state="normal" if settings.use == keymap.CUSTOM else "disabled")
 
     def _draw(self, chord=None):
@@ -123,9 +120,8 @@ class KeyTab:
 
     def _select_preset(self, _event):
         use = self.presets[self.preset_box.current()]
-        if use is not None and (use != self.settings.use or self.settings.legacy):
+        if use != self.settings.use:
             self.settings.use = use
-            self.settings.legacy.clear()
             self.save_button.configure(state="normal")
             self._draw()
 
@@ -224,7 +220,7 @@ class KeyTab:
                    if keymap.command_allowed(phase, chord, cmd)
                    and keymap.implemented(cmd)}
         key = phase, chord
-        active = self.settings.overrides if self.settings.use == keymap.CUSTOM else self.settings.legacy
+        active = self.settings.overrides if self.settings.use == keymap.CUSTOM else {}
         picked = preset
         if key in active:
             picked = remove
