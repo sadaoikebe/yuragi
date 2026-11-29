@@ -18,7 +18,7 @@
 設定ファイルは `%USERPROFILE%\.yuragi-ime\tip.json`。各項目の既定値を示す。
 
 ```json
-{"toggle_vk":192,"toggle_mods":["alt"],"log":false,"log_text":false,"document_context":true}
+{"log":false,"log_text":false,"document_context":true}
 ```
 
 `document_context` を `false` にすると、文書の左文脈の読み取り、確定位置の監視、打鍵への文脈情報の付加を停止する。

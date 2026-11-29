@@ -227,10 +227,8 @@ static bool ReadJsonFile(const std::wstring& path, tip_json::Value& value) {
 }
 
 // %USERPROFILE%\.yuragi-ime\tip.json (optional):
-//   {"toggle_vk":192,"toggle_mods":["alt"],"log":false,"log_text":false,"document_context":true}
+//   {"log":false,"log_text":false,"document_context":true}
 struct TipConfig {
-    UINT toggle_vk = VK_OEM_3;
-    unsigned toggle_mods = 4;  // shift=1, ctrl=2, alt=4, win=8
     bool log = false, log_text = false;
     bool document_context = true;
     void Load() {
@@ -239,21 +237,6 @@ struct TipConfig {
         if (!n || n >= MAX_PATH) return;
         tip_json::Value v;
         if (!ReadJsonFile(std::wstring(profile) + L"\\.yuragi-ime\\tip.json", v)) return;
-        int vk;
-        if (tip_logic::ReadInt(v, "toggle_vk", vk) && vk > 0 && vk < 256) toggle_vk = (UINT)vk;
-        const auto& mods = v.Get("toggle_mods");
-        if (mods.kind == tip_json::Value::Array) {
-            unsigned mask = 0;
-            bool valid = true;
-            for (const auto& m : mods.array) {
-                if (m.text == "shift") mask |= 1;
-                else if (m.text == "ctrl") mask |= 2;
-                else if (m.text == "alt") mask |= 4;
-                else if (m.text == "win") mask |= 8;
-                else valid = false;
-            }
-            if (valid) toggle_mods = mask;
-        }
         tip_logic::ReadBool(v, "log", log);
         tip_logic::ReadBool(v, "log_text", log_text);
         tip_logic::ReadBool(v, "document_context", document_context);
@@ -1242,15 +1225,6 @@ public:
         client_ = tid;
         settings_.Load();
         keymap_ = tip_logic::DefaultKeyTable();
-        const unsigned toggle = settings_.toggle_vk | (settings_.toggle_mods << 8);
-        constexpr unsigned default_toggle = VK_OEM_3 | (4 << 8);
-        const auto mods = settings_.toggle_mods;
-        if (toggle != default_toggle && !(mods & 8) && !tip_logic::ModifierVk(settings_.toggle_vk) &&
-            !tip_logic::Typing({settings_.toggle_vk, {(mods & 1) != 0, (mods & 2) != 0, (mods & 4) != 0, false}}, keymap_)) {
-            keymap_.rev.clear(); // the broker's copy takes precedence when received
-            keymap_.global.erase(VK_KANJI);  // the row Alt+` reaches
-            keymap_.global[toggle] = tip_logic::GlobalCommand::Toggle;
-        }
         g_log = settings_.log;
         ITfSource* src = nullptr;
         if (SUCCEEDED(tm_->QueryInterface(IID_ITfSource, (void**)&src))) {

@@ -482,5 +482,5 @@ small は CPU で 82 ms（2 CPU で 156 ms）。文を打つときの 1 回の�
   反映はエンジンの起動し直し（「変換エンジンを再起動」）で。
 - 評価用の `yuragi.ime.server` は、モデル、重み、候補の数、確認の回数と時間、スレッド数、装置、時間の記録を引数で調整できる。エンジン（`yuragi.engine`）には、モデル（`--lm-model`・`--lm-cpu-model`）、時間の記録（`--lm-timing`）、`--require-lm` がある。
 
-TIP の設定は別のファイル `~/.yuragi-ime/tip.json`（切り替えキー `toggle_vk` `toggle_mods`、ログ `log` `log_text`、文書の左文脈 `document_context`。
+TIP の設定は別のファイル `~/.yuragi-ime/tip.json`（ログ `log` `log_text`、文書の左文脈 `document_context`。
 [src/tip/README.md](../src/tip/README.md)）。

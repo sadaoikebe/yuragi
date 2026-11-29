@@ -210,7 +210,7 @@ Mozc のコマンド名との対応表は持たない。プリセットは手で
 
 - 修飾の順は Ctrl、Alt、Shift に決める。読み込みでは順不同・大文字小文字の違いを受け付け、書き出しではこの順にそろえる。
 - **表はキーボードによらず 1 枚。** 行のキーは、Windows が IME に届けるキー。エンジンは和音をキーの名前と修飾で持ち、届いた仮想キーコードをセッションのキーボードで名前に直して引く（[JIS.md](JIS.md) §2）。
-  TIP に渡す食べる表（§7.1）だけは、和音を整数 1 つで持つ: `code = 仮想キーコード | 修飾 << 8`（修飾は Shift=1、Ctrl=2、Alt=4。TIP が `tip.json` の `toggle_mods`（`["alt"]` などの名前の並び）から作る値と同じ）。
+  TIP に渡す食べる表（§7.1）だけは、和音を整数 1 つで持つ: `code = 仮想キーコード | 修飾 << 8`（修飾は Shift=1、Ctrl=2、Alt=4）。
 - キー名: `A`–`Z`、`0`–`9`、記号はそのキーボードに印字された文字（US の `` ` `` のキーは `` ` ``、同じ仮想キーコード `VK_OEM_3` の JIS のキーは `@`）、
   `Space` `Enter` `Backspace` `Tab` `ImeOn` `ImeOff` `変換` `無変換` `漢字` `半角/全角` `英数` `ひらがな` `カタカナ` `Esc` `Delete` `Insert` `Home` `End` `PageUp` `PageDown` `Left` `Right` `Up` `Down`
   `F1`–`F24` `CapsLock` `Numpad0`–`Numpad9` `NumpadAdd` `NumpadSubtract` `NumpadMultiply` `NumpadDivide` `NumpadDecimal`。

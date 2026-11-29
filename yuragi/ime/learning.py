@@ -48,7 +48,6 @@ from .config import DEFAULT_RUNTIME_DIR
 DEFAULT_LEARNING_PATH = DEFAULT_RUNTIME_DIR / "learning.jsonl"
 USER_WORD_COST = 6000
 COMPACT_MIN_LINES = 5000  # DESIGN「定数」
-LOCK_WAIT_S = 1.0  # a request waits this long at most, well under the broker's ENGINE_HANG_MS (5 s)
 
 
 @dataclass(frozen=True)
@@ -286,17 +285,14 @@ class LearningStore:
         # Lock a stable sidecar, since compaction replaces the history inode.
         with self.path.with_name(self.path.name + ".lock").open("a+b") as lock:
             if os.name == "nt":
+                import ctypes
                 import msvcrt
-                deadline = time.monotonic() + LOCK_WAIT_S
-                while True:
-                    try:
-                        lock.seek(0)
-                        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError:
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError("learning history lock held elsewhere") from None
-                        time.sleep(0.02)
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                # LOCKFILE_EXCLUSIVE_LOCK on the first byte; the zeroed buffer is the OVERLAPPED.
+                # Waits until the other writer is done.
+                if not kernel32.LockFileEx(ctypes.c_void_p(msvcrt.get_osfhandle(lock.fileno())),
+                                           2, 0, 1, 0, ctypes.create_string_buffer(32)):
+                    raise ctypes.WinError(ctypes.get_last_error())
             else:
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX)  # waits until the other writer is done
