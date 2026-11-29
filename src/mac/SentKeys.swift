@@ -8,7 +8,6 @@ extension Keys {
     /// On the events made here, for the event tap. handle() does not get it: there the key is
     /// known by `expected`.
     private static let sentMark: Int64 = 0x79757261  // "yura"
-    private static var askedToPost = false
     /// The downs made here that handle() has not had yet (main thread), and when each was made.
     private static var expected: [(code: UInt16, flags: NSEvent.ModifierFlags, at: UInt64)] = []
     private static let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
@@ -29,19 +28,9 @@ extension Keys {
         return true
     }
 
-    /// Whether send() can send this key now. Without the permission the OS is asked for it once.
+    /// Whether send() can send this key now. The permission is asked for with the tap's (KeyTap.start).
     static func canSend(_ vk: UInt32) -> Bool {
-        guard code(vk) != nil else { return false }
-        if CGPreflightPostEventAccess() { return true }
-        askToPost()
-        return false
-    }
-
-    /// Asks the OS once for the permission to make key events and to take keys (KeyTap).
-    static func askToPost() {
-        if askedToPost || CGPreflightPostEventAccess() { return }
-        askedToPost = true
-        Log.write("asking for the Accessibility permission: \(CGRequestPostEventAccess())")
+        code(vk) != nil && CGPreflightPostEventAccess()
     }
 
     /// Sends the key of a send_* command, down and up. false: it was not sent (canSend).

@@ -35,7 +35,7 @@ src/mac/dev-uninstall.sh      # 消す。利用者のデータ（~/.yuragi-ime�
 ```
 
 - 先に `src/mac/dev-identity.sh` を 1 回動かす。簡易の署名のままだと、ビルドのたびに「入力監視」の許可が外れる（MACOS.md §6.2）。
-- 初回だけ、「入力監視」の許可を求める表示で Yuragi を許可する。許可すると OS が入力プログラムを起動し直す。
+- 初回だけ、「入力監視」と「アクセシビリティ」の許可を求める表示で Yuragi を許可する。「入力監視」を許可すると OS が入力プログラムを起動し直す。
 - 初回だけ、システム設定 > キーボード > 入力ソース > 編集 > ＋ > 日本語 で「Yuragi」を追加する（MACOS.md §6.3）。入れ直しでは要らない。
 - エンジンの起動のしかたは `~/Library/Application Support/yuragi-ime/versions/dev/engine.json`（形は `src/broker/support.h`）。`DATA_DIR=<フォルダ> src/mac/dev-install.sh` で、エンジンのデータの場所を利用者のもの（`~/.yuragi-ime`）から変えられる。
 - JIS キーボードの動きを、JIS キーボードなしで確かめる: キーのイベントにキーボードの種類 42 を付けて（`CGEvent` の `keyboardEventKeyboardType`）、前面の入力欄へ送る（`CGEvent.post(tap: .cghidEventTap)`。「アクセシビリティ」の許可が要る）。英数 はキーコード 102、かな は 104。押下と解放を別々に送れば、同時打鍵になる。送る前に、送り先の窓が前面にあることを確かめる（前面でないと、キーはほかのアプリに入る）。

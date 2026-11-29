@@ -72,7 +72,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         let key = Down(code: event.keyCode, vk: Keys.vk(event.keyCode, on: keyboard), flags: event.modifierFlags,
                        keyboard: keyboard, t: real?.t)
         let seq = send(key)
-        tap.settle(key.code, vk: key.vk ?? 0, sentTo: seq != nil && real != nil ? self : nil)
+        tap.settle(key.code, vk: key.vk ?? 0, sentTo: seq != nil ? self : nil)
         return ofOS || decide(key, seq)
     }
 
@@ -85,14 +85,12 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
 
     /// Whether the down is eaten. seq: its request, when it went to the engine.
     private func decide(_ key: Down, _ seq: Int?) -> Bool {
-        guard let seq = seq, let vk = key.vk else {
+        guard let seq = seq else {
             if runGlobal(key) { return true }
             if Log.debug { Log.write("passed \(key.code)") }
             notice(key)
             return false
         }
-        // A key the tap did not see was made by a program: it is not held.
-        if key.t == nil { request("up", ["vk": vk, "mods": [String]()]) }
         let commitsBefore = commits
         let hadText = !shown.isEmpty
         var answer = self.answer(to: seq)
@@ -103,7 +101,6 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
                 if Log.debug { Log.write("passed \(key.code) after its command") }
                 return false
             }
-            if key.t == nil { request("up", ["vk": vk, "mods": [String]()]) }
             answer = self.answer(to: next)
         }
         // No reply in time: the table said the engine takes this key, so it is eaten.
@@ -135,15 +132,16 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     /// Sends the down to the engine if the engine takes this key now: its request number.
     private func send(_ key: Down) -> Int? {
         let engine = Engine.shared
-        // Without the event tap there are no key ups to judge chords with: nothing is converted.
-        guard !roman, KeyTap.shared.running, engine.state == .ready,
+        // A key the event tap did not see has no up to judge chords with: it is not converted
+        // (without the permissions, during secure input, a key a program made).
+        guard !roman, let t = key.t, engine.state == .ready,
               let table = engine.table?.forKeyboard(key.keyboard), let vk = key.vk else { return nil }
         let flags = key.flags
         guard table.sendsVk(vk, shift: flags.contains(.shift), ctrl: flags.contains(.control),
                             alt: flags.contains(.option), win: flags.contains(.command),
                             phase: phase, unsettled: !waiting.isEmpty || timer != nil) else { return nil }
         var request: [String: Any] = ["op": "down", "vk": vk, "keyboard": key.keyboard,
-                                      "t": key.t ?? nowMs(), "mods": Keys.mods(flags)]
+                                      "t": t, "mods": Keys.mods(flags)]
         if flags.contains(.capsLock) { request["caps_lock"] = true }
         // The context calls the application, and handle() may be entered for the next key:
         // the number is taken after it, so the downs reach the engine in their order.
@@ -155,8 +153,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         lastSent = seq
         engine.send(sid, request)
         if Log.debug {
-            Log.write("down \(key.code) on \(key.keyboard) seq \(seq) phase \(phase.rawValue) tap \(key.t != nil)"
-                      + " late \(key.t.map { Int(nowMs()) - Int($0) } ?? -1)")
+            Log.write("down \(key.code) on \(key.keyboard) seq \(seq) phase \(phase.rawValue) late \(Int(nowMs()) - Int(t))")
         }
         return seq
     }
@@ -484,7 +481,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
             menu.addItem(item)
         }
         if !KeyTap.shared.running {
-            add("「入力監視」の許可が要ります", nil)
+            add("「入力監視」と「アクセシビリティ」の許可が要ります", nil)
             add("許可の設定を開く", #selector(openPermission(_:)))
         } else if Engine.shared.state == .down {
             add("もう一度試す", #selector(retry(_:)))
@@ -498,7 +495,8 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
 
     @objc func openPermission(_ sender: Any?) {
         KeyTap.shared.start(ask: true)
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+        let pane = CGPreflightListenEventAccess() ? "Privacy_Accessibility" : "Privacy_ListenEvent"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
             NSWorkspace.shared.open(url)
         }
     }

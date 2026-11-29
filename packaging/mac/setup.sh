@@ -222,7 +222,7 @@ if "$CTL" list | grep -q "^$ID type=.* enabled=true"; then
 else
     say "初回だけ、次の 2 つを行ってください:"
     say "  1. システム設定 > キーボード > 入力ソース > 編集 > ＋ > 日本語 で「Yuragi」を追加する"
-    say "  2. 入力メニューで「ひらがな (Yuragi)」を選び、「入力監視」の許可を求める表示で許可する"
+    say "  2. 入力メニューで「ひらがな (Yuragi)」を選び、「入力監視」と「アクセシビリティ」の許可を求める表示で許可する"
     open "x-apple.systempreferences:com.apple.Keyboard-Settings.extension" || true
 fi
 say "更新: インストールと同じ 1 行を再実行します。"

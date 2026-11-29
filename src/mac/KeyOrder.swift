@@ -1,8 +1,8 @@
 // The order of the keys the event tap saw (KeyTap.swift), apart from the OS: which keys may go to
 // the engine now, and the real time and keyboard of a down that handle() has got.
 //
-// The tap sees a down before handle() gets it, and may see its up, and other keys' ups, before that
-// too. The engine must get them in the order they happened, so an up waits here until every down
+// The tap keeps each key from the OS until it has seen it (KeyTap.swift), so it sees a down before
+// handle() gets it, and may see its up, and other keys' ups, before that too. The engine must get them in the order they happened, so an up waits here until every down
 // before it has reached handle() (or has been given up: a key that never comes to this input method).
 // A down the tap took from the OS (a thumb key of a JIS keyboard) never comes to handle(): it waits
 // here the same way, and then goes to its input field from here.
@@ -42,31 +42,23 @@ struct KeyOrder {
 
     private var queue: [Entry] = []
     private var held: [UInt16: Held] = [:]  // downs sent to the engine or taken, until their up
-    private var early: [UInt16: UInt64] = [:]  // downs handle() got before the tap did: when
 
     /// No input field has this input method in its kana mode: what is on its way is forgotten.
     mutating func clear() {
         queue.removeAll()
-        early.removeAll()
     }
 
-    /// The tap saw a key at t. taken: a down it took from the OS, and who gets it.
-    /// nil: a down handle() has had already; else the keys to send.
-    mutating func seen(_ code: UInt16, t: UInt64, down: Bool, keyboard: Int = 0, taken: Held? = nil) -> [Event]? {
-        if down, taken == nil, let at = early[code] {
-            early[code] = nil
-            if at >= t && at - t < KeyOrder.transitMs { return nil }
-        }
+    /// The tap saw a key at t. taken: a down it took from the OS, and who gets it. The keys to send.
+    mutating func seen(_ code: UInt16, t: UInt64, down: Bool, keyboard: Int = 0, taken: Held? = nil) -> [Event] {
         queue.append(Entry(code: code, t: t, down: down, keyboard: keyboard, taken: taken, settled: taken != nil))
         return flush()
     }
 
     /// handle() has a key down. The keys that happened before it go to the engine first; t is
     /// the time the key really went down and keyboard its keyboard type, or nil when the tap has
-    /// not seen it. tracking: the tap is seeing keys, so it will see this one later.
-    mutating func arrive(_ code: UInt16, now: UInt64, tracking: Bool) -> (t: UInt64?, keyboard: Int?, keys: [Event]) {
+    /// not seen it.
+    mutating func arrive(_ code: UInt16) -> (t: UInt64?, keyboard: Int?, keys: [Event]) {
         guard let index = queue.firstIndex(where: { $0.down && !$0.settled && $0.code == code }) else {
-            if tracking { early[code] = now }
             return (nil, nil, [])
         }
         // Downs before it that handle() never got were not for this input method.

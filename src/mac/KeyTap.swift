@@ -1,8 +1,9 @@
 // The keys as the OS sees them (MACOS.md §6.1): InputMethodKit gives the downs late and no ups, so
-// an event tap (it needs the "Input Monitoring" permission) supplies the real time of each down,
-// its keyboard, and the ups. Whether a key is eaten is still answered in handle().
-// With the "Accessibility" permission too, the tap takes the thumb keys of a JIS keyboard (英数 and
-// かな, MACOS.md §5.2) before the OS changes the input source for them; they go to the engine from here.
+// an event tap supplies the real time of each down, its keyboard, and the ups. Whether a key is
+// eaten is still answered in handle(). The tap needs the "Input Monitoring" and "Accessibility"
+// permissions: it keeps each key from the OS until it has seen it, so a down handle() gets that it
+// has not seen never comes to it. It takes the thumb keys of a JIS keyboard (英数 and かな,
+// MACOS.md §5.2) before the OS changes the input source for them; they go to the engine from here.
 // The order the engine gets them in is KeyOrder's; this file owns the tap, its thread and the timer.
 //
 // The tap has a thread of its own: the main thread stops while handle() waits for the engine and
@@ -13,20 +14,15 @@ import Cocoa
 final class KeyTap {
     static let shared = KeyTap()
 
-    /// How long handle() waits for the tap to see a down it has not seen yet (ms). The tap sees a
-    /// key first; one it has not seen after this was made by a program.
-    static let confirmMs = 20
-
     private var port: CFMachPort?
-    private var asked = false
     private var sweep: DispatchSourceTimer?
-    /// Guards what follows; signalled when the tap has seen a key.
-    private let state = NSCondition()
+    /// Guards what follows.
+    private let state = NSLock()
     private var order = KeyOrder()
     private var outgoing: [KeyOrder.Event] = []  // keys the tap's thread found, until the main thread sends them
     private var tracked = false
+    private var asked = false
     private weak var owner: KeyReceiver?
-    private var takes = false  // the tap can keep a key from the OS
     private var taken: Set<UInt16> = []  // the thumb keys the tap took, until their up
 
     /// Keys are tracked only while an input field has this input method in its kana mode. The
@@ -47,17 +43,15 @@ final class KeyTap {
 
     var running: Bool { port != nil }
 
-    /// Starts the tap if the permission is there. ask: request the permission once (the OS shows
-    /// its dialog, and starts this process again when the user allows it). A tap that only
-    /// listens is made again once the "Accessibility" permission is there: then it takes keys.
+    /// Starts the tap if both permissions are there. ask: request both once, together (the OS
+    /// shows its dialogs, and starts this process again when the user allows Input Monitoring).
     func start(ask: Bool) {
-        let take = CGPreflightPostEventAccess()
-        if port != nil && (takes || !take) { return }
-        if !CGPreflightListenEventAccess() {
+        if port != nil { return }
+        if !CGPreflightListenEventAccess() || !CGPreflightPostEventAccess() {
             if !ask || asked { return }
             asked = true
             // The request alone does not always bring the OS's dialog; creating the tap does.
-            Log.write("asking for Input Monitoring: \(CGRequestListenEventAccess())")
+            Log.write("asking for Input Monitoring and Accessibility: \(CGRequestListenEventAccess()) \(CGRequestPostEventAccess())")
         }
         let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
         func make(_ options: CGEventTapOptions) -> CFMachPort? {
@@ -66,16 +60,13 @@ final class KeyTap {
                 KeyTap.shared.seen(type, event) ? Unmanaged.passUnretained(event) : nil
             }, userInfo: nil)
         }
-        guard let port = make(take ? .defaultTap : .listenOnly), CGPreflightListenEventAccess() else {
-            // Without the permission the tap gets nothing: the OS starts this process again once it is given.
-            if self.port == nil { Log.write("event tap not usable yet") }
+        guard let port = make(.defaultTap), CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else {
+            // Without both permissions there is no tap: the OS starts this process again once Input
+            // Monitoring is given, and they are looked at again when an input field is activated.
+            Log.write("event tap not usable yet")
             return
         }
-        if let old = self.port { CFMachPortInvalidate(old) }  // its thread ends with it
         self.port = port
-        state.lock()
-        takes = take
-        state.unlock()
         let source = CFMachPortCreateRunLoopSource(nil, port, 0)
         let thread = Thread {
             CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
@@ -85,7 +76,7 @@ final class KeyTap {
         thread.name = "yuragi.keytap"
         thread.qualityOfService = .userInteractive
         thread.start()
-        Log.write(take ? "event tap on, taking the thumb keys" : "event tap on")
+        Log.write("event tap on")
     }
 
     /// On the tap's thread. false: the event is kept from the OS.
@@ -109,20 +100,11 @@ final class KeyTap {
         var take: KeyOrder.Held?
         if down, let vk = Keys.thumbs[code], let owner = owner, Keys.keyboard(keyboard) == "jis106",
            event.flags.isDisjoint(with: [.maskShift, .maskControl, .maskAlternate, .maskCommand]) {
-            if takes {
-                take = KeyOrder.Held(receiver: owner, vk: vk)
-                taken.insert(code)
-            } else {
-                DispatchQueue.main.async { Keys.askToPost() }
-            }
+            take = KeyOrder.Held(receiver: owner, vk: vk)
+            taken.insert(code)
         }
         let kept = take != nil || (!down && taken.remove(code) != nil)
-        guard let keys = order.seen(code, t: t, down: down, keyboard: keyboard, taken: take) else {
-            state.unlock()  // handle() has had this one
-            return true
-        }
-        outgoing.append(contentsOf: keys)
-        state.broadcast()
+        outgoing.append(contentsOf: order.seen(code, t: t, down: down, keyboard: keyboard, taken: take))
         state.unlock()
         if Log.debug { Log.write("tap \(down ? "down" : "up") \(code) t \(t) keyboard \(keyboard)\(kept ? " taken" : "")") }
         DispatchQueue.main.async {
@@ -137,18 +119,10 @@ final class KeyTap {
 
     /// handle() has a key down. The keys that happened before it go to the engine first; the
     /// result is the time the key really went down and its keyboard type, or nil when the tap has
-    /// not seen it.
+    /// not seen it (a key made by a program, or one the OS kept from the tap: secure input).
     func arrive(_ code: UInt16) -> (t: UInt64, keyboard: Int)? {
         state.lock()
-        // Not recorded as early yet: the tap's copy, if it comes, is to be queued.
-        var found = order.arrive(code, now: nowMs(), tracking: false)
-        if found.t == nil && port != nil && tracked {
-            let deadline = Date(timeIntervalSinceNow: Double(KeyTap.confirmMs) / 1000)
-            while found.t == nil && state.wait(until: deadline) {  // the tap's thread works meanwhile
-                found = order.arrive(code, now: nowMs(), tracking: false)
-            }
-            if found.t == nil { found = order.arrive(code, now: nowMs(), tracking: true) }
-        }
+        let found = order.arrive(code)
         let keys = pending(found.keys)
         state.unlock()
         send(keys)

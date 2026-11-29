@@ -30,8 +30,8 @@ let vkA: UInt32 = 0x41, vkB: UInt32 = 0x42, vkX: UInt32 = 0x58, vkLeft: UInt32 =
 
 /// A down the tap saw, then handle() got and sent to the engine.
 func press(_ order: inout KeyOrder, _ code: UInt16, vk: UInt32, t: UInt64, to field: Field) {
-    deliver(order.seen(code, t: t, down: true)!)
-    deliver(order.arrive(code, now: t + 10, tracking: true).keys)
+    deliver(order.seen(code, t: t, down: true))
+    deliver(order.arrive(code).keys)
     deliver(order.settle(code, vk: vk, sentTo: field))
 }
 
@@ -39,22 +39,22 @@ func tests() {
     do {  // the down's real time; its up goes to the field it was sent to
         var order = KeyOrder()
         let field = Field()
-        deliver(order.seen(A, t: 100, down: true)!)
-        let arrived = order.arrive(A, now: 120, tracking: true)
+        deliver(order.seen(A, t: 100, down: true))
+        let arrived = order.arrive(A)
         check(arrived.t, 100, "the time the tap saw")
         deliver(arrived.keys)
         deliver(order.settle(A, vk: vkA, sentTo: field))
         check(field.ups, [], "nothing before the up")
-        deliver(order.seen(A, t: 180, down: false)!)
+        deliver(order.seen(A, t: 180, down: false))
         check(field.ups, ["0/65@180"], "the up")
     }
     do {  // an up the tap saw before handle() got the down waits for it
         var order = KeyOrder()
         let field = Field()
-        deliver(order.seen(A, t: 100, down: true)!)
-        deliver(order.seen(A, t: 110, down: false)!)
+        deliver(order.seen(A, t: 100, down: true))
+        deliver(order.seen(A, t: 110, down: false))
         check(field.ups, [], "the down is still on its way")
-        let arrived = order.arrive(A, now: 130, tracking: true)
+        let arrived = order.arrive(A)
         check(arrived.t, 100, "the time the tap saw")
         deliver(arrived.keys)
         check(field.ups, [], "not before the down is sent")
@@ -64,36 +64,36 @@ func tests() {
     do {  // down A, down B, up A: the up of A goes after the down of B
         var order = KeyOrder()
         let field = Field()
-        deliver(order.seen(A, t: 100, down: true)!)
-        deliver(order.seen(B, t: 110, down: true)!)
-        deliver(order.seen(A, t: 120, down: false)!)
-        deliver(order.arrive(A, now: 125, tracking: true).keys)
+        deliver(order.seen(A, t: 100, down: true))
+        deliver(order.seen(B, t: 110, down: true))
+        deliver(order.seen(A, t: 120, down: false))
+        deliver(order.arrive(A).keys)
         deliver(order.settle(A, vk: vkA, sentTo: field))
         check(field.ups, [], "B is still on its way")
-        let arrived = order.arrive(B, now: 135, tracking: true)
+        let arrived = order.arrive(B)
         check(arrived.t, 110, "the time of B")
         deliver(arrived.keys)
         check(field.ups, [], "not before B is sent")
         deliver(order.settle(B, vk: vkB, sentTo: field))
         check(field.ups, ["0/65@120"], "after B is sent")
-        deliver(order.seen(B, t: 150, down: false)!)
+        deliver(order.seen(B, t: 150, down: false))
         check(field.ups, ["0/65@120", "11/66@150"], "the up of B")
     }
     do {  // a down that was not sent to the engine has no up
         var order = KeyOrder()
         let field = Field()
-        deliver(order.seen(A, t: 100, down: true)!)
-        deliver(order.arrive(A, now: 110, tracking: true).keys)
+        deliver(order.seen(A, t: 100, down: true))
+        deliver(order.arrive(A).keys)
         deliver(order.settle(A, vk: 0, sentTo: nil))
-        deliver(order.seen(A, t: 150, down: false)!)
+        deliver(order.seen(A, t: 150, down: false))
         check(field.ups, [], "no up")
     }
     do {  // a down that never comes to handle() is given up after transitMs; the ups behind it go then
         var order = KeyOrder()
         let field = Field()
         press(&order, X, vk: vkX, t: 100, to: field)
-        deliver(order.seen(A, t: 200, down: true)!)
-        deliver(order.seen(X, t: 210, down: false)!)
+        deliver(order.seen(A, t: 200, down: true))
+        deliver(order.seen(X, t: 210, down: false))
         check(field.ups, [], "behind a down on its way")
         var swept = order.sweep(now: 200 + KeyOrder.transitMs - 1)
         deliver(swept.keys)
@@ -103,76 +103,55 @@ func tests() {
         deliver(swept.keys)
         check(swept.more, false, "given up")
         check(field.ups, ["7/88@210"], "the up behind it")
-        check(order.arrive(A, now: 500, tracking: false).t, nil, "a given-up down is no longer known")
+        check(order.arrive(A).t, nil, "a given-up down is no longer known")
     }
     do {  // downs before the one handle() got were not for this input method
         var order = KeyOrder()
         let field = Field()
         press(&order, X, vk: vkX, t: 100, to: field)
-        deliver(order.seen(A, t: 200, down: true)!)
-        deliver(order.seen(X, t: 205, down: false)!)
-        deliver(order.seen(B, t: 210, down: true)!)
-        let arrived = order.arrive(B, now: 220, tracking: true)
+        deliver(order.seen(A, t: 200, down: true))
+        deliver(order.seen(X, t: 205, down: false))
+        deliver(order.seen(B, t: 210, down: true))
+        let arrived = order.arrive(B)
         check(arrived.t, 210, "the time of B")
         deliver(arrived.keys)
         check(field.ups, ["7/88@205"], "the up before B, once A is passed over")
     }
-    do {  // a down handle() got before the tap did: the tap's copy is dropped, the next down is not
-        var order = KeyOrder()
-        let field = Field()
-        check(order.arrive(A, now: 100, tracking: true).t, nil, "the tap has not seen it")
-        deliver(order.settle(A, vk: vkA, sentTo: nil))
-        check(order.seen(A, t: 95, down: true) == nil, true, "the tap's copy of that down")
-        deliver(order.seen(A, t: 150, down: false)!)
-        check(field.ups, [], "its up is not sent")
-        check(order.seen(A, t: 400, down: true) != nil, true, "the next down")
-        check(order.arrive(A, now: 410, tracking: true).t, 400, "is known")
-    }
-    do {  // an older record of an early down does not drop a later down
-        var order = KeyOrder()
-        _ = order.arrive(A, now: 100, tracking: true)
-        check(order.seen(A, t: 300, down: true) != nil, true, "a down after that time")
-    }
-    do {  // while the tap sees nothing, an early down is not recorded
-        var order = KeyOrder()
-        _ = order.arrive(A, now: 100, tracking: false)
-        check(order.seen(A, t: 95, down: true) != nil, true, "queued")
-    }
     do {  // clear() forgets what is on its way
         var order = KeyOrder()
-        deliver(order.seen(A, t: 100, down: true)!)
+        deliver(order.seen(A, t: 100, down: true))
         order.clear()
-        check(order.arrive(A, now: 110, tracking: false).t, nil, "forgotten")
+        check(order.arrive(A).t, nil, "forgotten")
     }
     do {  // the keyboard of the down's event
         var order = KeyOrder()
-        deliver(order.seen(A, t: 100, down: true, keyboard: 42)!)
-        check(order.arrive(A, now: 110, tracking: true).keyboard, 42, "the keyboard the tap saw")
-        check(order.arrive(B, now: 120, tracking: true).keyboard, nil, "none for a down the tap has not seen")
+        deliver(order.seen(A, t: 100, down: true, keyboard: 42))
+        check(order.arrive(A).keyboard, 42, "the keyboard the tap saw")
+        check(order.arrive(B).keyboard, nil, "none for a down the tap has not seen")
     }
     do {  // a down the tap took goes to its field from here, and its up after it
         var order = KeyOrder()
         let field = Field()
-        deliver(order.seen(eisu, t: 100, down: true, taken: KeyOrder.Held(receiver: field, vk: vkLeft))!)
+        deliver(order.seen(eisu, t: 100, down: true, taken: KeyOrder.Held(receiver: field, vk: vkLeft)))
         check(field.ups, ["down 102/29@100"], "at once: nothing is on its way")
-        deliver(order.seen(eisu, t: 150, down: false)!)
+        deliver(order.seen(eisu, t: 150, down: false))
         check(field.ups, ["down 102/29@100", "102/29@150"], "its up")
-        deliver(order.seen(eisu, t: 200, down: false)!)
+        deliver(order.seen(eisu, t: 200, down: false))
         check(field.ups.count, 2, "one up")
     }
     do {  // a taken down waits for the downs before it to reach handle(), and goes before the ones after
         var order = KeyOrder()
         let field = Field()
-        deliver(order.seen(A, t: 100, down: true)!)
-        deliver(order.seen(eisu, t: 105, down: true, taken: KeyOrder.Held(receiver: field, vk: vkLeft))!)
-        deliver(order.seen(B, t: 110, down: true)!)
-        deliver(order.seen(eisu, t: 115, down: false)!)
+        deliver(order.seen(A, t: 100, down: true))
+        deliver(order.seen(eisu, t: 105, down: true, taken: KeyOrder.Held(receiver: field, vk: vkLeft)))
+        deliver(order.seen(B, t: 110, down: true))
+        deliver(order.seen(eisu, t: 115, down: false))
         check(field.ups, [], "A is still on its way")
-        deliver(order.arrive(A, now: 120, tracking: true).keys)
+        deliver(order.arrive(A).keys)
         check(field.ups, [], "not before A is sent")
         deliver(order.settle(A, vk: vkA, sentTo: field))
         check(field.ups, ["down 102/29@105"], "after A; its up is behind B")
-        let arrived = order.arrive(B, now: 130, tracking: true)
+        let arrived = order.arrive(B)
         check(arrived.t, 110, "the time of B")
         deliver(arrived.keys)
         deliver(order.settle(B, vk: vkB, sentTo: field))
@@ -181,10 +160,10 @@ func tests() {
     do {  // a taken down is not passed over by the down handle() gets after it
         var order = KeyOrder()
         let field = Field()
-        deliver(order.seen(A, t: 100, down: true)!)
-        deliver(order.seen(eisu, t: 105, down: true, taken: KeyOrder.Held(receiver: field, vk: vkLeft))!)
-        deliver(order.seen(B, t: 110, down: true)!)
-        deliver(order.arrive(B, now: 120, tracking: true).keys)
+        deliver(order.seen(A, t: 100, down: true))
+        deliver(order.seen(eisu, t: 105, down: true, taken: KeyOrder.Held(receiver: field, vk: vkLeft)))
+        deliver(order.seen(B, t: 110, down: true))
+        deliver(order.arrive(B).keys)
         check(field.ups, ["down 102/29@105"], "before B, once A is passed over")
     }
     do {  // a field that is gone gets nothing
@@ -192,7 +171,7 @@ func tests() {
         var field: Field? = Field()
         press(&order, A, vk: vkA, t: 100, to: field!)
         field = nil
-        check(order.seen(A, t: 150, down: false)!.count, 0, "no up for a field that is gone")
+        check(order.seen(A, t: 150, down: false).count, 0, "no up for a field that is gone")
     }
 }
 

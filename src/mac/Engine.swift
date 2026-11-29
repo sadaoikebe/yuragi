@@ -97,7 +97,7 @@ final class Engine: NSObject, YRWatcherPlatform {
 
     /// DESIGN「状態」, as the user is told.
     var problem: String? {
-        if !KeyTap.shared.running { return "「入力監視」の許可が要ります。メニューバーの「ゆ」から設定を開けます" }
+        if !KeyTap.shared.running { return "「入力監視」と「アクセシビリティ」の許可が要ります。メニューバーの「ゆ」から設定を開けます" }
         if state == .down { return "日本語変換が止まっています。メニューバーの「ゆ」から「もう一度試す」を選んでください" }
         return nil
     }
