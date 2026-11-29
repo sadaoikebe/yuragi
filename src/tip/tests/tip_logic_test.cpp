@@ -212,6 +212,11 @@ static void OrderOfReplies() {
     // A reply that never came (the engine ended): the next one is still in order, the late one is not.
     const auto lost = f.Next(), next = f.Next();
     assert(f.Answer(next) && !f.Answer(lost) && !f.Waiting());
+
+    // A request that could not be written: the one before it is still answered.
+    const auto before = f.Next(), unsent = f.Next();
+    f.Cancel(unsent);
+    assert(f.Waiting(before) && !f.Waiting(unsent) && f.Answer(before) && !f.Waiting());
 }
 
 // DESIGN「使えない間の打鍵」: keys go to the engine only when it is ready.

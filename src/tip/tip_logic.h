@@ -575,6 +575,10 @@ public:
         sent_.pop_front();
         return true;
     }
+    // The request just numbered was not sent: the ones before it still wait.
+    void Cancel(long long seq) {
+        if (!sent_.empty() && sent_.back().seq == seq) sent_.pop_back();
+    }
     bool Waiting() const {
         return std::any_of(sent_.begin(), sent_.end(), [](const Sent& s) { return s.blocking; });
     }

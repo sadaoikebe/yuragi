@@ -1915,7 +1915,7 @@ private:
         if (!link_.Connected() || !tip_logic::SendsKeys(CurrentMode())) return 0;
         long long seq = in_flight_.Next(blocking);
         if (!link_.Write(tip_logic::OpRequest(seq, op, extra), blocking ? Remaining() : 0)) {
-            in_flight_.Answer(seq);
+            in_flight_.Cancel(seq);
             return 0;
         }
         return seq;
@@ -1949,7 +1949,7 @@ private:
         auto request = tip_logic::KeyRequest(seq, key.down, key.chord.vk, key.time, key.chord.mods,
                                             context ? &*context : nullptr, key.caps_lock);
         if (!link_.Write(request, Remaining())) {
-            in_flight_.Answer(seq);
+            in_flight_.Cancel(seq);
             return SendResult::Unavailable;
         }
         sent_key_ = SentKey{seq, key, held};
@@ -2257,15 +2257,17 @@ private:
         using namespace tip_logic;
         if (!tm_ || key.chord.mods.win || UntranslatedJisKey(key.raw, (uint32_t)key.flags)) return {};
         const bool closed = KeyboardClosed(tm_);
+        const bool can_hold = HoldDuringCarry(key.chord, key.raw, (uint32_t)key.flags,
+                                              keymap_.global.count(key.chord.Code()) != 0);
+        // The keys held go first, also once the keyboard is closed (KEYBIND §7.6).
+        if (buffer && carry_.Active()) return {can_hold ? Action::Buffer : Action::Pass};
+        if (buffer && (!buffered_.empty() || retry_replay_) && can_hold) return {Action::Buffer};
         auto reopen = closed ? GlobalFor(key.chord.Code(), true) : GlobalCommand::None;
         if (closed && reopen == GlobalCommand::None) {
+            if (buffer && KeysWaiting() && can_hold) return {Action::Buffer};
             NotePass(L"keyboard-closed");
             return {};
         }
-        const bool can_hold = HoldDuringCarry(key.chord, key.raw, (uint32_t)key.flags,
-                                              keymap_.global.count(key.chord.Code()) != 0);
-        if (buffer && carry_.Active()) return {can_hold ? Action::Buffer : Action::Pass};
-        if (buffer && (!buffered_.empty() || retry_replay_) && can_hold) return {Action::Buffer};
         if (const wchar_t* disabled = DisabledReason(tm_)) {
             NotePass(disabled);
             return {};
