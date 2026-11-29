@@ -539,14 +539,14 @@ README の 1 行で `setup.ps1` を取得して実行する。管理者ではな
 
 リリースの `uninstall.ps1` は入口（`packaging/uninstall-entry.ps1`）で、HKCU の Tag で入っている版を見つけ、
 その版の本体（`versions\<tag>\app\packaging\uninstall.ps1`）を、引数（`-RemoveData` `-Yes`）をそのまま渡して呼ぶ。
-Tag が無いか、その版の本体が無ければ「インストールされていません」と表示して終わる（`-RemoveData` なら、残っている `~\.yuragi-ime\` を確かめてから消す）。Tag が `dev`（開発用の登録）なら、リポジトリの `packaging\uninstall.ps1` を使うよう伝えて止まる。本体がすること:
+Tag が無いか、その版の本体が無ければ「インストールされていません」と表示して終わる（`-RemoveData` なら、残っている `~\.yuragi-ime\` を確かめてから消す）。ただし Tag が無いのに `%LOCALAPPDATA%\yuragi-ime\` が残っていれば、本体が 4 のフォルダの削除で止まったもので、入口がその残りを消す。Tag が `dev`（開発用の登録）なら、リポジトリの `packaging\uninstall.ps1` を使うよう伝えて止まる。本体がすること:
 
 1. Run キーを消し、言語一覧から外す。
 2. ブローカーに `quit`（エンジンも終了する）。
 3. 管理者権限: 登録解除。`Program Files\yuragi-ime\` を削除。使用中のファイルは残す。
 4. HKCU の `Software\yuragi-ime`（Tag）と、言語一覧から外したときに Windows が書く
    TSF の利用者設定（`SOFTWARE\Microsoft\CTF\TIP\{CLSID}`）を削除。`%LOCALAPPDATA%\yuragi-ime\` を削除。
-   Tag は登録解除のあとで消すので、途中で止まっても、入口からやり直せる。
+   Tag は登録解除のあとで、フォルダは Tag のあとで消すので、どこで止まっても、入口からやり直せる。
 5. 結果を表示する。サインアウトや再起動を求めない。
 
 `~\.yuragi-ime\`（学習履歴・個人辞書・設定）は残す。消すのは `-RemoveData` を付けたときだけで、
