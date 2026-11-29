@@ -1,12 +1,12 @@
 # ゆらぎ
 
-ゆらぎは、親指シフト（NICOLA）で日本語を打つための Windows の IME です。
+ゆらぎは、親指シフト（NICOLA）で日本語を打つための IME です。Windows と macOS で使えます。
 
 専用の親指シフトキーボードがなくても、普通のキーボードで親指シフトが使えます。
 
 ## インストール・更新
 
-管理者ではない普段の PowerShell で、次の1行を実行します。
+Windows では、管理者ではない普段の PowerShell で、次の1行を実行します。
 
 ```powershell
 $f = "$env:TEMP\yuragi-setup.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -UseBasicParsing https://github.com/sadaoikebe/yuragi/releases/latest/download/setup.ps1 -OutFile $f; if ($?) { powershell -ExecutionPolicy Bypass -File $f }
@@ -14,9 +14,21 @@ $f = "$env:TEMP\yuragi-setup.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -UseB
 
 途中で、管理者の確認が1回出ます。アプリは開いたままで構いません。
 
+macOS（Apple シリコン、macOS 13 以降）では、ターミナルで次の1行を実行します。
+
+```sh
+f=$(mktemp) && curl -fsSL https://github.com/sadaoikebe/yuragi/releases/latest/download/setup-mac.sh -o "$f" && sh "$f"
+```
+
+初めて入れたときは、続けて次のことをします。
+
+1. Mac からログアウトして、ログインし直す。
+2. 入力メニューで「ひらがな (Yuragi)」を選ぶ。無ければ、システム設定 > キーボード > 入力ソース で「Yuragi」を追加する。
+3. 許可を求める表示が 2 回出る。どちらも、システム設定で「Yuragi」をオンにする。
+
 ## アンインストール
 
-同じく PowerShell で、次の1行を実行します。
+Windows では、同じく PowerShell で、次の1行を実行します。
 
 ```powershell
 $f = "$env:TEMP\yuragi-uninstall.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -UseBasicParsing https://github.com/sadaoikebe/yuragi/releases/latest/download/uninstall.ps1 -OutFile $f; if ($?) { powershell -ExecutionPolicy Bypass -File $f }
@@ -30,10 +42,20 @@ $f = "$env:TEMP\yuragi-uninstall.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -
 $f = "$env:TEMP\yuragi-uninstall.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -UseBasicParsing https://github.com/sadaoikebe/yuragi/releases/latest/download/uninstall.ps1 -OutFile $f; if ($?) { powershell -ExecutionPolicy Bypass -File $f -RemoveData }
 ```
 
+macOS では、ターミナルで次の1行を実行します。
+
+```sh
+f=$(mktemp) && curl -fsSL https://github.com/sadaoikebe/yuragi/releases/latest/download/uninstall-mac.sh -o "$f" && sh "$f"
+```
+
+学習した内容・登録した単語・設定は残ります。全部消す場合は、末尾に ` --remove-data` を付けます。
+
 ## 使い始め
 
-1. **Win+Space** で「ゆらぎ」を選びます。
-2. タスクバーの右下に、入力モードが出ます。
+Windows では、**Win+Space** で「ゆらぎ」を選びます。タスクバーの右下に、入力モードが出ます。
+macOS では、入力メニューで「ひらがな (Yuragi)」を選びます。メニューバーに「ゆ」が出ます。
+
+Windows の表示は次のとおりです。
 
 | 表示 | 意味 |
 |---|---|
@@ -46,7 +68,7 @@ $f = "$env:TEMP\yuragi-uninstall.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -
 
 ## 親指の使い方
 
-親指は自然な位置で、専用の親指シフトキーボードと同じように左右を使い分けてください。片方の親指だけで打つと、変換の精度が落ちます。
+親指は自然な位置で、専用の親指シフトキーボードと同じように左右を使い分けてください。
 US 配列では、左右どちらの親指もスペースバーを打ちます。JIS 配列では、親指がスペースバー・無変換・変換のどれにかかっても、複数にかかってもかまいません。
 速く打って左右の押下がつながっても、打ち間違いではありません。左右が交互だった手がかりとして、変換に使います。
 

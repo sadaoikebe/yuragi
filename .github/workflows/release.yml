@@ -412,7 +412,9 @@ jobs:
           }
 
           # The update path: the latest release first, when it has the macOS installer and is not this tag.
-          latest=$(gh api "repos/$REPO/releases/latest" --jq 'select(any(.assets[]; .name == "setup-mac.sh")) | .tag_name')
+          # A repository with no release yet answers 404: then there is none.
+          latest=""
+          if found=$(gh api "repos/$REPO/releases/latest" --jq 'select(any(.assets[]; .name == "setup-mac.sh")) | .tag_name'); then latest=$found; fi
           if [ -n "$latest" ] && [ "$latest" != "$TAG" ]; then
             curl -fsSL "https://github.com/$REPO/releases/download/$latest/setup-mac.sh" -o "$RUNNER_TEMP/latest-setup-mac.sh"
             sh "$RUNNER_TEMP/latest-setup-mac.sh" --yes
