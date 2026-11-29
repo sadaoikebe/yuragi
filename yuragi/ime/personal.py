@@ -2,7 +2,8 @@
 
 Personal words live in their own JSONL file, are overlaid on the shared
 lexicon only by the running IME (never by the evaluation loaders), and take
-effect without a restart: every conversion checks the file's signature.
+effect without a restart: the engine reads the file at its start and again on
+reload_data, which the settings window sends after it writes (DESIGN「学習履歴のファイル」2).
 
 The overlay never mutates a reading's entry list in place. Each change builds
 a new list and swaps it into lex.by_reading in one assignment, so a decode
