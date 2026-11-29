@@ -21,7 +21,12 @@ public record Learned(string Reading, string Surface, string When, bool Word)
 {
     public string Mark => Word ? "○" : "";
 }
-public record Setting(string Name, string Label, string Help, string Value, string[] Choices);
+public record Setting(string Name, string Label, string Help, string Value, string[] Choices, bool Slider)
+{
+    public bool Picker => !Slider;
+    public double Last => Choices.Length - 1;
+    public double Step => System.Array.IndexOf(Choices, Value);  // the slider's place: the choices are a range's steps
+}
 public record State(Word[] Words, Learned[] Learned, string Counts, Setting[] Settings, string[] Pos, int DefaultCost);
 public record Status(string Engine, string[][] Rows);
 public record KeyRow(string Key, string[] Cells);

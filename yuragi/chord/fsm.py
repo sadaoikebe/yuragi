@@ -2,7 +2,7 @@
 
 The thumb keys are Space (either thumb) and, on JIS 106, 無変換 (left thumb
 only) and 変換 (right thumb only). One thumb stroke presses one of them, or
-two within JOIN_MS. A stroke is fresh until it is used: by a chord (the
+two within THUMB_JOIN_MS. A stroke is fresh until it is used: by a chord (the
 character with the thumb) or by a lone thumb key (ThumbTap). A used Space
 still held is a carrier: a character typed under it may be a chord with the
 other thumb, which gives no signal.
@@ -20,7 +20,7 @@ other thumb, which gives no signal.
 With Space as the only thumb key (ANSI 101) a stroke is one Space press and
 S3–S5 never have a carrier.
 
-S1–S6 decide with the 80 ms window (T) and the 20 ms overlap (V). The
+S1–S6 decide with CHORD_WAIT_MS (T) and SEQUENTIAL_SPLIT_MS (V). The
 deadline is the stroke's start + T in S3/S4 and character down + T in
 S2/S5/S7. If a short overlap leaves one key pending, its original down time
 sets the deadline.
@@ -47,9 +47,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Iterable, Literal, Mapping
 
-TIMEOUT_MS = 80
-OVERLAP_MS = 20
-JOIN_MS = 30  # one thumb stroke presses its second key within this of the first
+# The timings' defaults (docs/JIS-FSM.md §3).
+CHORD_WAIT_MS = 80  # how long a key waits for the key it makes a chord with
+SEQUENTIAL_SPLIT_MS = 20  # keys held together for less than this were typed in a row
+THUMB_JOIN_MS = 30  # one thumb stroke presses its second key within this of the first
 
 # The thumb keys only one thumb presses. Space is either thumb's, unless the user
 # gives it one (thumb_sides): then it is a thumb key like 無変換 and 変換, with no carrier.
@@ -150,6 +151,9 @@ class _Stroke:
 @dataclass
 class ChordFsm:
     sides: Mapping[str, str] = field(default_factory=thumb_sides)  # thumb key → its thumb
+    chord_wait_ms: int = CHORD_WAIT_MS  # the user's timings (config.json), or the defaults
+    sequential_split_ms: int = SEQUENTIAL_SPLIT_MS
+    thumb_join_ms: int = THUMB_JOIN_MS
     state: State = "S1"
     held: dict[str, int] = field(default_factory=dict)  # thumb key → down time
     stroke: _Stroke | None = None  # the last thumb stroke begun
@@ -207,7 +211,7 @@ class ChordFsm:
     def _fits(self, key: str, now: int) -> bool:
         """The key is the fresh stroke's own: pressed soon after its first, by the same thumb."""
         stroke = self.stroke
-        return now - stroke.start <= JOIN_MS and _one_thumb((*stroke.keys, key), self.sides)
+        return now - stroke.start <= self.thumb_join_ms and _one_thumb((*stroke.keys, key), self.sides)
 
     def _plain(self) -> list[Token]:
         assert self.m_key is not None
@@ -271,7 +275,7 @@ class ChordFsm:
         if self.m_under == "tap" or self._no_free_thumb():
             return self._plain()
         cover = self._cover(now)
-        last = self.last_length if self.last_length is not None else TIMEOUT_MS
+        last = self.last_length if self.last_length is not None else self.chord_wait_ms
         return self._unseen() if cover >= last - cover else self._plain()
 
     def _held_follower(self) -> list[Token]:
@@ -300,9 +304,9 @@ class ChordFsm:
         if self.state in ("S1", "S6"):
             self.timer_deadline = None
         elif self.state in ("S3", "S4"):
-            self.timer_deadline = self.stroke.start + TIMEOUT_MS
+            self.timer_deadline = self.stroke.start + self.chord_wait_ms
         else:
-            self.timer_deadline = self.m_time + TIMEOUT_MS
+            self.timer_deadline = self.m_time + self.chord_wait_ms
 
     # -- events (JIS-FSM.md §7) ------------------------------------------
 
@@ -431,7 +435,7 @@ class ChordFsm:
         elif st == "S4":
             t1 = self.stroke.start - self.m_time
             t2 = now - self.stroke.start
-            if t1 > t2 and t2 < OVERLAP_MS:  # a tie is a chord (NICOLA 5.5.2, n = 1)
+            if t1 > t2 and t2 < self.sequential_split_ms:  # a tie is a chord (NICOLA 5.5.2, n = 1)
                 out = self._unpaired(now, True)
                 self.state = "S3"
             else:
@@ -460,7 +464,7 @@ class ChordFsm:
                 else:
                     t1 = self.m_time - stroke.start
                     t2 = now - self.m_time
-                    out = self._tap() if t1 > t2 and t2 < OVERLAP_MS else self._shift()
+                    out = self._tap() if t1 > t2 and t2 < self.sequential_split_ms else self._shift()
                 self._rest()
                 return out
         if key == "space" and self.carrier is not None:
@@ -470,7 +474,7 @@ class ChordFsm:
             elif st == "S6":
                 self.state = "S1"
             elif st == "S7":
-                if self.m_under == "tap" or self._cover(now) < OVERLAP_MS:
+                if self.m_under == "tap" or self._cover(now) < self.sequential_split_ms:
                     self.m_under = None  # the character stays pending; its deadline stands
                     self.state = "S2"
                 else:

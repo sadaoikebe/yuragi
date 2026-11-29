@@ -34,6 +34,11 @@ class SettingText:
     label: str
     help: str
     values: dict  # value in config.json -> shown
+    slider: bool = False  # the values are the steps of a range, in order
+
+
+def _milliseconds(name: str) -> dict:
+    return {value: f"{value} ミリ秒" for value in sorted(config.SETTINGS[name])}
 
 
 # The settings config.json holds, in the order the window lists them.
@@ -55,6 +60,16 @@ SETTINGS: dict[str, SettingText] = {
     "space_thumb": SettingText(
         "スペースバーの親指", "スペースバーを押す親指を決めます。US キーボードでは使いません。",
         {"auto": "ゆらぎ（自動）", "right": "右親指", "left": "左親指"}),
+    "chord_wait": SettingText(
+        "同時打鍵待機時間", "文字キーと親指キーを押す時刻のずれがこの時間より短ければ、同時打鍵になります。",
+        _milliseconds("chord_wait"), slider=True),
+    "sequential_split": SettingText(
+        "逐次打鍵分離時間", "先のキーを離す直前に次のキーを押したとき、両方を押していた時間がこの時間より短ければ、"
+        "同時打鍵ではなく順に打ったものとして扱います。", _milliseconds("sequential_split"), slider=True),
+    "thumb_join": SettingText(
+        "親指キー重複時間", "1 回の親指の打鍵でスペースバーと無変換・変換の両方を押したとき、"
+        "押す時刻のずれがこの時間までなら、1 回の打鍵として扱います。US キーボードでは使いません。",
+        _milliseconds("thumb_join"), slider=True),
 }
 
 LEARNING_STATES = {"on": "学習中", "off": "使わない設定"}
@@ -77,6 +92,7 @@ class SettingRow:
     edit: str  # what the list starts with
     choices: list[str]  # shown values to offer
     help: str
+    slider: bool  # the window offers the choices as a slider's steps
 
 
 class AdminModel:
@@ -180,7 +196,7 @@ class AdminModel:
         for name, text in SETTINGS.items():
             shown = text.values[values[name]]
             rows.append(SettingRow(name, text.label, shown + ("" if name in stored else "（既定）"),
-                                   shown, list(text.values.values()), text.help))
+                                   shown, list(text.values.values()), text.help, text.slider))
         return rows
 
     def set_setting(self, name: str, shown: str) -> Outcome:

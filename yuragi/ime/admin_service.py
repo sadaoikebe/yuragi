@@ -192,7 +192,7 @@ class Service:
             "learned": learned,
             "counts": m.learning_counts(store),
             "settings": [{"name": row.name, "label": row.label, "help": row.help,
-                          "value": row.edit, "choices": row.choices}
+                          "value": row.edit, "choices": row.choices, "slider": row.slider}
                          for row in m.setting_rows()],
             "pos": list(personal.POS_NAMES),
             "default_cost": personal.DEFAULT_COST,

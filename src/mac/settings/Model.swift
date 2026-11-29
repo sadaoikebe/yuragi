@@ -28,6 +28,8 @@ struct Setting: Decodable, Identifiable {
     var help: String
     var value: String
     var choices: [String]
+    /// The choices are the steps of a range, in order.
+    var slider: Bool
     var id: String { name }
 }
 

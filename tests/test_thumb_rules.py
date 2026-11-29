@@ -52,15 +52,15 @@ class ChordJudgmentTest(unittest.TestCase):
 
     def test_each_exit_at_its_boundary(self):
         """The exits of fsm.py's table, each on both sides of its boundary:
-        the 80 ms window, the 20 ms overlap, and S7's cover against last."""
+        CHORD_WAIT_MS (80 ms), SEQUENTIAL_SPLIT_MS (20 ms), and S7's cover against last."""
         P, A, T = Plain, AmbShift, ThumbTap
         cases = [
             # S2: the next character makes the pending one plain.
             ("w+0 e+30 w-40 e-70", [P("w"), P("e")]),
-            # S2's window: the thumb at 79 ms makes a chord, at 80 ms it is too late.
+            # S2's CHORD_WAIT_MS: the thumb at 79 ms makes a chord, at 80 ms it is too late.
             ("w+0 O+79 O-100 w-120", [A("w")]),
             ("w+0 O+80 O-100 w-120", [P("w"), T()]),
-            # S3's window; after a lone Space the character held in the press is plain.
+            # S3's CHORD_WAIT_MS; after a lone Space the character held in the press is plain.
             ("O+0 w+79 w-130 O-150", [A("w")]),
             ("O+0 w+80 w-130 O-150", [T(), P("w")]),
             # S4, character up: an overlap under 20 ms is a plain character.

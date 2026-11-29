@@ -347,8 +347,9 @@ class Engine:
     def new_session(self):
         from yuragi.ime.session import ImeSession
         loaded = self.loaded
+        from yuragi.ime.server import new_fsm
         sess = ImeSession(
-            _lex=loaded._lex, _symbols=loaded._symbols,
+            fsm=new_fsm(self.settings), _lex=loaded._lex, _symbols=loaded._symbols,
             _learning=loaded._learning, personal=loaded.personal,
             prediction=loaded.prediction, predict_index=loaded.predict_index, keymap=self.keymap,
             layouts=self.layouts, max_tokens=MAX_TOKENS)

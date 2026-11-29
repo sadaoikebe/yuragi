@@ -249,7 +249,7 @@ class LoneThumbKeyTest(unittest.TestCase):
         self.assertEqual(k.send("timeout", step=0)["global"], "ime_toggle")
         self.assertNotIn("global", k.send("up", VK_NONCONVERT))
 
-        # Enter within the window ends it: the TIP runs the command, then decides Enter again.
+        # Enter within CHORD_WAIT_MS ends it: the TIP runs the command, then decides Enter again.
         k = typist()
         k.send("down", VK_NONCONVERT)
         reply = k.send("down", VK_RETURN, step=20)
@@ -273,7 +273,7 @@ class LoneThumbKeyTest(unittest.TestCase):
         reply = k.play("H+0 H-50")
         self.assertEqual((reply["phase"], reply.get("global")), ("converting", None))
 
-        # A character within the window makes a chord: no command.
+        # A character within CHORD_WAIT_MS makes a chord: no command.
         k = typist()
         k.send("down", VK_NONCONVERT)
         reply = k.send("down", ord("W"), step=20)

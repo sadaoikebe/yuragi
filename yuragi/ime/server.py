@@ -38,6 +38,7 @@ from pathlib import Path
 
 from yuragi.ime.bunsetsu import candidate_note
 from yuragi.ime.session import ImeSession, Layout
+from yuragi.chord.fsm import ChordFsm
 from yuragi.chord.keys import Keyboard
 from yuragi.ime.keyboard_setting import key_keyboards, space_sides
 from yuragi.lattice.table import load_table
@@ -304,6 +305,12 @@ def load_layouts(args, keyboard: Keyboard) -> dict[str | None, Layout]:
     keyboards = {None: keyboard, **key_keyboards(args.keyboard)}
     return {name: Layout(keyboard, load_table(keyboard.kana), space_sides(keyboard, args.space_thumb))
             for name, keyboard in keyboards.items()}
+
+
+def new_fsm(args) -> ChordFsm:
+    """The chord FSM with the user's timings (config.json)."""
+    return ChordFsm(chord_wait_ms=args.chord_wait, sequential_split_ms=args.sequential_split,
+                    thumb_join_ms=args.thumb_join)
 
 
 def load_session(args, *, lex=None) -> ImeSession:

@@ -195,6 +195,21 @@ class KeyDispatchTest(EngineCase):
         self.assertIs(layouts["ansi101"].keyboard, DEFAULT_KEYBOARD)
         self.assertNotIn("space", layouts["ansi101"].sides)
 
+    def test_the_users_chord_wait_decides_what_is_a_chord(self):
+        # docs/JIS-FSM.md §3: Space 100 ms after the character is its own key in the default
+        # 80 ms wait, and a chord in a 120 ms one.
+        for wait, typed in ((None, ("宇", "converting")), (120, ("を", "composing"))):
+            if wait is not None:
+                (self.dir / config.CONFIG_NAME).write_text(json.dumps({"chord_wait": wait}),
+                                                           encoding="utf-8")
+            engine = self.engine()
+            self.open(engine, 1)
+            self.request(engine, 1, {"op": "down", "vk": 65, "t": 0})
+            self.request(engine, 1, {"op": "down", "vk": 32, "t": 100})
+            self.request(engine, 1, {"op": "up", "vk": 65, "t": 130})
+            reply = self.request(engine, 1, {"op": "up", "vk": 32, "t": 150})
+            self.assertEqual((reply["composition"], reply["phase"]), typed, wait)
+
     def test_reload_changes_existing_sessions_and_keeps_other_input(self):
         engine = self.engine()
         self.open(engine, 1)

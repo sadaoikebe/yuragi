@@ -7,18 +7,49 @@ struct GeneralPane: View {
     var body: some View {
         Form {
             ForEach(model.settings) { setting in
-                Picker(selection: Binding(
-                    get: { setting.value },
-                    set: { value in Task { await model.act("set_setting", ["name": setting.name, "value": value]) } }
-                )) {
-                    ForEach(setting.choices, id: \.self) { Text($0) }
-                } label: {
-                    Text(setting.label)
-                    Text(setting.help)
+                if setting.slider {
+                    StepSlider(setting: setting).id(setting.value)
+                } else {
+                    Picker(selection: Binding(
+                        get: { setting.value },
+                        set: { value in Task { await model.act("set_setting", ["name": setting.name, "value": value]) } }
+                    )) {
+                        ForEach(setting.choices, id: \.self) { Text($0) }
+                    } label: {
+                        Text(setting.label)
+                        Text(setting.help)
+                    }
                 }
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// A setting whose choices are the steps of a range. It is saved when the knob is let go.
+struct StepSlider: View {
+    @EnvironmentObject private var model: Model
+    let setting: Setting
+    @State private var step: Double
+
+    init(setting: Setting) {
+        self.setting = setting
+        _step = State(initialValue: Double(setting.choices.firstIndex(of: setting.value)!))
+    }
+
+    var body: some View {
+        LabeledContent {
+            Slider(value: $step, in: 0...Double(setting.choices.count - 1), step: 1) { editing in
+                if !editing {
+                    Task { await model.act("set_setting", ["name": setting.name, "value": setting.choices[Int(step)]]) }
+                }
+            }
+            .frame(width: 200)
+            Text(setting.choices[Int(step)]).monospacedDigit().frame(width: 70, alignment: .trailing)
+        } label: {
+            Text(setting.label)
+            Text(setting.help)
+        }
     }
 }
 

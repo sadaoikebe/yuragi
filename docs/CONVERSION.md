@@ -62,8 +62,8 @@
 
 状態機械 S1〜S7 の仕様は [JIS-FSM.md](JIS-FSM.md)、表の要約は `fsm.py` 冒頭の説明にある。親指キーが Space だけの場合の要点:
 
-- 定数: 判定の窓 `TIMEOUT_MS`（T）= 80ms、重なり `OVERLAP_MS`（V）= 20ms。
-  JIS では、1 回の親指打鍵が 2 個目のキーを押すまでのずれの上限 `JOIN_MS` = 30ms も使う。
+- 定数: 同時打鍵待機時間 `CHORD_WAIT_MS`（T）= 80ms、逐次打鍵分離時間 `SEQUENTIAL_SPLIT_MS`（V）= 20ms。
+  JIS では、親指キー重複時間 `THUMB_JOIN_MS` = 30ms（1 回の親指打鍵が 2 個目のキーを押すまでのずれの上限）も使う。値は既定値で、設定で変えられる（JIS-FSM.md §3）。
 - 文字・Space・文字と続いたら、Space に down が近い方の文字と同時打鍵にする。間隔が同じなら前の文字（規格書 5.4.2 の t1 ≦ t2）。
 - 片方が離れて重なりが V 未満で終わったとき、先に押したキーと後のキーの down の差（t1）が重なり（t2）より長ければ逐次打鍵、
   同じか短ければ同時打鍵（規格書 5.5.2 の n = 1）。
@@ -466,9 +466,10 @@ small は CPU で 82 ms（2 CPU で 156 ms）。文を打つときの 1 回の�
 
 ## 10. 設定
 
-`~/.yuragi-ime/config.json` の項目は 4 つ（`yuragi/ime/config.py`。先頭が既定値）:
+`~/.yuragi-ime/config.json` の項目は 8 つ（`yuragi/ime/config.py`。先頭が既定値）:
 `learning`（`on`／`off`）、`prediction`（`auto`／`tab`／`off`）、`lm_rescore`（`true`／`false`）、
-`keyboard`（`auto`／`kb232`。[JIS.md](JIS.md) §2）。
+`keyboard`（`auto`／`kb232`。[JIS.md](JIS.md) §2）、`space_thumb`（`auto`／`right`／`left`）、
+`chord_wait`（同時打鍵待機時間）・`sequential_split`（逐次打鍵分離時間）・`thumb_join`（親指キー重複時間）（ミリ秒。[JIS-FSM.md](JIS-FSM.md) §3）。
 
 - 知らないキーは無視する。値は確かめない。JSON のオブジェクトでないときは、すべて既定値で動き、ログに 1 行残す。
 - 読むのはエンジンの起動時。設定ウィンドウの「設定」画面で書き換え、知っているキーだけを一時ファイルに書いてから置き換える。

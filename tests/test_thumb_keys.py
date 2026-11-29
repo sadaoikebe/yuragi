@@ -214,7 +214,7 @@ class TypingModelTest(unittest.TestCase):
             now += rng.randint(85, 220)
             r = rng.random()
             kind = "chord" if r < 0.7 else "plain" if r < 0.93 else "lone"
-            if kind == "lone":  # no character inside the 80 ms window around it
+            if kind == "lone":  # no character within CHORD_WAIT_MS of it
                 now += 110
             char = None if kind == "lone" else (f"k{i}", now, now + rng.randint(60, 110))
             stroke = None
@@ -336,7 +336,7 @@ class TypingModelTest(unittest.TestCase):
                     self.assertEqual(stats["settled"], 0)
 
     def test_a_wide_stagger_is_outside_the_model(self):
-        """JIS-FSM.md §12: beyond JOIN_MS the second key is another stroke, and the side can be wrong."""
+        """JIS-FSM.md §12: beyond THUMB_JOIN_MS the second key is another stroke, and the side can be wrong."""
         _, wrong = self.run_model(0.5, 60)
         self.assertTrue(wrong)
 

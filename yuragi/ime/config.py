@@ -1,6 +1,6 @@
 """The engine's settings file, ~/.yuragi-ime/config.json.
 
-Five settings, each one of a few values (the first is the default):
+Eight settings, each one of its values (the first is the default):
 
   learning     "on" or "off": learn from conversions (DESIGN「学習履歴のファイル」)
   prediction   "auto", "tab" or "off": continuations of unconverted input
@@ -9,6 +9,9 @@ Five settings, each one of a few values (the first is the default):
                (docs/JIS.md §2)
   space_thumb  "auto", "right" or "left": the thumb that presses Space on a JIS keyboard
                ("auto": either, decided at conversion)
+  chord_wait, sequential_split, thumb_join
+               milliseconds, in a range: the chord timings CHORD_WAIT_MS, SEQUENTIAL_SPLIT_MS and
+               THUMB_JOIN_MS (docs/JIS-FSM.md §3)
 
 A key the engine does not know is ignored, and a value is not checked. No file
 means the defaults; a file that cannot be used (broken JSON) means the defaults
@@ -23,8 +26,16 @@ from pathlib import Path
 import sys
 import tempfile
 
+from yuragi.chord.fsm import THUMB_JOIN_MS, SEQUENTIAL_SPLIT_MS, CHORD_WAIT_MS
+
 DEFAULT_RUNTIME_DIR = Path.home() / ".yuragi-ime"  # the user's data: config.json, logs, ...
 CONFIG_NAME = "config.json"
+
+
+def _range(default: int, first: int, last: int) -> tuple:
+    """Every millisecond of a range, the default first."""
+    return (default, *(ms for ms in range(first, last + 1) if ms != default))
+
 
 SETTINGS = {
     "learning": ("on", "off"),
@@ -32,6 +43,9 @@ SETTINGS = {
     "lm_rescore": (True, False),
     "keyboard": ("auto", "kb232"),
     "space_thumb": ("auto", "right", "left"),
+    "chord_wait": _range(CHORD_WAIT_MS, 50, 250),
+    "sequential_split": _range(SEQUENTIAL_SPLIT_MS, 0, 40),
+    "thumb_join": _range(THUMB_JOIN_MS, 10, 60),
 }
 DEFAULTS = {name: values[0] for name, values in SETTINGS.items()}
 

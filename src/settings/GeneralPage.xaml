@@ -11,7 +11,12 @@
                         <TextBlock Text="{x:Bind Help}" TextWrapping="Wrap" Style="{StaticResource Heading}"/>
                         <!-- Picking a value writes it and starts the engine again. -->
                         <ComboBox ItemsSource="{x:Bind Choices}" SelectedItem="{x:Bind Value}" Tag="{x:Bind}"
-                                  MinWidth="240" Margin="0,4,0,0" SelectionChanged="OnChoice"/>
+                                  MinWidth="240" Margin="0,4,0,0" SelectionChanged="OnChoice" Visibility="{x:Bind Picker}"/>
+                        <!-- The choices are a range's steps. Letting go of the knob writes the value. -->
+                        <Slider Maximum="{x:Bind Last}" Value="{x:Bind Step}" Header="{x:Bind Value}" Tag="{x:Bind}"
+                                Width="320" HorizontalAlignment="Left" IsThumbToolTipEnabled="False"
+                                Visibility="{x:Bind Slider}" ValueChanged="OnSlide"
+                                PointerCaptureLost="OnSlid" KeyUp="OnSlid"/>
                     </StackPanel>
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
