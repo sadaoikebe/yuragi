@@ -106,6 +106,7 @@ powershell -ExecutionPolicy Bypass -File .\src\tip\dev-register.ps1   # タグ d
 
 タグ `v*` を push すると `.github/workflows/release.yml` が作ります
 （ビルドと試験をし、プレリリースとして公開し、まっさらな Windows で、1 つ前の正式版を入れてからこの版に更新し、入れ直し、消す）。
+正式公開済みのタグで再実行すると、プレリリースに戻す前に止まります。
 インストール試験では、配置済みの Python・辞書・固定モデルを使い、`--require-lm` 付きの自己試験で zenz の変換を確認する。
 リリースに置く `setup.ps1` と `uninstall.ps1` の元は `packaging/setup.ps1` と
 `packaging/uninstall-entry.ps1` です（手順は DESIGN「インストール・更新・アンインストール」）。

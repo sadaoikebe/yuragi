@@ -169,6 +169,26 @@ jobs:
         with:
           name: macos
 
+      # 正式公開済みのタグで再実行すると、下の公開がプレリリースに戻してしまう。その前に止める。
+      - name: 正式公開済みのタグでないことの確認
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $json = Join-Path $env:RUNNER_TEMP "release.json"
+          $status = curl.exe --silent --show-error --max-time 15 --output $json --write-out '%{http_code}' `
+            -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" `
+            "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:GITHUB_REF_NAME"
+          if ($LASTEXITCODE -ne 0) { throw "Could not look up the release for $env:GITHUB_REF_NAME" }
+          if ($status -eq "200") {
+            $release = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json
+            if (-not $release.prerelease) {
+              throw "$env:GITHUB_REF_NAME is already published as a release; running again would turn it back into a prerelease"
+            }
+          } elseif ($status -ne "404") {
+            throw "Looking up the release for $env:GITHUB_REF_NAME returned HTTP $status"
+          }
+
       # 正式公開は、実機確認を終えた所有者が GitHub の Releases 画面で行う。
       - name: リリースへ公開 (プレリリース)
         # 第三者のアクション (contents: write を持つ): タグではなくコミットで固定する。
