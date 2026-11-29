@@ -12,8 +12,10 @@
                         <!-- Picking a value writes it and starts the engine again. -->
                         <ComboBox ItemsSource="{x:Bind Choices}" SelectedItem="{x:Bind Value}" Tag="{x:Bind}"
                                   MinWidth="240" Margin="0,4,0,0" SelectionChanged="OnChoice" Visibility="{x:Bind Picker}"/>
-                        <!-- The choices are a range's steps. Where the knob comes to rest is written. -->
-                        <Slider Header="{x:Bind Value}" Tag="{x:Bind}"
+                        <!-- The choices are a range's steps, 1 ms apart, and the ends are multiples of 5.
+                             Dragging and the arrow keys stop the knob every 5 ms; a value set from
+                             config.json is shown where it is. Where the knob comes to rest is written. -->
+                        <Slider Header="{x:Bind Value}" Tag="{x:Bind}" StepFrequency="5" SmallChange="5"
                                 Width="320" HorizontalAlignment="Left" IsThumbToolTipEnabled="False"
                                 Visibility="{x:Bind Slider}" Loaded="OnSlider" ValueChanged="OnSlide"/>
                     </StackPanel>
