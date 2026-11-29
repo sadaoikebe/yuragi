@@ -18,7 +18,7 @@ extension Keys {
 
     /// Whether send() can send this key now. The permission is asked for with the tap's (KeyTap.start).
     static func canSend(_ vk: UInt32) -> Bool {
-        code(vk) != nil && CGPreflightPostEventAccess()
+        code(vk) != nil && AXIsProcessTrusted()
     }
 
     /// Sends the key of a send_* command, down and up. false: it was not sent (canSend).
@@ -31,7 +31,7 @@ extension Keys {
     /// Sends the key with this key code and these modifiers, down and up. false: it was not sent.
     @discardableResult
     static func send(code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
-        guard CGPreflightPostEventAccess() else { return false }
+        guard AXIsProcessTrusted() else { return false }
         // The keys beside the main block carry these two flags when a keyboard makes them.
         let beside: Set<UInt16> = [117, 116, 121, 119, 115, 123, 126, 124, 125]
         let source = CGEventSource(stateID: .privateState)

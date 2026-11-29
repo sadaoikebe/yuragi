@@ -45,6 +45,11 @@ if [ -x "$CTL" ]; then
     for source in "$ID.Roman" "$ID.Japanese" "$ID"; do "$CTL" disable "$source" >/dev/null; done
 fi
 pkill -f "Input Methods/Yuragi.app/Contents" || true
+# 許可の記録も消す。止まり切ってから (動いている間にアクセシビリティを外すと、キーボードとマウスが止まる)、
+# アプリを消す前に (MACOS.md §6.2)。OS がまだ知らないアプリ (一度も使っていない) には記録もなく、
+# tccutil はエラーを返すので、それでは止まらない。
+while pgrep -qf "Input Methods/Yuragi.app/Contents"; do sleep 0.1; done
+for service in ListenEvent Accessibility; do tccutil reset "$service" "$ID" >/dev/null 2>&1 || true; done
 echo "  OK"
 
 echo "== プログラムの削除"

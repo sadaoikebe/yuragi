@@ -47,7 +47,7 @@ final class KeyTap {
     /// shows its dialogs, and starts this process again when the user allows Input Monitoring).
     func start(ask: Bool) {
         if port != nil { return }
-        if !CGPreflightListenEventAccess() || !CGPreflightPostEventAccess() {
+        if !CGPreflightListenEventAccess() || !AXIsProcessTrusted() {
             if !ask || asked { return }
             asked = true
             // The request alone does not always bring the OS's dialog; creating the tap does.
@@ -60,7 +60,7 @@ final class KeyTap {
                 KeyTap.shared.seen(type, event) ? Unmanaged.passUnretained(event) : nil
             }, userInfo: nil)
         }
-        guard let port = make(.defaultTap), CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else {
+        guard let port = make(.defaultTap), CGPreflightListenEventAccess(), AXIsProcessTrusted() else {
             // Without both permissions there is no tap: the OS starts this process again once Input
             // Monitoring is given, and they are looked at again when an input field is activated.
             Log.write("event tap not usable yet")
