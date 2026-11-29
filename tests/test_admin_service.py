@@ -31,6 +31,15 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(self.ask("remove_word", reading="おやゆび", surface="親指")["ok"])
         self.assertEqual(self.ask("state")["words"], [])
 
+    def test_a_learned_row_with_a_time_no_date_can_show_is_listed_without_it(self):
+        row = {"reading": "おやゆび", "surface": "親指", "cost": 0, "lid": 0, "rid": 0, "choice": True}
+        lines = [{**row, "timestamp": 1e20}, {**row, "surface": "オヤユビ", "timestamp": 1.7e9}]
+        (self.dir / "learning.jsonl").write_text(
+            "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines), encoding="utf-8")
+        learned = self.ask("state")["learned"]
+        self.assertEqual([(r["surface"], r["when"] != "") for r in learned],
+                         [("親指", False), ("オヤユビ", True)])
+
     def test_a_request_that_cannot_be_done_says_why(self):
         self.assertFalse(self.ask("add_word", reading="おやゆび")["ok"])  # no surface
         self.assertFalse(self.ask("no_such_op")["ok"])

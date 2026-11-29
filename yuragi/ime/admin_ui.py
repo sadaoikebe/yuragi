@@ -152,8 +152,12 @@ class AdminModel:
 
     @staticmethod
     def learned_row(pair: learning_admin.LearnedPair) -> tuple[str, str, str, str]:
-        """reading, surface, last confirmed, ○ if learned from kana as a word."""
-        when = datetime.fromtimestamp(pair.last).strftime("%Y-%m-%d %H:%M")
+        """reading, surface, last confirmed (empty for a time no date can show: a hand edit),
+        ○ if learned from kana as a word."""
+        try:
+            when = datetime.fromtimestamp(pair.last).strftime("%Y-%m-%d %H:%M")
+        except (OverflowError, OSError, ValueError):
+            when = ""
         return (pair.reading, pair.surface, when, "○" if pair.user_word else "")
 
     def learning_counts(self, store: LearningStore | None = None) -> str:
