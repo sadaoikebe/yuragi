@@ -375,6 +375,8 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     }
 
     /// The text being converted: a thick underline under the focused clause, a thin one elsewhere.
+    /// Before the conversion, and the clause whose reading is edited: a thin one and no clauses, as
+    /// the system's input method (MACOS.md §6.4): a focused clause becomes the application's selection.
     /// Also where the candidate window goes (`focusStart`).
     private func markedText(_ m: YRMessage) -> (text: NSAttributedString, caret: Int) {
         let text = m.composition
@@ -385,21 +387,24 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         let length = (text as NSString).length
         let marked = NSMutableAttributedString(string: text)
         if length > 0 {
-            marked.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .markedClauseSegment: 0],
-                                 range: NSRange(location: 0, length: length))
+            marked.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue,
+                                range: NSRange(location: 0, length: length))
         }
         var caret = length
         focusStart = 0
-        for (index, value) in m.segments.enumerated() {
+        let editing = m.phase == .editing
+        for (index, value) in m.segments.enumerated() where m.converted {
             let from = min(utf16(value.rangeValue.location), length)
             let to = min(utf16(value.rangeValue.location + value.rangeValue.length), length)
             guard to > from else { continue }
             let focused = index == m.focus
-            marked.addAttributes([.underlineStyle: (focused ? NSUnderlineStyle.thick : .single).rawValue,
-                                  .markedClauseSegment: index], range: NSRange(location: from, length: to - from))
+            if !(focused && editing) {
+                marked.addAttributes([.underlineStyle: (focused ? NSUnderlineStyle.thick : .single).rawValue,
+                                      .markedClauseSegment: index], range: NSRange(location: from, length: to - from))
+            }
             if focused {
                 focusStart = from
-                if m.phase == .editing { caret = to }
+                if editing { caret = to }
             }
         }
         if m.caret >= 0 { caret = min(utf16(m.caret), length) }

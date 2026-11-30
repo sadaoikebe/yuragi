@@ -43,7 +43,7 @@ src/mac/dev-uninstall.sh      # 消す。利用者のデータ（~/.yuragi-ime�
 - 設定ウィンドウは、入力メニューの「設定を開く」か、`open "$HOME/Library/Input Methods/Yuragi.app/Contents/Helpers/Yuragi Settings.app"`。開いているときは、その窓が前に出る。`--args -pane words` を付けると、そのペインで開く（`general`・`words`・`learning`・`keys`・`status`。開いている窓には効かない）。
 - 設定ウィンドウの処理だけを試す: `echo '{"op":"state"}' | .venv/bin/python -m yuragi.ime.admin_service --runtime-dir <フォルダ>`。
 - 見張りの確認: `pkill -f yuragi.engine`（起動し直す。3 回続けると止まる）、`pkill -STOP -f yuragi.engine` のあと 1 キー打つ（5 秒で終わらせて起動し直す）。`input.log` に出る。
-- 合成したキーでの確認: `tools/keyprobe/mac/out/probe app io.github.yuragi.inputmethod.Yuragi.Japanese "wlhosdke {Space} {Return}" | python3 tools/keyprobe/mac/summary.py`（入力欄に「開発してきた」が入る）。先に入力ソースを選んで、`input.log` に `engine ready` が出るのを待つ。
+- 合成したキーでの確認: `tools/keyprobe/mac/out/probe hid io.github.yuragi.inputmethod.Yuragi.Japanese "wlhosdke {Space} {Return}" 2>/dev/null | python3 tools/keyprobe/mac/summary.py`（入力欄に「開発してきた」が入る）。先に入力ソースを選んで、`input.log` に `engine ready` が出るのを待つ。入れ方は `hid`（イベントの監視に届く）。`app` のキーは監視に届かず、変換せずに通る。
 
 ## 注意
 

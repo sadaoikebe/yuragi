@@ -87,6 +87,7 @@ static NSString *Text(const std::string &s) {
     out->_composition = Text(m.composition);
     out->_commit = Text(m.commit);
     out->_global = Text(v.Get("global").text);
+    out->_converted = m.converted;
     out->_pending = m.pending;
     out->_eatPending = m.eat_pending;
     out->_again = m.again;

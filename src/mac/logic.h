@@ -44,7 +44,7 @@ typedef NS_ENUM(NSInteger, YRPhase) {
 @property(readonly) long long seq;
 @property(readonly, nullable) YRKeyTable *keymap;
 @property(readonly) NSString *composition, *commit, *global;
-@property(readonly) BOOL pending, eatPending, again, fsmIdle, error, suggestionOnly, hasPhase, hasEat, eat;
+@property(readonly) BOOL converted, pending, eatPending, again, fsmIdle, error, suggestionOnly, hasPhase, hasEat, eat;
 @property(readonly) NSArray<YRResolvedKey *> *resolvedKeys;
 @property(readonly) YRPhase phase;
 @property(readonly) NSInteger focus, caret;  // -1: none
