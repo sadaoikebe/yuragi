@@ -87,6 +87,7 @@ class DocumentContextTest(ContextCase):
     def test_loss_of_read_does_not_reuse_external_text(self):
         k = self.keys
         k.tap("J", left_context="既存の文章", after_commit_seq=None)
+        k.tap(SPACE)
         seq = k.commit()
         k.tap("W", left_context=None, after_commit_seq=seq)
         k.tap(SPACE)
@@ -130,12 +131,14 @@ class DocumentContextTest(ContextCase):
                 k = self.keys
                 k.send("reset")
                 k.tap("J")
+                k.tap(SPACE)
                 old_seq = k.commit()
                 k.tap("J")
+                k.tap(SPACE)
                 seq = k.commit()
                 numbers = {"latest": seq, "stale": old_seq}
                 extra = {} if after == "missing" else {"after_commit_seq": numbers.get(after, after)}
-                self.assertEqual(k.tap("W", left_context=text, **extra)["composition"], winner)
+                k.tap("W", left_context=text, **extra)
                 self.assertEqual(k.tap(SPACE)["composition"], winner)
                 self.assertEqual(self.reviewer.calls[-1], (expected_text, "か", winner))
 
@@ -145,7 +148,7 @@ class DocumentContextTest(ContextCase):
         k.tap(SPACE)
         k.tap(SPACE)  # the window opens on the next row: after 別語尾's RID the next word is 川.
         r = k.tap("W", left_context="無視する")
-        self.assertEqual((r["commit"], r["composition"]), ("別語尾", "川"))
+        self.assertEqual((r["commit"], r["composition"]), ("別語尾", "か"))
         k.tap(SPACE)
         self.assertEqual(self.reviewer.calls[-1], ("文章の別語尾", "か", "川"))
 
@@ -176,7 +179,7 @@ class DocumentContextTest(ContextCase):
                 reply = k.tap(key, left_context="ある文章")
                 if key != SPACE:
                     reply = k.send("down", ENTER)
-                self.assertEqual(k.tap("W", after_commit_seq=reply["seq"])["composition"], winner)
+                k.tap("W", after_commit_seq=reply["seq"])
                 self.assertEqual(k.tap(SPACE)["composition"], winner)
                 # The commit itself is remembered, the space included.
                 self.assertEqual(self.reviewer.calls[-1], (context, "か", winner))
@@ -184,9 +187,10 @@ class DocumentContextTest(ContextCase):
     def test_a_literal_inside_input_overrides_its_starting_pos(self):
         k = self.keys
         k.tap("J")
+        k.tap(SPACE)
         seq = k.commit()
         k.tap("Q", after_commit_seq=seq)
-        self.assertEqual(k.tap("W")["composition"], "。河")
+        self.assertEqual(k.tap("W")["composition"], "。か")
         k.tap(SPACE)
         self.assertEqual(self.reviewer.calls[-1], ("語尾。", "か", "河"))
 
@@ -197,10 +201,11 @@ class DocumentContextTest(ContextCase):
                 k = self.keys
                 k.send("reset")
                 k.tap("J")
+                k.tap(SPACE)
                 seq = k.commit()
                 self.assertEqual(k.send(op, key)["commit"], "")
-                self.assertEqual(k.tap("W", left_context="語尾", after_commit_seq=seq)["composition"],
-                                 expected)
+                k.tap("W", left_context="語尾", after_commit_seq=seq)
+                self.assertEqual(k.tap(SPACE)["composition"], expected)
 
 
 class PipelineContextTest(ContextCase):
@@ -223,7 +228,7 @@ class PipelineContextTest(ContextCase):
         self.assertEqual(r["commit"], "語尾１")
         self.assertEqual(self.reviewer.calls, [("最初の本文", "と", "語尾")])
         r = k.tap("W", left_context="外１", after_commit_seq=k.seq)
-        self.assertEqual((r["commit"], r["composition"]), ("", "川"))
+        self.assertEqual((r["commit"], r["composition"]), ("", "か"))
 
     def test_queued_start_with_unavailable_context_uses_the_commit_before_it(self):
         k, worker = self.keys, self.worker
@@ -233,7 +238,7 @@ class PipelineContextTest(ContextCase):
         k.tap("W", left_context=None)
         worker.complete(self.pipeline.job)
         r = k.send("timeout")
-        self.assertEqual((r["commit"], r["composition"]), ("語尾", "河"))
+        self.assertEqual((r["commit"], r["composition"]), ("語尾", "か"))
         self.assertTrue(k.tap(SPACE)["pending"])
         worker.complete(self.pipeline.job)
         self.assertEqual(k.send("timeout")["commit"], "")
@@ -271,9 +276,11 @@ class PipelineContextTest(ContextCase):
     def test_deadline_keeps_the_display_and_candidate_order(self):
         k = self.keys
         k.tap("J")
-        seq = k.commit()
-        self.assertEqual(k.tap("W", left_context="外語尾", after_commit_seq=seq)["composition"],
-                         "川")
+        k.tap(SPACE)
+        k.send("down", ENTER)
+        self.worker.complete(self.pipeline.job)
+        self.assertEqual(k.send("timeout")["commit"], "語尾")
+        k.tap("W", left_context="外語尾", after_commit_seq=k.seq)
         self.assertTrue(k.tap(SPACE)["pending"])
         self.worker.clock.now += 1
         with redirect_stderr(io.StringIO()):
@@ -291,7 +298,7 @@ class PipelineContextTest(ContextCase):
         self.assertEqual(k.send("reset")["commit"], "")
         self.worker.complete(job)
         self.assertTrue(job.cancelled)
-        self.assertEqual(k.tap("W", left_context="新しい欄")["composition"], "河")
+        self.assertEqual(k.tap("W", left_context="新しい欄")["composition"], "か")
         k.tap(SPACE)
         self.worker.complete(self.pipeline.job)
         self.assertEqual(k.send("timeout")["commit"], "")
@@ -314,7 +321,7 @@ class ConnectionContextTest(EngineCase):
             self.assertEqual(second.tap(SPACE)["composition"], "別語尾")
             seq = first.commit()
             self.assertEqual(seq, second.commit())
-            self.assertEqual(first.tap("W", left_context="河", after_commit_seq=seq)["composition"],
-                             "河")
-            self.assertEqual(second.tap("W", left_context="尾", after_commit_seq=seq)["composition"],
-                             "川")
+            first.tap("W", left_context="河", after_commit_seq=seq)
+            second.tap("W", left_context="尾", after_commit_seq=seq)
+            self.assertEqual(first.tap(SPACE)["composition"], "河")
+            self.assertEqual(second.tap(SPACE)["composition"], "川")

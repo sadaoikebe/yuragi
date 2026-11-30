@@ -163,7 +163,7 @@ TIP → ブローカー（プロトコル 1）:
 | `suggest_at` | 自動予測を問い合わせる時刻。期限があるときだけ返す |
 | `segments` | 各文節・リテラルの `start/end`（トークン位置）、`surface/reading`、`literal/fixed`、`display_start/display_end`（表示のコードポイント位置。TIP が UTF-16 の位置に直す）。半開区間 |
 | `focus` | 注目文節の `segments` 内の位置。無ければ -1。`editing` ではその文節に入力中の下線を引く |
-| `caret` | 入力中に読みを編集しているときと `editing` のキャレットの位置。表示全体の先頭からのコードポイント数（TIP が UTF-16 の位置に直す）。無ければ、`editing` は注目文節の末尾、ほかは表示全体の末尾 |
+| `caret` | 入力中（変換する前）と `editing` のキャレットの位置。表示全体の先頭からのコードポイント数（TIP が UTF-16 の位置に直す）。無ければ、`editing` は注目文節の末尾、ほかは表示全体の末尾 |
 | `commit_caret` | 確定してアプリに通すキーで編集位置を保つ場合のキャレット。`commit` の先頭からのコードポイント数。無ければ確定した文字の末尾 |
 | `candidates` / `cand_index` / `candidate_kinds` | 注目文節の現在のページ（最大 9 件）/ ページ内の選択位置（無ければ -1）/ 各候補の `dictionary`・`kana`・`literal` など |
 | `candidate_notes` | 候補と同じ順の種類の注記。空文字は注記なし。全件に注記がなければ省略する |

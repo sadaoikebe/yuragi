@@ -173,6 +173,7 @@ class ContextLearningTest(unittest.TestCase):
                 k = Keys(lambda msg: dispatch(s, msg))
                 if left:
                     self.plain(s, reading)
+                    k.tap(SPACE)
                     k.commit()
                     start = {"after_commit_seq": k.seq}
                 else:
@@ -403,6 +404,7 @@ class ContextLearningTest(unittest.TestCase):
                 start = {}
                 if left_override:
                     self.plain(s, "かいぎの")
+                    k.tap(SPACE)
                     start = {"after_commit_seq": k.commit()}
                 s.lm = ZenzConverter(Review(text, exact=exact), steps=1)
                 self.plain(s, "げんこうのこうせい", after=start.get("after_commit_seq"))
@@ -605,6 +607,7 @@ class LearningConnectionTest(EngineCase):
 
         left = engine.connections[11].sess
         ContextLearningTest.plain(left, "げんこうの")
+        one.tap(SPACE)
         left._table = loaded._table
         seq = one.commit()
         for keys, winner in ((one, "校正"), (two, "構成")):

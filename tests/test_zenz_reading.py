@@ -182,7 +182,7 @@ class ContextReadingTest(unittest.TestCase):
         events = self.events(context)
         for event in events[:-2]:
             reply = dispatch(self.sess, event)
-        self.assertEqual(reply["composition"], "記憶")
+        self.assertEqual(reply["composition"], "きおく")
         self.reviewer.reading_nll.assert_not_called()
         for event in events[-2:]:
             reply = dispatch(self.sess, event)
@@ -266,7 +266,7 @@ class ContextReadingTest(unittest.TestCase):
                     for event in self.events(MESSAGE):
                         reply = pipe.handle(event)
                     self.assertTrue(reply["pending"])
-                    self.assertEqual(reply["composition"], "記憶")
+                    self.assertEqual(reply["composition"], "きおく")
                     job = pipe.job
                     self.assertTrue(entered.wait(5))
                     self.reviewer.review.assert_called_once_with(MESSAGE, "きどく", "既読", b"", ANY)

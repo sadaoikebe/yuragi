@@ -81,7 +81,7 @@ class PersonalFileTest(TempFile):
         session.load()
         keys = Keys(lambda msg: dispatch(session, msg))
         keys.tap("W")
-        self.assertEqual(keys.tap("W")["composition"], "佳歌")
+        self.assertEqual(keys.tap("W")["composition"], "かか")
         add_word(self.path, "かか", "花歌")  # the default cost is below 佳歌's
         session._sync_personal()
         self.assertEqual(keys.tap(SPACE)["composition"], "花歌")

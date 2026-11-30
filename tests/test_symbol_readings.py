@@ -57,7 +57,7 @@ class SymbolConversionTest(unittest.TestCase):
         return s
 
     def rows(self, s, count=40):
-        s.converted = True
+        s._convert()
         s._open_cands()
         stream = s.segments[s.focus].choices
         stream.ensure(count)
@@ -65,8 +65,8 @@ class SymbolConversionTest(unittest.TestCase):
 
     def assert_symbols_fourth(self, reading, first, symbol):
         s = self.session(reading)
-        self.assertEqual(s.composition, first)  # the 1-best is the dictionary's
         rows = self.rows(s)
+        self.assertEqual(s.composition, first)  # the 1-best is the dictionary's
         self.assertEqual(rows[0].surface, first)
         self.assertTrue(all(c.kind == "dictionary" for c in rows[:SYMBOL_OFFSET]))
         self.assertEqual(rows[SYMBOL_OFFSET].kind, "symbol")

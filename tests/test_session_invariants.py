@@ -4,6 +4,7 @@ Random key sequences go through dispatch as the engine sends them, with each
 preset. After every key the clauses still cover the input, the focus, caret
 and candidate are inside it, and the reply can be sent. A sequence that breaks
 this raises inside the engine, which costs the user the input being typed.
+Unconverted hiragana input shows, for each key, one of its faces.
 """
 from __future__ import annotations
 
@@ -73,6 +74,15 @@ class SessionInvariantTest(unittest.TestCase):
             self.assertTrue(-1 <= s.cand_index < len(s.candidates), log)
         if s.editing or s.resizing:
             self.assertTrue(s.converted, log)
+        if not s.converted and s._input_script is None and s.input_mode == "hiragana":
+            lattice = s._lattice()
+            for g in s.segments:
+                if g.literal:
+                    continue
+                faces = [{t["kana"]} if t["kind"] == "plain" else set(t["faces"].values())
+                         for t in lattice[g.start:g.end]]
+                self.assertEqual(len(g.selected.surface), len(faces), log)
+                self.assertTrue(all(c in f for c, f in zip(g.selected.surface, faces)), (g.selected.surface, log))
 
     def run_one(self, seed: int, preset: str, directory: Path) -> None:
         rng = random.Random(seed)

@@ -95,6 +95,21 @@ class TabGestureTest(Fixture):
         self.assertEqual(s.segments[0].selected.reading, "そら")
         self.assertEqual(press(s, VK_RETURN)["commit"], reply["composition"])
 
+    def test_the_text_before_a_prediction_is_converted(self):
+        # The input shows its reading; the clauses before the prediction show their conversion.
+        for preview in (False, True):
+            with self.subTest(preview=preview):
+                s = self.session(prediction="auto" if preview else "tab")
+                type_plain(s, "そらのとうきょ")
+                self.assertEqual(s.composition, "そらのとうきょ")
+                if preview:
+                    s.schedule_suggestion(0)
+                    s.suggest(s.suggest_at)
+                    self.assertIsNotNone(s.suggestion)
+                reply = press(s, VK_TAB)
+                self.assertTrue(reply["predicting"])
+                self.assertEqual(reply["segments"][0]["surface"], "空の")
+
     def test_a_learned_word_comes_back_from_its_first_two_kana(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "learning.jsonl"
@@ -200,7 +215,7 @@ class AutomaticPredictionTest(Fixture):
         type_plain(self.s, "そらのとうきょ")  # 空の|当虚
         self.s.schedule_suggestion(0)
         self.assertIn("東京", self.suggest(self.s.suggest_at)["candidates"])
-        self.assertEqual(press(self.s, VK_DOWN, ["ctrl"])["commit"], "空の")
+        self.assertEqual(press(self.s, VK_DOWN, ["ctrl"])["commit"], "そらの")
         opened = press(self.s, VK_TAB)
         self.assertTrue(opened["predicting"])
         self.assertIn("東京", opened["candidates"])

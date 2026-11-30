@@ -350,7 +350,6 @@ class ImeSession:
     resizing: bool = False
     editing: bool = False  # the focused clause is open for input within a conversion
     _cursor: int | None = None  # token boundary; None is the end of the active input
-    _reading_edit: bool = False  # show the reading after moving within unconverted input
     _resize_origin: tuple[list[Segment], bool] | None = None
     candidates: list[str] = field(default_factory=list)
     cand_index: int = 0
@@ -749,7 +748,6 @@ class ImeSession:
         self.converted = True
         self._input_script = None
         self._cursor = None
-        self._reading_edit = False
         if picks is not None or self._display_key != request.key:
             self._refresh(picks=picks, request=request)
         self._clear_cands()  # the first conversion keeps the candidate window closed (MS-IME)
@@ -795,11 +793,10 @@ class ImeSession:
         self.fsm.reset()
         return insert
 
-    def _cancel_conversion(self, *, show_reading: bool = False) -> None:
+    def _cancel_conversion(self) -> None:
         self.converted = False
         self.editing = False
         self._cursor = None
-        self._reading_edit = show_reading
         self._clear_cands()
         self._refresh()
         self._clear_suggestion()
@@ -875,7 +872,9 @@ class ImeSession:
                 and self.suggestion.learning_revision == (learning.revision if learning else None)):
             index = self.suggestion.index
             self._start_prediction(self.segments[index].start, self.segments[-1].end,
-                                   self.segments[:index], self.suggestion.rows)
+                                   self._converted_head(self._decode_head(self._lattice(),
+                                                                          self.segments[index].start)),
+                                   self.suggestion.rows)
             return
         added_readings = self.personal.added_readings if self.personal is not None else ()
         lattice = self._lattice()
@@ -886,14 +885,11 @@ class ImeSession:
         for start in starts[-MAX_TAILS:]:  # longest tail first
             index = next(i for i, s in enumerate(self.segments) if s.end > start)
             head = self.segments[:index]
-            head_request = None
+            decoded = None
             if self.segments[index].start != start:
                 # Inside a clause (いい|天気): decode the typed head alone.
-                head_request = self._conversion_input(self._parts(lattice[:start]))
-                head_picks = head_request.decode(self._lex)
-                head = display_segments(head_request.parts, head_picks)
-                for segment in head:
-                    segment.mark_shown()
+                decoded = self._decode_head(lattice, start)
+                head = decoded[2]
             # A press crossing into the tail keeps the head's direction.
             tail = restrict(lattice, start, len(lattice),
                             press_pins(lattice, start, len(lattice), head))
@@ -901,12 +897,28 @@ class ImeSession:
                             added_readings=added_readings)
             if not found:
                 continue
-            if head_request is not None:
-                self._display_key = head_request.key
-                self._learning_view = head_request.learning
-                self._word_starts = {start for run in head_picks or () for start in run.word_starts}
-            self._start_prediction(start, len(lattice), head, found)
+            # The input shows the reading; the head shows its conversion.
+            self._start_prediction(start, len(lattice),
+                                   self._converted_head(decoded or self._decode_head(lattice, start)),
+                                   found)
             return
+
+    def _decode_head(self, lattice: list[dict], start: int
+                     ) -> tuple[ConversionRequest, list[KanaRun] | None, list[Segment]]:
+        request = self._conversion_input(self._parts(lattice[:start]))
+        picks = request.decode(self._lex)
+        head = display_segments(request.parts, picks)
+        for segment in head:
+            segment.mark_shown()
+        return request, picks, head
+
+    def _converted_head(self, decoded: tuple[ConversionRequest, list[KanaRun] | None, list[Segment]]
+                        ) -> list[Segment]:
+        request, picks, head = decoded
+        self._display_key = request.key
+        self._learning_view = request.learning
+        self._word_starts = {start for run in picks or () for start in run.word_starts}
+        return head
 
     def _start_prediction(self, start: int, end: int, head: list[Segment],
                           rows: list[Candidate]) -> None:
@@ -1174,7 +1186,7 @@ class ImeSession:
             return prefix + sum(len(token.text) if isinstance(token, Literal) else 1
                                 for token in self.tokens[start:end if self._cursor is None
                                                          else self._cursor])
-        if not self.converted and self._reading_edit:
+        if not self.converted and self.tokens:
             end = len(self.tokens) if self._cursor is None else self._cursor
             length = 0
             for segment in self.segments:
@@ -1205,10 +1217,6 @@ class ImeSession:
 
     def _set_cursor(self, position: int, end: int) -> None:
         self._cursor = None if position == end else position
-        if not self.editing and not self._reading_edit and self._cursor is not None:
-            self._reading_edit = True
-            self._show_input_reading()
-            self._update_composition()
 
     def _delete_at_cursor(self, *, before: bool, pass_at_edge: bool = False) -> str | None:
         start, end = self._edit_bounds()
@@ -1306,7 +1314,7 @@ class ImeSession:
         if len(self.segments) == 1:
             # Nothing else is converted: this is plain input again, with segments
             # built from the tokens (a clause may hold kana and literals together).
-            self._cancel_conversion(show_reading=True)
+            self._cancel_conversion()
             return
         self._make_raw(index, reading)
         self.focus = index
@@ -1861,10 +1869,8 @@ class ImeSession:
 
     def _show_input_reading(self) -> None:
         script = self._input_script or self.input_mode
-        if not self._reading_edit and self._input_script is None and script not in KANA_SCRIPTS[1:]:
-            return
         for index, segment in enumerate(self.segments):
-            if self._reading_edit and not segment.literal:
+            if not segment.literal:
                 self._make_raw(index, segment.selected.reading)
             if self._input_script is not None or not segment.literal:
                 surface = "".join(self._script_units(segment, script))
@@ -1926,7 +1932,6 @@ class ImeSession:
         self.resizing = False
         self.editing = False
         self._cursor = None
-        self._reading_edit = False
         self._resize_origin = None
         self.predicting = False
         self._clear_cands()

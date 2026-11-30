@@ -586,7 +586,7 @@ class PartialCommitTest(unittest.TestCase):
                          ("editing", 1, [], ["私は", "がっこうに", "行く"]))
         all_reverted = k.press(VK_ESC, ["shift"])
         self.assertEqual((all_reverted["phase"], all_reverted["composition"]),
-                         ("composing", initial["composition"]))
+                         ("composing", "わたしはがっこうにいく"))
         self.assertEqual(k.press(VK_ESC)["phase"], "empty")
 
     def test_cancel_resize_restores_boundaries_and_selected_spelling(self):
@@ -689,7 +689,7 @@ class PartialCommitTest(unittest.TestCase):
         k.chords("i")
         k.idle()
         reply = k.press(VK_DOWN, ["shift"])
-        self.assertEqual((reply["commit"], reply["composition"]), ("え", "出る"))
+        self.assertEqual((reply["commit"], reply["composition"]), ("え", "でる"))
 
     def test_shift_down_ends_alphanumerics(self):
         k = Keys(self.session())

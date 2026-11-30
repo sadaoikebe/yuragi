@@ -88,7 +88,7 @@
   ほかの文節の変換を保つ。候補窓が開いているときの Esc・Backspace は、候補窓を閉じる。
 - 候補窓を閉じた変換中の Backspace・Ctrl+H は、表示全体の末尾を 1 字削る。複数文節なら末尾を注目文節として `editing` に入る。
   末尾の文節が消えたときは、その前の文節の表記を編集できる形にする。編集する文節だけが残ったときは `composing` になる。
-- `composing` では、カーソルを途中へ動かすと入力を読みで表示する。←・→ で 1 打ずつ、Home・End で入力の先頭・末尾へ移る。
+- `composing` では、←・→ で 1 打ずつ、Home・End で入力の先頭・末尾へ移る。
   途中にも入力でき、Backspace・Delete は前後の 1 打を削る。両端では止まる。Space はカーソルの位置にかかわらず入力全体を変換する。
   Ctrl+Backspace・Ctrl+Delete は、カーソルの位置を保ってアプリに通す。確定してから通すが、Ctrl+Delete は末尾ならそのまま通す。
 - `editing` では、注目文節の中で移動、挿入、削除ができる。Space はその文節を変換する。Esc・Shift+Esc は全戻し。
@@ -148,7 +148,7 @@
 | `cursor_left_or_pass` / `cursor_right_or_pass` / `delete_before_or_pass` | editing | ○ | 左右へ移動、または前字を削除する。入力全体の端でこれ以上動けなければ確定して通す |
 | `cancel` | composing | ○ | 入力を全部消す |
 | `cancel_conversion` | converting 以降、predicting | ○ | 変換をやめて、入力中に戻る |
-| `restore_reading` | converting 以降、predicting | ○ | 変換をやめて、入力全体を読みで表示する |
+| `restore_reading` | converting 以降、predicting | ○ | `cancel_conversion` と同じ |
 | `segment_revert` | converting、selecting | ○ | 注目文節を読みに戻す |
 | `cancel_resize` | resizing | ○ | 文節長変更前の境界と表記を戻す |
 | `to_hiragana` / `to_katakana` / `to_half_katakana` / `to_full_alnum` / `to_half_alnum` | composing 以降 | ○ | 字種を変える（MS-IME の F6–F10） |

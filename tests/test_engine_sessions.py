@@ -98,7 +98,7 @@ class KeyDispatchTest(EngineCase):
         reply = self.request(engine, 1, {"op": "down", "vk": 0xF0, "t": 101, "mods": ["shift"]})
         self.assertIs(reply["eat"], True)
         self.assertEqual((reply["phase"], reply["composition"], reply["commit"]),
-                         ("composing", "宇", ""))
+                         ("composing", "う", ""))
         self.assertNotIn("global", reply)
 
     def test_shift_caps_lock_without_input_requests_toggle(self):
@@ -120,7 +120,7 @@ class KeyDispatchTest(EngineCase):
         self.assertIs(reply["eat"], False)
         self.assertEqual(reply["global"], "ime_toggle")
         self.assertEqual((reply["phase"], reply["composition"], reply["commit"]),
-                         ("composing", "宇", ""))
+                         ("composing", "う", ""))
         code = DEFAULT_KEYBOARD.code(Chord.parse("Ctrl+Space"))
         table = engine.eat_table()
         self.assertIn({"code": code, "command": "ime_toggle"}, table["global"])
@@ -144,7 +144,7 @@ class KeyDispatchTest(EngineCase):
         self.type_a(engine, 1, 200)
         reply = self.request(engine, 1, {"op": "down", "vk": 0x51, "mods": ["ctrl"], "t": 300})
         self.assertEqual((reply["eat"], reply["global"], reply["commit"], reply["phase"]),
-                         (False, "send_up", "宇", "empty"))
+                         (False, "send_up", "う", "empty"))
 
     def test_the_keyboard_of_windows_is_every_sessions_and_the_tables(self):
         # docs/JIS.md §2: the engine reads the setting once; sessions and the TIPs' table follow it.
@@ -182,7 +182,7 @@ class KeyDispatchTest(EngineCase):
         # A key that names none is read with the engine's own.
         self.request(engine, 1, {"op": "down", "vk": 65, "t": 900})
         reply = self.request(engine, 1, {"op": "up", "vk": 65, "t": 930})
-        self.assertEqual(reply["composition"], "宇")
+        self.assertEqual(reply["composition"], "う")
         self.assertIs(engine.connections[1].sess.keyboard, DEFAULT_KEYBOARD)
 
     def test_the_users_keyboard_stands_for_the_jis_one(self):
@@ -229,7 +229,7 @@ class KeyDispatchTest(EngineCase):
         first = self.request(engine, 1, {"op": "down", "vk": 13, "t": 100})
         self.assertEqual((first["phase"], first["eat"], first["commit"]), ("empty", True, ""))
         second = self.request(engine, 2, {"op": "down", "vk": 32, "mods": ["ctrl"], "t": 100})
-        self.assertEqual((second["phase"], second["eat"], second["composition"]), ("composing", True, "宇 "))
+        self.assertEqual((second["phase"], second["eat"], second["composition"]), ("composing", True, "う "))
         self.request(engine, 2, {"op": "down", "vk": 32, "t": 200})
         second = self.request(engine, 2, {"op": "up", "vk": 32, "t": 230})
         self.assertTrue(second["converted"])  # the rejected Space override left conversion intact
@@ -254,7 +254,7 @@ class KeyDispatchTest(EngineCase):
         self.assertIn("keymap", fresh.channel.warnings)
         self.open(fresh, 2)
         self.type_a(fresh, 2)
-        self.assertEqual(self.request(fresh, 2, {"op": "down", "vk": 13, "t": 100})["commit"], "宇")
+        self.assertEqual(self.request(fresh, 2, {"op": "down", "vk": 13, "t": 100})["commit"], "う")
         self.write_keymap()  # repaired: the warning goes away
         self.assertEqual(self.request(engine, 1, {"op": "reload_keymap"})["keymap_reload"], "applied")
         self.assertNotIn("keymap", engine.channel.warnings)
@@ -329,7 +329,7 @@ class LmPipelineTest(EngineCase):
         self.request(engine, 1, {"op": "down", "vk": 32, "t": 100})
         reply = self.request(engine, 1, {"op": "up", "vk": 32, "t": 130})
         self.assertEqual((reply["pending"], reply["converted"], reply["composition"],
-                          reply["candidates"]), (True, False, "宇", []))
+                          reply["candidates"]), (True, False, "う", []))
         t = 130
         while reply["pending"]:
             time.sleep(0.016)
@@ -342,14 +342,14 @@ class LmPipelineTest(EngineCase):
         self.request(engine, 1, {"op": "down", "vk": 32, "t": 1100})
         self.assertTrue(self.request(engine, 1, {"op": "up", "vk": 32, "t": 1130})["pending"])
         reply = self.type_a(engine, 1, 1140)
-        self.assertEqual((reply["pending"], reply["composition"], reply["commit"]), (True, "宇", ""))
+        self.assertEqual((reply["pending"], reply["composition"], reply["commit"]), (True, "う", ""))
         t = 1200
         while reply["pending"]:
             time.sleep(0.016)
             reply = self.request(engine, 1, {"op": "timeout", "t": t})
             t += 16
         self.assertEqual((reply["commit"], reply["composition"], reply["converted"]),
-                         ("卯", "宇", False))
+                         ("卯", "う", False))
 
     def test_a_key_held_behind_the_lm_is_answered_without_polling(self):
         # The TIP holds a key whose reply said eat_pending and sends nothing until that key is

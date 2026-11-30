@@ -54,7 +54,7 @@ class LearningTest(unittest.TestCase):
     def convert(s, reading):
         """Type the reading (unambiguous faces, no FSM) and convert it."""
         type_plain(s, reading)
-        s.converted = True
+        s._convert()
         s._open_cands()
         return s.segments[s.focus]
 

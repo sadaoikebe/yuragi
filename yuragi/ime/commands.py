@@ -110,7 +110,7 @@ COMMANDS = MappingProxyType({c.id: c for c in (
     Command("cancel_conversion", "変換を取り消す", CONVERTED | {"predicting"},
             run=lambda s: s._cancel_conversion()),
     Command("restore_reading", "全体を読みに戻す", CONVERTED | PREDICTING,
-            run=lambda s: s._cancel_conversion(show_reading=True)),
+            run=lambda s: s._cancel_conversion()),
     Command("segment_revert", "文節戻し", {"converting", "selecting"},
             run=lambda s: s._segment_revert()),
     Command("cancel_resize", "文節長変更を取り消す", RESIZING,

@@ -86,7 +86,7 @@ class ThumbEvidenceTest(unittest.TestCase):
         k.play(spec)
         self.assertEqual(len(k.faces()), 2)
         k = Typist("right")
-        self.assertEqual(k.play(spec)["composition"], "蛾た")
+        self.assertEqual(k.play(spec)["composition"], "がた")
         self.assertEqual(k.faces(), ["が"])
 
     def test_a_face_that_is_empty_types_nothing(self):
@@ -130,13 +130,13 @@ class LateEvidenceTest(unittest.TestCase):
         for op, vk, at in (("down", ord("W"), 0), ("down", VK_SPACE, 4), ("up", ord("W"), 14)):
             k.t = base + at
             shown = k.send(op, vk, step=0)
-        self.assertEqual((shown["composition"], k.faces()), ("絵", ["えが"]))
+        self.assertEqual((shown["composition"], k.faces()), ("え", ["えが"]))
         k.t = base + 22
         joined = k.send("down", VK_CONVERT, step=0)
-        self.assertEqual((joined["composition"], k.faces(), joined["phase"]), ("蛾", ["が"], "composing"))
+        self.assertEqual((joined["composition"], k.faces(), joined["phase"]), ("が", ["が"], "composing"))
         k.t = base + 80
         k.send("up", VK_SPACE, step=0)
-        self.assertEqual(k.send("up", VK_CONVERT, step=5)["composition"], "蛾")
+        self.assertEqual(k.send("up", VK_CONVERT, step=5)["composition"], "が")
         self.assertEqual(len(k.s.tokens), 1)
 
     def test_join_that_leaves_no_face_removes_the_chord(self):
@@ -158,7 +158,7 @@ class LateEvidenceTest(unittest.TestCase):
                            ("down", VK_RETURN, 16)):
             k.t = base + at
             reply = k.send(op, vk, step=0)
-        self.assertEqual(reply["commit"], "絵")
+        self.assertEqual(reply["commit"], "え")
         k.t = base + 22
         reply = k.send("down", VK_CONVERT, step=0)
         self.assertEqual((reply["composition"], reply["commit"]), ("", ""))
