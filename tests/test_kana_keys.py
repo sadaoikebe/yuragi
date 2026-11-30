@@ -139,7 +139,7 @@ class JisKeyTest(unittest.TestCase):
         self.assertEqual(k.tap(VK_NONCONVERT, ["shift"])["composition"], "とうき12")
         opened = k.tap(VK_CONVERT, ["shift"])
         self.assertEqual((opened["candidates"], opened["cand_index"]),
-                         (["１２", "12", "一二", "十二"], 1))
+                         (["１２", "12", "十二", "一二"], 1))
 
         # A clause that Backspace left as typed text, revisited: its own rows.
         s = kana_session(LEX)
