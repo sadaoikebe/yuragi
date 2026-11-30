@@ -8,6 +8,11 @@ or the whole interval when word boundaries cannot be aligned. A choice
 can override the LM in the same context or on an immediate standalone
 repeat. A suppression removes its (reading, surface) pair from every context.
 
+A word put back into kana (its row's "over": the spelling shown) is a matter
+of notation, not of which word: wherever that spelling is decided later, in
+any context and even by the LM, the kana is shown instead, until the spelling
+is chosen again or the kana is forgotten.
+
 Rows written before choices were told apart (no "choice") are not used and
 go at the next compaction, except words learned from kana and symbols, which
 only a choice produced.
@@ -41,6 +46,7 @@ import time
 
 from yuragi.lattice.alternation import Plan
 from yuragi.lattice.mozc_dict import Entry, MozcLex, pos_ids
+from yuragi.text import katakana
 from .bunsetsu import (Bunsetsu, Candidate, ZenzEvidence, from_words, learnable, learned_row,
                        normal_bunsetsu, word_piece)
 from .config import DEFAULT_RUNTIME_DIR
@@ -63,6 +69,7 @@ class Confirmation:
     prev: str | None = None
     choice: bool = False  # written by a version that records the user's choices only
     word: bool = False  # False for interval choices, including older rows without the flag.
+    over: str | None = None  # a word row's kana: the spelling it replaced, in every context
 
     def used(self) -> bool:
         """False for an older row that may be a plain commit of the engine's pick."""
@@ -105,8 +112,14 @@ def parse_line(raw: bytes):
             and isinstance(row.surface, str) and row.surface and _number(row.timestamp)):
         return None
     if kind == "confirm" and not (isinstance(row.prev, str) and row.prev):
-        return replace(row, prev=None)
+        row = replace(row, prev=None)
+    if kind == "confirm" and not (row.word and isinstance(row.over, str) and row.over):
+        row = replace(row, over=None)
     return row
+
+
+def kana_spelling(reading: str, surface: str) -> bool:
+    return surface in (reading, katakana(reading))
 
 
 class LearningView:
@@ -119,7 +132,7 @@ class LearningView:
     def __init__(self, index: tuple, revision: int):
         # _index(): shared by the views of one revision
         (self._heads, self._recent, self._entries, self._arc_prefixes,
-         self._prefixes, self._symbols) = index
+         self._prefixes, self._symbols, self._kana) = index
         self.revision = revision
 
     def head(self, reading: str, prev: Bunsetsu | None = None, *, repeat: bool = False,
@@ -171,6 +184,11 @@ class LearningView:
                 if row.surface != piece.surface:
                     words[i] = piece = replace(piece, surface=row.surface, lid=row.lid,
                                                rid=row.rid, cost=row.cost)
+            # A word once put back into kana stays kana, whoever chose its spelling.
+            kana = self._kana.get((piece.reading, piece.surface))
+            if kana is not None:
+                best_word = max(best_word, (1, kana[0]))
+                words[i] = piece = replace(piece, surface=kana[1])
             left = Bunsetsu(piece.reading, piece.surface)
         if interval is not None and interval[:2] > best_word:
             row = interval[2]
@@ -206,11 +224,13 @@ class LearningView:
                     yield pos, Entry(row.surface, reading, row.lid, row.rid, row.cost)
 
 
-def _index(rows: list[tuple[int, Confirmation]], contexts: list[tuple[int, Confirmation]]) -> tuple:
+def _index(rows: list[tuple[int, Confirmation]], contexts: list[tuple[int, Confirmation]],
+           kana: list[tuple[int, Confirmation]]) -> tuple:
     """From the live rows (one per pair, oldest first): reading -> the latest
     row; the rows, the most recent first; reading -> those of its pairs; every
-    prefix of a learned reading; reading -> the symbol chosen last. Symbol rows
-    are only in the symbol index. Context rows are also oldest first."""
+    prefix of a learned reading; reading -> the symbol chosen last;
+    (reading, spelling) -> its kana. Symbol rows are only in the symbol index.
+    Context rows are also oldest first."""
     symbols: dict[str, str] = {}
     recent: dict[tuple[str, str], Confirmation] = {}
     ordinary = []
@@ -237,7 +257,8 @@ def _index(rows: list[tuple[int, Confirmation]], contexts: list[tuple[int, Confi
         winners = {(row.reading, row.prev): (position, row.surface) for position, row in contexts
                    if row.word == unit}
         heads[unit] = (last, pairs, winners)
-    return heads, tuple(recent.values()), entries, arc_prefixes, prefixes, symbols
+    kana_index = {(row.reading, row.over): (position, row.surface) for position, row in kana}
+    return heads, tuple(recent.values()), entries, arc_prefixes, prefixes, symbols, kana_index
 
 
 class LearningStore:
@@ -252,7 +273,9 @@ class LearningStore:
         self._rows: dict[tuple[str, str, bool], tuple[int, Confirmation]] = {}
         # Pair -> left surface -> latest confirmation in that context.
         self._contexts: dict[tuple[str, str, bool], dict[str, tuple[int, Confirmation]]] = {}
-        # Older rows not used (Confirmation.used), kept through compaction.
+        # (reading, spelling) -> the latest row that put it back into kana (Confirmation.over),
+        # until that spelling is chosen again or the kana is forgotten.
+        self._kana: dict[tuple[str, str], tuple[int, Confirmation]] = {}
         self._index: tuple | None = None  # built when a view needs it
         self.sync()
 
@@ -265,6 +288,10 @@ class LearningStore:
         if isinstance(event, Confirmation):
             if not event.used():
                 return
+            if not event.symbol:
+                self._kana.pop(key, None)
+                if event.over:
+                    self._kana[event.reading, event.over] = (position, event)
             key = (*key, event.word)
             previous = self._rows.pop(key, None)
             if previous is not None and previous[1].symbol != event.symbol:
@@ -276,6 +303,9 @@ class LearningStore:
             for unit in (False, True):
                 self._rows.pop((*key, unit), None)
                 self._contexts.pop((*key, unit), None)
+            for spelling, (_, row) in list(self._kana.items()):
+                if (row.reading, row.surface) == key:
+                    del self._kana[spelling]
 
     def _context_rows(self):
         return sorted(record for rows in self._contexts.values() for record in rows.values())
@@ -303,9 +333,10 @@ class LearningStore:
         """The whole file, under the lock."""
         self._rows.clear()
         self._contexts.clear()
+        self._kana.clear()
         self.lines = self.skipped = 0
         self._changed()
-        data = self.path.read_bytes().removeprefix(codecs.BOM_UTF8)  # an editor's BOM
+        data =self.path.read_bytes().removeprefix(codecs.BOM_UTF8)  # an editor's BOM
         for raw in data.split(b"\n"):
             if not raw.strip():
                 continue
@@ -325,6 +356,7 @@ class LearningStore:
             elif self._rows:
                 self._rows.clear()
                 self._contexts.clear()
+                self._kana.clear()
                 self.lines = self.skipped = 0
                 self._changed()
         except OSError as exc:
@@ -347,7 +379,8 @@ class LearningStore:
         if not self._rows:
             return None
         if self._index is None:
-            self._index = _index(list(self._rows.values()), self._context_rows())
+            self._index = _index(list(self._rows.values()), self._context_rows(),
+                                 list(self._kana.values()))
         return LearningView(self._index, self.revision)
 
     # -- writing -------------------------------------------------------------
@@ -386,6 +419,8 @@ class LearningStore:
                             prev.reading == current.reading) else prev
                         words = self._word_choices(c, baseline, lex, now, context)
                         if words is None:
+                            words = self._kana_word(c, baseline, lex, now, context)
+                        if words is None:
                             left = context.surface if context is not None else None
                             rows.append(self._confirmation(c, lex, now, left))
                         else:
@@ -413,16 +448,38 @@ class LearningStore:
                 return None
             if word_piece(piece, lex):
                 if changed:
-                    rows.append(Confirmation(piece.reading, piece.surface, now, piece.cost,
-                                             lex.base_pos(piece.lid), lex.base_pos(piece.rid),
-                                             prev=left.surface if left is not None else None,
-                                             choice=True, word=True))
+                    kana = piece.reading == before.reading and kana_spelling(
+                        piece.reading, piece.surface) and not kana_spelling(before.reading, before.surface)
+                    rows.append(_word_row(piece, lex, now, left, before.surface if kana else None))
                 left = Bunsetsu(piece.reading, piece.surface)
             elif changed:
                 return None
             elif piece.learned:
                 left = Bunsetsu(piece.reading, piece.surface)
         return rows
+
+    def _kana_word(self, c: Candidate, shown: Candidate | None, lex: MozcLex,
+                   now: float, prev: Bunsetsu | None) -> list[Confirmation] | None:
+        """A kana row chosen for a clause whose one content word was shown in
+        another spelling (結構だ → けっこうだ): that word, put back into kana.
+        The kana row has no dictionary path, so _word_choices cannot see it."""
+        if c.kind != "kana" or shown is None or shown.reading != c.reading:
+            return None
+        content = [i for i, p in enumerate(shown.words) if word_piece(p, lex)]
+        if len(content) != 1:
+            return None
+        i = content[0]
+        word = shown.words[i]
+        if kana_spelling(word.reading, word.surface):
+            return None
+        for kana in (word.reading, katakana(word.reading)):
+            if c.surface == "".join(kana if j == i else p.surface for j, p in enumerate(shown.words)):
+                left = (prev.last_word or prev) if prev is not None else None
+                for p in shown.words[:i]:
+                    if p.learned:
+                        left = Bunsetsu(p.reading, p.surface)
+                return [_word_row(replace(word, surface=kana), lex, now, left, word.surface)]
+        return None
 
     def _confirmation(self, c: Candidate, lex: MozcLex, now: float,
                       prev: str | None) -> Confirmation:
@@ -483,6 +540,7 @@ class LearningStore:
             self._read()
             live = dict(self._rows.values())
             live.update(self._context_rows())
+            live.update(self._kana.values())
             if self.lines <= 2 * len(live) or self.lines <= min_lines:
                 return None
             before = self.lines
@@ -493,6 +551,14 @@ class LearningStore:
             return before, len(live)
 
 
+def _word_row(piece, lex: MozcLex, now: float, left: Bunsetsu | None,
+              over: str | None) -> Confirmation:
+    return Confirmation(piece.reading, piece.surface, now, piece.cost,
+                        lex.base_pos(piece.lid), lex.base_pos(piece.rid),
+                        prev=left.surface if left is not None else None,
+                        choice=True, word=True, over=over)
+
+
 def _encode(rows) -> bytes:
     lines = []
     for row in rows:
@@ -501,5 +567,7 @@ def _encode(rows) -> bytes:
             del data["prev"]
         if isinstance(row, Confirmation) and not row.word:
             del data["word"]
+        if isinstance(row, Confirmation) and row.over is None:
+            del data["over"]
         lines.append(json.dumps(data, ensure_ascii=False) + "\n")
     return "".join(lines).encode("utf-8")

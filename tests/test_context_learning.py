@@ -67,10 +67,8 @@ def word(reading, surface, *, cost=5200, kind="dictionary"):
     return Candidate(surface, reading, 0, pos_ids().noun, pos_ids().noun, kind, cost)
 
 
-class ContextLearningTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.lex = LEX
+class LearningCase(unittest.TestCase):
+    """A history file of its own, sessions over cls.lex, and key helpers."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -84,11 +82,6 @@ class ContextLearningTest(unittest.TestCase):
         return ImeSession(_lex=self.lex, _table=load_table(),
                           _learning=LearningStore(self.path),
                           lm=ZenzConverter(model) if model else None)
-
-    def learn(self, prev, surface, *, reading="こうせい", cost=5200):
-        LearningStore(self.path).confirm(
-            [word(reading, surface, cost=cost)], self.lex,
-            prev=Bunsetsu("", prev) if prev else None)
 
     @staticmethod
     def plain(s, reading, *, after=None):
@@ -104,17 +97,6 @@ class ContextLearningTest(unittest.TestCase):
             reply = keys.tap(NEXT)
         return keys.tap(ord("1") + reply["candidates"].index(surface))
 
-    @staticmethod
-    def choose_other(keys, reading):
-        """Convert, focus the clause with this reading, pick its second row; that surface."""
-        reply = keys.tap(SPACE)
-        while reply["segments"][reply["focus"]]["reading"] != reading:
-            reply = keys.tap(RIGHT)
-        if reply["phase"] == "converting":
-            keys.tap(SPACE)
-        reply = keys.tap("2")
-        return reply["segments"][reply["focus"]]["surface"]
-
     def assert_head(self, keys, reply, surface):
         if reply["phase"] == "converting":  # the first conversion keeps the window closed
             return self.assert_hidden_head(keys, reply, surface)
@@ -125,6 +107,28 @@ class ContextLearningTest(unittest.TestCase):
         self.assertEqual(reply["segments"][reply["focus"]]["surface"], surface)
         self.assertEqual(keys.tap(SPACE)["candidates"][0], surface)
         keys.tap("1")  # restore the shown selection after opening the list
+
+
+class ContextLearningTest(LearningCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.lex = LEX
+
+    def learn(self, prev, surface, *, reading="こうせい", cost=5200):
+        LearningStore(self.path).confirm(
+            [word(reading, surface, cost=cost)], self.lex,
+            prev=Bunsetsu("", prev) if prev else None)
+
+    @staticmethod
+    def choose_other(keys, reading):
+        """Convert, focus the clause with this reading, pick its second row; that surface."""
+        reply = keys.tap(SPACE)
+        while reply["segments"][reply["focus"]]["reading"] != reading:
+            reply = keys.tap(RIGHT)
+        if reply["phase"] == "converting":
+            keys.tap(SPACE)
+        reply = keys.tap("2")
+        return reply["segments"][reply["focus"]]["surface"]
 
     def test_same_session_standalone_real_keys_and_lm_vote_for_older_choice(self):
         for model in (None, Review("厚生")):
@@ -590,6 +594,66 @@ class ContextLearningTest(unittest.TestCase):
                 appended.result(timeout=5)
         self.assertEqual([(r["surface"], r["prev"]) for r in self.rows()],
                          [("校正", "原稿の"), ("構成", "会議の")])
+
+
+class KanaPreferenceTest(LearningCase):
+    """A word put back into kana stays kana in every context, even where the LM writes it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lex = small_lex("""
+ぼく 僕 1354
+ぼく ぼく 2425
+けっこう 結構 2288
+が が 0 332
+を を 0 379
+で で 0 349""")
+
+    def convert(self, reading, draft):
+        s = self.session(Review(draft))
+        keys = Keys(lambda msg: dispatch(s, msg))
+        self.plain(s, reading)
+        return keys, keys.tap(SPACE)
+
+    def test_kana_choice_outlasts_the_lm_until_the_spelling_is_chosen_again(self):
+        keys, shown = self.convert("ぼくが", "僕が")
+        self.assertEqual(shown["composition"], "僕が")
+        self.pick(keys, shown, "ぼくが")
+        keys.commit()
+        self.assertEqual((self.rows()[-1]["surface"], self.rows()[-1]["over"]), ("ぼく", "僕"))
+
+        keys, other = self.convert("ぼくを", "僕を")  # no left word, and the LM writes 僕
+        self.assert_head(keys, other, "ぼくを")
+        self.pick(keys, keys.tap(SPACE), "僕を")
+        keys.commit()
+        self.assertNotIn("over", self.rows()[-1])
+        keys, again = self.convert("ぼくが", "僕が")
+        self.assert_head(keys, again, "僕が")
+
+    def test_kana_row_of_a_word_without_a_kana_entry(self):
+        keys, shown = self.convert("けっこうで", "結構で")
+        self.assertEqual(shown["composition"], "結構で")
+        self.pick(keys, shown, "けっこうで")  # the kana row: no dictionary path
+        keys.commit()
+        row = self.rows()[-1]
+        self.assertEqual((row["reading"], row["surface"], row["over"], row["word"]),
+                         ("けっこう", "けっこう", "結構", True))
+
+        keys, other = self.convert("けっこうが", "結構が")
+        self.assert_head(keys, other, "けっこうが")
+        self.assert_head(keys, keys.tap(DELETE, mods=["ctrl"]), "結構が")
+        keys, forgotten = self.convert("けっこうが", "結構が")
+        self.assert_head(keys, forgotten, "結構が")
+
+    def test_compaction_keeps_the_kana_after_a_later_row_of_the_same_pair(self):
+        row = dict(reading="ぼく", surface="ぼく", timestamp=1000, cost=2425, lid=pos_ids().noun,
+                   rid=pos_ids().noun, choice=True, word=True)
+        lines = [{**row, "over": "僕"}] + [row] * 4
+        self.path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in lines),
+                             encoding="utf-8")
+        self.assertEqual(LearningStore(self.path).compact_if_needed(min_lines=0), (5, 2))
+        keys, shown = self.convert("ぼくが", "僕が")
+        self.assert_head(keys, shown, "ぼくが")
 
 
 class LearningConnectionTest(EngineCase):
