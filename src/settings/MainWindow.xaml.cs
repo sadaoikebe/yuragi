@@ -24,6 +24,8 @@ public sealed partial class MainWindow : Window
     };
     private IPane pane;
 
+    public string Version => service.Version;
+
     public MainWindow(Service service)
     {
         this.service = service;

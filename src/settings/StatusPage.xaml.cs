@@ -13,6 +13,8 @@ public sealed partial class StatusPage : UserControl, IPane
 
     public async Task Load()
     {
+        // Shown even when the Python side cannot answer: a bug report wants it most then.
+        Version.Text = App.Main.Version;
         if (await App.Main.Ask<Status>("status") is Status status)
         {
             List.ItemsSource = status.Rows.Select(row => new StatusRow(row[0], row[1])).ToList();

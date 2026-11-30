@@ -4,6 +4,14 @@
              xmlns:local="using:Yuragi.Settings">
     <ScrollViewer Padding="24,16">
         <StackPanel Spacing="16">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="220"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="バージョン" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="Version" Grid.Column="1" IsTextSelectionEnabled="True"/>
+            </Grid>
             <ItemsControl x:Name="List">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="local:StatusRow">

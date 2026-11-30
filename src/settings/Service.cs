@@ -38,6 +38,8 @@ public record KeyDetail(string Key, PhaseChoice[] Phases);
 public sealed class Service(string engineJson)
 {
     public static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+    /// The installed version's tag: engine.json is in versions/<tag>/ (DESIGN「置き場所」).
+    public string Version { get; } = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(engineJson))) ?? "";
     private readonly SemaphoreSlim turn = new(1);
     private Process? python;
 

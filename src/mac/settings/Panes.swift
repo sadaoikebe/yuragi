@@ -229,6 +229,13 @@ struct StatusPane: View {
 
     var body: some View {
         Form {
+            // Shown even when the Python side cannot answer: a bug report wants it most then.
+            Section {
+                LabeledContent("バージョン") {
+                    Text(Bundle.main.object(forInfoDictionaryKey: "YuragiTag") as? String ?? "dev")
+                        .textSelection(.enabled)
+                }
+            }
             Section {
                 ForEach(Array((model.status?.rows ?? []).enumerated()), id: \.offset) { index, row in
                     LabeledContent(row.first ?? "") {

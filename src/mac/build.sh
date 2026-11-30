@@ -4,6 +4,10 @@
 set -eu
 cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
+TAG=${TAG:-dev}
+# The version Finder shows: the tag's numbers (v0.5.1 -> 0.5.1), 0.0.0 for a tag that is not a release's.
+VERSION=$(printf '%s\n' "$TAG" | sed -n 's/^v\([0-9][0-9]*\(\.[0-9][0-9]*\)\{0,2\}\).*/\1/p')
+VERSION=${VERSION:-0.0.0}
 PYTHON=${PYTHON:-$ROOT/.venv/bin/python}
 APP=out/Yuragi.app
 # The oldest macOS the programs run on: the same as LSMinimumSystemVersion in the two Info.plist.
@@ -20,14 +24,18 @@ swiftc -O -swift-version 5 icon.swift -o out/icon
 out/icon ゆ "$APP/Contents/Resources/hira.tiff"
 out/icon Y "$APP/Contents/Resources/roman.tiff"
 cp Info.plist "$APP/Contents/Info.plist"
-plutil -replace YuragiTag -string "${TAG:-dev}" "$APP/Contents/Info.plist"
+plutil -replace YuragiTag -string "$TAG" "$APP/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
 cp -R strings/en.lproj strings/ja.lproj "$APP/Contents/Resources/"
 # The settings window: an application of its own inside the bundle (settings/).
 SETTINGS="$APP/Contents/Helpers/Yuragi Settings.app"
 mkdir -p "$SETTINGS/Contents/MacOS" "$SETTINGS/Contents/Resources"
 swiftc $TARGET -O -swift-version 5 -parse-as-library settings/*.swift Launch.swift Keys.swift -o "$SETTINGS/Contents/MacOS/YuragiSettings"
 cp settings/Info.plist "$SETTINGS/Contents/Info.plist"
-plutil -replace YuragiTag -string "${TAG:-dev}" "$SETTINGS/Contents/Info.plist"
+plutil -replace YuragiTag -string "$TAG" "$SETTINGS/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$SETTINGS/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$VERSION" "$SETTINGS/Contents/Info.plist"
 rm -rf out/yuragi.iconset
 mkdir -p out/yuragi.iconset
 sips -s format png "$ROOT/assets/icon/yuragi.ico" --out out/icon-256.png >/dev/null
