@@ -48,14 +48,10 @@ def positional_kanji(digits: str) -> str | None:
 
 
 def number_spellings(digits: str) -> list[str]:
-    """The typed digits, half-width, full-width, kanji digit by digit,
-    positional kanji, grouped."""
+    """The typed digits, the other width, grouped, positional kanji,
+    full-width grouped, kanji digit by digit: the common forms first."""
     typed, digits = digits, half_width_digits(digits)
-    wide = to_full_width(digits)
-    rows = [typed, digits, wide, "".join(KANJI_DIGITS[int(c)] for c in digits)]
-    if (kanji := positional_kanji(digits)) is not None:
-        rows.append(kanji)
-    if len(digits) >= 4 and digits[0] != "0":
-        grouped = f"{int(digits):,}"
-        rows += [grouped, to_full_width(grouped)]
-    return list(dict.fromkeys(rows))
+    grouped = f"{int(digits):,}" if len(digits) >= 4 and digits[0] != "0" else None
+    rows = [typed, digits, to_full_width(digits), grouped, positional_kanji(digits),
+            grouped and to_full_width(grouped), "".join(KANJI_DIGITS[int(c)] for c in digits)]
+    return list(dict.fromkeys(r for r in rows if r is not None))

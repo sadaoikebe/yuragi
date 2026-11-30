@@ -27,7 +27,7 @@ class CandidateRowsTest(unittest.TestCase):
             keys.tap(digit)  # the digit keys type full-width digits
         self.assertEqual(len(keys.s.segments), 1)
         self.assertEqual(rows_of(keys),
-                         ["１２３４", "1234", "一二三四", "千二百三十四", "1,234", "１，２３４"])
+                         ["１２３４", "1234", "1,234", "千二百三十四", "１，２３４", "一二三四"])
 
     def test_numpad_digits_make_one_number_clause(self):
         keys = Keys(kana_session())
