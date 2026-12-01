@@ -27,6 +27,14 @@ enum Keys {
     /// event tap takes them; one that reaches handle() is the OS's and has no virtual key.
     static let thumbs: [UInt16: UInt32] = [102: 0x1D, 104: 0x1C]
     static let eisu: UInt16 = 102
+    /// 無変換, 変換 and カタカナひらがなローマ字 of a JIS keyboard made for Windows: HID usages of the
+    /// keyboard page. The OS gives them no key code (MACOS.md §5.2); here theirs is hidCode.
+    /// カタカナひらがなローマ字 with Shift is カタカナ.
+    static let hid: [UInt32: UInt32] = [0x8B: 0x1D, 0x8A: 0x1C, 0x88: 0xF2]
+    static let katakana: UInt32 = 0xF1
+    static func hidCode(_ usage: UInt32) -> UInt16 { 0x8000 | UInt16(usage) }
+    /// A key the OS knows: one read as a HID value is not, and cannot be made for it.
+    static func ofOS(_ code: UInt16) -> Bool { code < 0x8000 }
 
     static func vk(_ code: UInt16, on keyboard: String) -> UInt32? {
         keyboard == "jis106" ? jis[code] ?? vk[code] : vk[code]

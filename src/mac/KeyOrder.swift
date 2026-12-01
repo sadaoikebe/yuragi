@@ -6,12 +6,13 @@
 // before it has reached handle() (or has been given up: a key that never comes to this input method),
 // and until handle() has sent that down to the engine (settle): before that, the up has nowhere to go.
 // A down the tap took from the OS (a thumb key of a JIS keyboard) never comes to handle(): it waits
-// here the same way, and then goes to its input field from here.
+// here the same way, and then goes to its input field from here. So does a key read as a HID value.
 
 protocol KeyReceiver: AnyObject {
     func keyUp(code: UInt16, vk: UInt32, t: UInt64)
-    /// A down the tap took from the OS.
-    func keyTaken(code: UInt16, vk: UInt32, t: UInt64)
+    /// A down the tap took from the OS, or read as a HID value. flags: the modifiers held (the
+    /// bits of NSEvent.ModifierFlags).
+    func keyTaken(code: UInt16, vk: UInt32, flags: UInt, t: UInt64)
 }
 
 struct KeyOrder {
@@ -23,6 +24,7 @@ struct KeyOrder {
         let receiver: KeyReceiver
         let code: UInt16
         let vk: UInt32
+        let flags: UInt
         let t: UInt64
         let down: Bool
     }
@@ -30,6 +32,7 @@ struct KeyOrder {
     struct Held {
         weak var receiver: KeyReceiver?
         let vk: UInt32
+        var flags: UInt = 0
     }
 
     private struct Entry {
@@ -107,7 +110,7 @@ struct KeyOrder {
             if let taken = first.taken { held[first.code] = taken }
             let key = first.down ? first.taken : held.removeValue(forKey: first.code)
             if let key = key, let receiver = key.receiver {
-                keys.append(Event(receiver: receiver, code: first.code, vk: key.vk, t: first.t, down: first.down))
+                keys.append(Event(receiver: receiver, code: first.code, vk: key.vk, flags: key.flags, t: first.t, down: first.down))
             }
         }
         return keys

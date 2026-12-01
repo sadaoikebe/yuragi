@@ -4,7 +4,7 @@ import Foundation
 final class Field: KeyReceiver {
     var ups: [String] = []
     func keyUp(code: UInt16, vk: UInt32, t: UInt64) { ups.append("\(code)/\(vk)@\(t)") }
-    func keyTaken(code: UInt16, vk: UInt32, t: UInt64) { ups.append("down \(code)/\(vk)@\(t)") }
+    func keyTaken(code: UInt16, vk: UInt32, flags: UInt, t: UInt64) { ups.append("down \(code)/\(vk)@\(t)") }
 }
 
 var failures = 0
@@ -18,7 +18,7 @@ func check<T: Equatable>(_ got: T, _ want: T, _ what: String, line: Int = #line)
 func deliver(_ keys: [KeyOrder.Event]) {
     for key in keys {
         if key.down {
-            key.receiver.keyTaken(code: key.code, vk: key.vk, t: key.t)
+            key.receiver.keyTaken(code: key.code, vk: key.vk, flags: key.flags, t: key.t)
         } else {
             key.receiver.keyUp(code: key.code, vk: key.vk, t: key.t)
         }

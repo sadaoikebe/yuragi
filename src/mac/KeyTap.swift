@@ -4,12 +4,16 @@
 // permissions: it keeps each key from the OS until it has seen it, so a down handle() gets that it
 // has not seen never comes to it. It takes the thumb keys of a JIS keyboard (英数 and かな,
 // MACOS.md §5.2) before the OS changes the input source for them; they go to the engine from here.
+// 無変換, 変換 and カタカナひらがなローマ字 of a JIS keyboard made for Windows have no key code and
+// never come to the tap: they are read as HID values, on the tap's thread, and go into the same
+// KeyOrder as the tap's keys, in the order they come.
 // The order the engine gets them in is KeyOrder's; this file owns the tap, its thread and the timer.
 //
 // The tap has a thread of its own: the main thread stops while handle() waits for the engine and
 // while the application is called, and a key pressed then must still be seen here before handle()
 // gets it. What the tap saw is kept under `state`; the ups go to the engine on the main thread.
 import Cocoa
+import IOKit.hid
 
 final class KeyTap {
     static let shared = KeyTap()
@@ -22,23 +26,25 @@ final class KeyTap {
     private var outgoing: [KeyOrder.Event] = []  // keys the tap's thread found, until the main thread sends them
     private var tracked = false
     private var asked = false
-    private weak var owner: KeyReceiver?
+    private weak var owner: KeyReceiver?  // the input field that is active
     private var taken: Set<UInt16> = []  // the thumb keys the tap took, until their up
+    private var hid: IOHIDManager?
 
     /// Keys are tracked only while an input field has this input method in its kana mode. The
-    /// field that asked last owns it: when the focus moves, the new field may be activated before
-    /// the old one is deactivated, and the old one's "off" must not undo the new one's "on".
-    func listen(_ field: KeyReceiver, _ on: Bool) {
+    /// field that was activated last owns it: when the focus moves, the new field may be activated
+    /// before the old one is deactivated, and the old one's "off" must not undo the new one's "on".
+    func listen(_ field: KeyReceiver, active: Bool, kana: Bool) {
         state.lock()
         defer { state.unlock() }
-        if on {
+        if active {
             owner = field
-            tracked = true
         } else if owner == nil || owner === field {
             owner = nil
-            tracked = false
-            order.clear()
+        } else {
+            return
         }
+        tracked = active && kana
+        if !tracked { order.clear() }
     }
 
     var running: Bool { port != nil }
@@ -68,8 +74,17 @@ final class KeyTap {
         }
         self.port = port
         let source = CFMachPortCreateRunLoopSource(nil, port, 0)
+        let hid = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        self.hid = hid
+        IOHIDManagerSetDeviceMatching(hid, [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop,
+                                            kIOHIDDeviceUsageKey: kHIDUsage_GD_Keyboard] as CFDictionary)
+        IOHIDManagerSetInputValueMatching(hid, [kIOHIDElementUsagePageKey: kHIDPage_KeyboardOrKeypad] as CFDictionary)
+        IOHIDManagerRegisterInputValueCallback(hid, { _, _, _, value in KeyTap.shared.seen(value) }, nil)
         let thread = Thread {
             CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+            IOHIDManagerScheduleWithRunLoop(hid, CFRunLoopGetCurrent(), CFRunLoopMode.commonModes.rawValue)
+            let opened = IOHIDManagerOpen(hid, IOOptionBits(kIOHIDOptionsTypeNone))
+            if opened != kIOReturnSuccess { Log.write("HID not open: \(opened)") }
             CGEvent.tapEnable(tap: port, enable: true)
             CFRunLoopRun()
         }
@@ -111,6 +126,48 @@ final class KeyTap {
         outgoing.append(contentsOf: order.seen(code, t: t, down: down, keyboard: keyboard, taken: take, made: made))
         state.unlock()
         if Log.debug { Log.write("tap \(down ? "down" : "up") \(code) t \(t) keyboard \(keyboard)\(kept ? " taken" : "")\(made ? " made" : "")") }
+        sendSoon(down)
+        return !kept
+    }
+
+    /// On the tap's thread: a HID value of a keyboard. 無変換, 変換 and カタカナひらがなローマ字 go to
+    /// the input field that is active: in its kana mode in the order of the other keys, down and
+    /// up; otherwise the down alone (the field looks up its 「常時」 command). Nothing else gets
+    /// these keys, so none is kept from anyone. With Command they are not read.
+    private func seen(_ value: IOHIDValue) {
+        let usage = IOHIDElementGetUsage(IOHIDValueGetElement(value))
+        guard var vk = Keys.hid[usage] else { return }
+        let code = Keys.hidCode(usage)
+        let down = IOHIDValueGetIntegerValue(value) != 0
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+            .intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
+        if down && flags.contains(.maskCommand) { return }
+        if vk == 0xF2 && flags.contains(.maskShift) { vk = Keys.katakana }
+        // The value's time is in the units of mach_absolute_time; the events' is in nanoseconds.
+        var base = mach_timebase_info_data_t()
+        mach_timebase_info(&base)
+        let t = IOHIDValueGetTimeStamp(value) * UInt64(base.numer) / UInt64(base.denom) / 1_000_000
+        state.lock()
+        guard let owner = owner, tracked || down else {
+            state.unlock()
+            return
+        }
+        let kana = tracked
+        if kana {
+            let held = KeyOrder.Held(receiver: owner, vk: vk, flags: UInt(flags.rawValue))
+            outgoing.append(contentsOf: order.seen(code, t: t, down: down, taken: down ? held : nil))
+        }
+        state.unlock()
+        if Log.debug { Log.write("hid \(down ? "down" : "up") \(code) t \(t)") }
+        if kana {
+            sendSoon(down)
+        } else {
+            DispatchQueue.main.async { owner.keyTaken(code: code, vk: vk, flags: UInt(flags.rawValue), t: t) }
+        }
+    }
+
+    /// From the tap's thread: the main thread sends what was found.
+    private func sendSoon(_ down: Bool) {
         DispatchQueue.main.async {
             self.state.lock()
             let keys = self.pending([])
@@ -118,7 +175,6 @@ final class KeyTap {
             self.send(keys)
             if down { self.scheduleSweep() }
         }
-        return !kept
     }
 
     /// handle() has a key down. The keys that happened before it go to the engine first; the
@@ -153,7 +209,7 @@ final class KeyTap {
     private func send(_ keys: [KeyOrder.Event]) {
         for key in keys {
             if key.down {
-                key.receiver.keyTaken(code: key.code, vk: key.vk, t: key.t)
+                key.receiver.keyTaken(code: key.code, vk: key.vk, flags: key.flags, t: key.t)
             } else {
                 key.receiver.keyUp(code: key.code, vk: key.vk, t: key.t)
             }

@@ -79,10 +79,11 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         return ofOS || decide(key, seq)
     }
 
-    /// A thumb key the event tap took from the OS (MACOS.md §5.2). One that is not eaten is the
-    /// OS's after all: the same key is made for it.
-    func keyTaken(code: UInt16, vk: UInt32, t: UInt64) {
-        let key = Down(code: code, vk: vk, flags: [], keyboard: "jis106", t: t)
+    /// A key the event tap took from the OS, or read as a HID value (MACOS.md §5.2). A taken one
+    /// that is not eaten is the OS's after all: the same key is made for it. One read as a HID
+    /// value is nobody else's.
+    func keyTaken(code: UInt16, vk: UInt32, flags: UInt, t: UInt64) {
+        let key = Down(code: code, vk: vk, flags: NSEvent.ModifierFlags(rawValue: flags), keyboard: "jis106", t: t)
         if !decide(key, send(key)) { Keys.send(code: code) }
     }
 
@@ -517,12 +518,12 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         noticed = false
         Engine.shared.start()
         KeyTap.shared.start(ask: true)
-        KeyTap.shared.listen(self, !roman)
+        KeyTap.shared.listen(self, active: true, kana: !roman)
         super.activateServer(sender)
     }
 
     override func deactivateServer(_ sender: Any!) {
-        KeyTap.shared.listen(self, false)
+        KeyTap.shared.listen(self, active: false, kana: false)
         commitComposition(sender)
         super.deactivateServer(sender)
     }
@@ -532,7 +533,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
             let nowRoman = mode == "com.apple.inputmethod.Roman"
             if nowRoman && !roman { commitComposition(sender) }
             roman = nowRoman
-            KeyTap.shared.listen(self, !roman)
+            KeyTap.shared.listen(self, active: true, kana: !roman)
         }
         super.setValue(value, forTag: tag, client: sender)
     }
