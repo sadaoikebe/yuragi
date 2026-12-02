@@ -34,6 +34,10 @@ enum Keys {
     static let hid: [UInt32: UInt32] = [0x8B: 0x1D, 0x8A: 0x1C, 0x88: 0xF2]
     static let katakana: UInt32 = 0xF1
     static func hidCode(_ usage: UInt32) -> UInt16 { 0x8000 | UInt16(usage) }
+    /// The input program tells the settings window of a key read as a HID value, pressed while
+    /// that window is in front: a notification between processes, with "vk" and "mods".
+    static let pressed = Notification.Name("io.github.yuragi.inputmethod.Yuragi.pressed")
+    static let settingsID = "io.github.yuragi.settings"
     /// A key the OS knows: one read as a HID value is not, and cannot be made for it.
     static func ofOS(_ code: UInt16) -> Bool { code < 0x8000 }
 

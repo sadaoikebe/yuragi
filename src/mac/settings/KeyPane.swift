@@ -158,7 +158,20 @@ struct KeyPress: View {
     @Environment(\.dismiss) private var dismiss
     let picked: (String) -> Void
     @State private var monitor: Any?
+    @State private var told: NSObjectProtocol?
     @State private var message = ""
+
+    private func press(_ vk: UInt32, _ mods: [String], _ keyboard: String) {
+        Task {
+            let pressed = await model.press(vk, mods, keyboard)
+            if pressed.ok, let key = pressed.key {
+                picked(key)
+                dismiss()
+            } else {
+                message = pressed.message
+            }
+        }
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -180,22 +193,21 @@ struct KeyPress: View {
                     message = "このキーは割り当てに使えません"
                     return nil
                 }
-                let mods = Keys.mods(event.modifierFlags)
-                Task {
-                    let pressed = await model.press(vk, mods, keyboard)
-                    if pressed.ok, let key = pressed.key {
-                        picked(key)
-                        dismiss()
-                    } else {
-                        message = pressed.message
-                    }
-                }
+                press(vk, Keys.mods(event.modifierFlags), keyboard)
                 return nil
+            }
+            // 無変換, 変換 and カタカナひらがなローマ字 of a JIS keyboard made for Windows are no events
+            // (MACOS.md §5.2): the input program reads them and tells this window.
+            told = DistributedNotificationCenter.default().addObserver(forName: Keys.pressed, object: nil, queue: .main) { note in
+                guard let vk = note.userInfo?["vk"] as? Int, let mods = note.userInfo?["mods"] as? [String] else { return }
+                press(UInt32(vk), mods, "jis106")
             }
         }
         .onDisappear {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+            if let told { DistributedNotificationCenter.default().removeObserver(told) }
+            told = nil
         }
     }
 }

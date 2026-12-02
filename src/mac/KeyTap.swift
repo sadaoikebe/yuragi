@@ -35,6 +35,7 @@ final class KeyTap {
     private var table: YRKeyTable?  // the engine's key table
     private var layout = false  // a keyboard layout of the OS is selected, not an input method
     private var woke: Set<UInt16> = []  // the keys that selected the ひらがな mode, until their up
+    private var settingsInFront = false  // the settings window is the frontmost application
 
     /// Keys are tracked only while an input field has this input method in its kana mode. The
     /// field that was activated last owns it: when the focus moves, the new field may be activated
@@ -70,6 +71,12 @@ final class KeyTap {
             .map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() }
         state.lock()
         layout = type == kTISTypeKeyboardLayout
+        state.unlock()
+    }
+
+    private func front(_ application: NSRunningApplication?) {
+        state.lock()
+        settingsInFront = application?.bundleIdentifier == Keys.settingsID
         state.unlock()
     }
 
@@ -122,6 +129,11 @@ final class KeyTap {
             forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
             queue: .main) { [weak self] _ in self?.lookAtSource() }
         lookAtSource()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            self?.front(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        }
+        front(NSWorkspace.shared.frontmostApplication)
         let source = CFMachPortCreateRunLoopSource(nil, port, 0)
         let hid = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         self.hid = hid
@@ -192,7 +204,8 @@ final class KeyTap {
     /// On the tap's thread: a HID value of a keyboard. 無変換, 変換 and カタカナひらがなローマ字 go to
     /// the input field that is active: in its kana mode in the order of the other keys, down and
     /// up; otherwise the down alone (the field looks up its 「常時」 command). Nothing else gets
-    /// these keys, so none is kept from anyone. With Command they are not read.
+    /// these keys, so none is kept from anyone. With Command they are not read. While the settings
+    /// window is in front, a down goes to it and nowhere else.
     private func seen(_ value: IOHIDValue) {
         let usage = IOHIDElementGetUsage(IOHIDValueGetElement(value))
         guard var vk = Keys.hid[usage] else { return }
@@ -207,6 +220,16 @@ final class KeyTap {
         mach_timebase_info(&base)
         let t = IOHIDValueGetTimeStamp(value) * UInt64(base.numer) / UInt64(base.denom) / 1_000_000
         state.lock()
+        // The settings window picks a key by pressing it (KeyPane.swift), and gets no event for these.
+        if down, settingsInFront {
+            state.unlock()
+            let mods = Keys.mods(NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue)))
+            DispatchQueue.main.async {
+                DistributedNotificationCenter.default().postNotificationName(
+                    Keys.pressed, object: nil, userInfo: ["vk": Int(vk), "mods": mods], deliverImmediately: true)
+            }
+            return
+        }
         if down, wakes(vk, on: "jis106", flags) {
             state.unlock()
             wake(code)
