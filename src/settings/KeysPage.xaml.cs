@@ -1,6 +1,7 @@
 // The key editor: the table of keys by phase, and the selected key's commands.
-// The edits are held by the Python side. A changed row is written at 保存; a chosen set of keys
-// at once, with the rows changed before it.
+// The list at the top chooses the keys shown here; the keys typing uses are chosen on the first
+// page. Every change is written at once by the Python side. A preset is not changed: a row
+// changed on one makes a copy of it, the user's own, which can be renamed and deleted.
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -37,12 +38,11 @@ public sealed partial class KeysPage : UserControl, IPane
         if (row is not null) Table.ScrollIntoView(row);
         Presets.SelectionChanged += OnPreset;
         Table.SelectionChanged += OnKey;
-        Rename.Visibility = table.Custom ? Visibility.Visible : Visibility.Collapsed;
+        Rename.Visibility = Delete.Visibility = table.Custom ? Visibility.Visible : Visibility.Collapsed;
         NameBox.Text = table.Name;
         Notes.Visibility = table.Notes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Notes.Content = $"読み込みの記録（{table.Notes.Length}）";
         NotesText.Text = string.Join("\n", table.Notes);
-        Revert.IsEnabled = Save.IsEnabled = table.Dirty;
         Phases.Content = new KeyRow("キー", table.Phases);
         await ShowDetail();
     }
@@ -89,6 +89,12 @@ public sealed partial class KeysPage : UserControl, IPane
         await App.Main.Do("key_rename", ("name", NameBox.Text));
     }
 
+    private async void OnDelete(object sender, RoutedEventArgs e)
+    {
+        DeleteFlyout.Hide();
+        await App.Main.Do("key_delete");
+    }
+
     private async void OnPress(object sender, KeyRoutedEventArgs e)
     {
         if (Press.IsChecked != true) return;
@@ -110,8 +116,4 @@ public sealed partial class KeysPage : UserControl, IPane
             await Load();
         }
     }
-
-    private async void OnRevert(object sender, RoutedEventArgs e) => await App.Main.Do("key_revert");
-
-    private async void OnSave(object sender, RoutedEventArgs e) => await App.Main.Do("key_save");
 }

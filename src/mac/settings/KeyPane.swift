@@ -1,5 +1,7 @@
 // The key editor: the table of keys by phase, the selected key's commands, and picking a key by pressing it.
-// A changed row is written at 保存; a chosen set of keys at once, with the rows changed before it.
+// The list at the top chooses the keys shown here; the keys typing uses are chosen on the first pane.
+// Every change is written at once. A preset is not changed: a row changed on one makes a copy of
+// it, the user's own, which can be renamed and deleted.
 import SwiftUI
 
 struct KeyPane: View {
@@ -7,6 +9,7 @@ struct KeyPane: View {
     @State private var selection: KeyRow.ID?
     @State private var pressing = false
     @State private var renaming = false
+    @State private var deleting = false
     @State private var showingNotes = false
 
     var body: some View {
@@ -57,7 +60,17 @@ struct KeyPane: View {
                 ForEach(Array(keys.presets.enumerated()), id: \.offset) { index, label in Text(label).tag(index) }
             }
             .fixedSize()
-            if keys.custom { Button("名前を変更…") { renaming = true } }
+            if keys.custom {
+                Button("名前を変更…") { renaming = true }
+                Button("削除…") { deleting = true }
+                    .confirmationDialog("「\(keys.presets[keys.selected])」を削除しますか？", isPresented: $deleting) {
+                        Button("削除", role: .destructive) {
+                            Task { await model.keyAct("key_delete", selected: selection) }
+                        }
+                    } message: {
+                        Text("このキー設定で変えた割り当ては消えます。もとにしたプリセットに戻ります。")
+                    }
+            }
             Spacer()
             if !keys.notes.isEmpty { Button("読み込みの記録（\(keys.notes.count)）") { showingNotes = true } }
         }
@@ -98,12 +111,6 @@ struct KeyPane: View {
             Button("キーを押して選ぶ…") { pressing = true }
                 .help("押したキーの行を選びます。表に無いキーは行を足します。")
             Spacer()
-            if keys.dirty { Text("保存していない変更があります").font(.callout).foregroundStyle(.secondary) }
-            Button("元に戻す") { Task { await model.keyAct("key_revert", selected: selection) } }.disabled(!keys.dirty)
-            Button("保存") { Task { await model.keyAct("key_save", selected: selection) } }
-                .keyboardShortcut("s")
-                .buttonStyle(.borderedProminent)
-                .disabled(!keys.dirty)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

@@ -211,41 +211,78 @@ def default_keymap() -> Keymap:
 
 
 @dataclass
+class Custom:
+    """The user's own keys: a preset and the rows that differ from it (KEYBIND §5.3)."""
+    base: str
+    overrides: Bindings = field(default_factory=dict)
+    name: str = ""
+
+
+@dataclass
 class KeymapSettings:
     presets: dict[str, Preset]
-    use: str = DEFAULT_PRESET
-    base: str | None = None
-    overrides: Bindings = field(default_factory=dict)
+    use: str = DEFAULT_PRESET  # a preset's name, or CUSTOM: customs[selected]
+    customs: list[Custom] = field(default_factory=list)
+    selected: int = 0
     notes: list[str] = field(default_factory=list)
     error: str | None = None
-    custom_name: str = ""
 
-    def bindings(self) -> Bindings:
-        if self.use == CUSTOM:
-            return merged_bindings(self.presets[self.base].bindings, self.overrides)
-        return self.presets[self.use].bindings
+    @property
+    def used(self) -> str | int:
+        """What typing uses: a preset's name, or the place in `customs` of one of the user's own."""
+        return self.selected if self.use == CUSTOM else self.use
+
+    def choose(self, target: str | int) -> None:
+        if isinstance(target, int):
+            self.use, self.selected = CUSTOM, target
+        else:
+            self.use = target
+
+    def bindings(self, target: str | int | None = None) -> Bindings:
+        """The rows of `target` (default: of what is used)."""
+        target = self.used if target is None else target
+        if isinstance(target, int):
+            custom = self.customs[target]
+            return merged_bindings(self.presets[custom.base].bindings, custom.overrides)
+        return self.presets[target].bindings
 
     def compile(self) -> Keymap:
         if self.use == DEFAULT_PRESET:
             return default_keymap()
-        preset = self.presets[self.base if self.use == CUSTOM else self.use]
+        used = self.used
+        preset = self.presets[self.customs[used].base if isinstance(used, int) else used]
         return Keymap(self.bindings(), preset.unbound_input)
 
-    def begin_custom(self) -> None:
-        if self.use != CUSTOM:
-            self.base, self.use = self.use, CUSTOM
-            self.custom_name = ""
-            self.overrides = {}
+    def copy(self, preset: str) -> int:
+        """A preset is never changed: the user's own keys start as a copy of one. Its place in
+        `customs`. It is used from now if the preset was."""
+        names = {custom.name for custom in self.customs}
+        base = self.presets[preset].label + " のコピー"
+        name = next(n for n in (base, *(f"{base} {i}" for i in range(2, len(names) + 3))) if n not in names)
+        self.customs.append(Custom(preset, name=name))
+        if self.use == preset:
+            self.choose(len(self.customs) - 1)
+        return len(self.customs) - 1
+
+    def remove(self, index: int) -> None:
+        """Drops one of the user's own. If it was used, the preset it was made from is."""
+        base = self.customs.pop(index).base
+        if self.use == CUSTOM:
+            if self.selected == index:
+                self.use, self.selected = base, 0
+            elif self.selected > index:
+                self.selected -= 1
 
     def save(self, data_dir: Path) -> None:
         raw = {"version": 1, "use": self.use}
-        if self.base is not None:
-            raw["custom"] = {"base": self.base, "overrides": [
-                [phase, str(chord), self.overrides[phase, chord]]
-                for phase, chord in sorted(self.overrides, key=lambda key: (key[0], str(key[1])))
-            ]}
-            if self.custom_name:
-                raw["custom"]["name"] = self.custom_name
+        if self.use == CUSTOM:
+            raw["selected"] = self.selected
+        if self.customs:
+            raw["customs"] = [{
+                "base": custom.base, **({"name": custom.name} if custom.name else {}),
+                "overrides": [[phase, str(chord), custom.overrides[phase, chord]] for phase, chord
+                              in sorted(custom.overrides, key=lambda key: (key[0], str(key[1])))],
+            } for custom in self.customs]
         config.write_json(data_dir / KEYMAP_NAME, raw)
 
 
@@ -272,32 +309,43 @@ def load_keymap(data_dir: Path, *, list_presets: bool = False) -> KeymapSettings
     else:
         try:
             use = raw.get("use", PLATFORM_PRESET)
-            if use == CUSTOM or "custom" in raw:
-                try:
-                    custom = raw.get("custom")
-                    if not isinstance(custom, dict) or not isinstance(custom.get("overrides"), list):
+            # "custom": the form of the file that holds a single set.
+            listed = raw["customs"] if "customs" in raw else [raw["custom"]] if "custom" in raw else []
+            selected = raw.get("selected", 0)
+            try:
+                if not isinstance(listed, list) or (use == CUSTOM and not (
+                        type(selected) is int and 0 <= selected < len(listed))):
+                    raise ValueError("ユーザー定義の形式が不正です")
+                for number, item in enumerate(listed, 1):
+                    if not isinstance(item, dict) or not isinstance(item.get("overrides"), list):
                         raise ValueError("ユーザー定義の形式が不正です")
-                    settings.base = load_preset(custom.get("base"))
-                    name = custom.get("name")
-                    if isinstance(name, str):
-                        settings.custom_name = name.strip()
-                    for index, row in enumerate(custom["overrides"], 1):
+                    custom = Custom(load_preset(item.get("base")))
+                    if isinstance(item.get("name"), str):
+                        custom.name = item["name"].strip()
+                    where = "差分" if len(listed) == 1 else f"ユーザー定義 {number} の差分"
+                    for index, row in enumerate(item["overrides"], 1):
                         try:
                             key, command = _read_binding(row, allow_remove=True)
                         except ValueError as exc:
-                            settings.notes.append(f"差分 {index} 行目: {exc}")
+                            settings.notes.append(f"{where} {index} 行目: {exc}")
                             continue
                         if command is not None and not implemented(COMMANDS[command]):
                             continue
-                        if key in settings.overrides:
-                            settings.notes.append(f"差分 {index} 行目: 同じ局面とキーの前の行を無視しました")
-                        settings.overrides[key] = command
-                except ValueError as exc:
-                    if use == CUSTOM:
-                        raise
-                    settings.notes.append(str(exc))
-            settings.use = CUSTOM if use == CUSTOM else load_preset(use)
+                        if key in custom.overrides:
+                            settings.notes.append(f"{where} {index} 行目: 同じ局面とキーの前の行を無視しました")
+                        custom.overrides[key] = command
+                    settings.customs.append(custom)
+            except ValueError as exc:
+                if use == CUSTOM:
+                    raise
+                settings.customs.clear()
+                settings.notes.append(str(exc))
+            if use == CUSTOM:
+                settings.use, settings.selected = CUSTOM, selected
+            else:
+                settings.use = load_preset(use)
         except ValueError as exc:
+            settings.customs.clear()
             settings.error = str(exc)
 
     if list_presets:
@@ -307,6 +355,9 @@ def load_keymap(data_dir: Path, *, list_presets: bool = False) -> KeymapSettings
                     load_preset(path.stem)
                 except ValueError:
                     continue
+        # The same order whichever is used: the default, then by name.
+        settings.presets = {name: settings.presets[name] for name in (
+            DEFAULT_PRESET, *sorted(name for name in settings.presets if name != DEFAULT_PRESET))}
     return settings
 
 

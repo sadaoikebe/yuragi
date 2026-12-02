@@ -31,7 +31,7 @@ public record State(Word[] Words, Learned[] Learned, string Counts, Setting[] Se
 public record Status(string Engine, string[][] Rows);
 public record KeyRow(string Key, string[] Cells);
 public record KeyTable(string[] Presets, int Selected, bool Custom, string Name, string[] Notes, string[] Phases,
-                       KeyRow[] Rows, bool Dirty);
+                       KeyRow[] Rows);
 public record PhaseChoice(string Id, string Label, bool Allowed, string Picked, string Now, string[] Choices);
 public record KeyDetail(string Key, PhaseChoice[] Phases);
 

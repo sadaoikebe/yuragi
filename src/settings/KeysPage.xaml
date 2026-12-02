@@ -48,6 +48,17 @@
                     </Flyout>
                 </Button.Flyout>
             </Button>
+            <Button x:Name="Delete" Content="削除">
+                <Button.Flyout>
+                    <Flyout x:Name="DeleteFlyout">
+                        <StackPanel Spacing="8" MaxWidth="320">
+                            <TextBlock TextWrapping="Wrap"
+                                       Text="このキー設定で変えた割り当ては消えます。もとにしたプリセットに戻ります。"/>
+                            <Button Content="削除する" Click="OnDelete"/>
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
             <Button x:Name="Notes">
                 <Button.Flyout>
                     <Flyout>
@@ -57,15 +68,12 @@
             </Button>
             <!-- While it is on, the next key pressed is selected in the table; a key the table lacks gets a row. -->
             <ToggleButton x:Name="Press" Content="キーを押して選ぶ" PreviewKeyDown="OnPress"/>
-            <Button x:Name="Revert" Content="元に戻す" Click="OnRevert"/>
-            <Button x:Name="Save" Content="保存" Click="OnSave" Style="{StaticResource AccentButtonStyle}"/>
         </StackPanel>
         <ContentControl x:Name="Phases" Grid.Row="1" ContentTemplate="{StaticResource KeyRow}" Margin="16,0,12,0"
                         HorizontalContentAlignment="Stretch" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         <ListView x:Name="Table" Grid.Row="2" ItemTemplate="{StaticResource KeyRow}"
                   ItemContainerStyle="{StaticResource Row}" SelectionChanged="OnKey"/>
-        <!-- The selected key: one list per phase of what it can be given there (made in ShowDetail).
-             Nothing is written until 保存. -->
+        <!-- The selected key: one list per phase of what it can be given there (made in ShowDetail). -->
         <Grid x:Name="Detail" Grid.Row="3" ColumnSpacing="12" RowSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>

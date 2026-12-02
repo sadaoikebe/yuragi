@@ -64,29 +64,32 @@ class KeymapFileTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.dir = Path(directory.name)
 
-    def test_custom_name_survives_switching_presets(self):
+    def test_the_users_keys_stay_when_a_preset_is_used_or_copied(self):
         path = self.dir / "keymap.json"
-        raw = {"use": "custom", "custom": {"base": "macos", "overrides": [
+        raw = {"use": "custom", "custom": {"base": "macos", "overrides": [  # the form with a single set
             ["global", "Ctrl+M", "send_enter"],
         ]}}
         path.write_text(json.dumps(raw), encoding="utf-8")
         settings = keymap.load_keymap(self.dir)
-        self.assertEqual(settings.custom_name, "")
+        self.assertEqual((settings.used, settings.customs[0].name), (0, ""))
         original = settings.compile().eat_table(ANSI)
 
-        settings.custom_name = "親指シフト用"
-        settings.use = keymap.DEFAULT_PRESET
+        settings.customs[0].name = "親指シフト用"
+        settings.choose(keymap.DEFAULT_PRESET)
+        made = settings.copy(keymap.DEFAULT_PRESET)  # a change on the preset in use: a copy of it, used
+        self.assertEqual((settings.used, settings.customs[made].name), (1, "MS-IME のコピー"))
         settings.save(self.dir)
         settings = keymap.load_keymap(self.dir)
-        self.assertEqual(settings.custom_name, "親指シフト用")
-        settings.use = keymap.CUSTOM
+        self.assertEqual([custom.name for custom in settings.customs], ["親指シフト用", "MS-IME のコピー"])
+        self.assertEqual(settings.used, 1)
+        settings.choose(0)
         self.assertEqual(settings.compile().eat_table(ANSI), original)
 
-        settings.use = keymap.DEFAULT_PRESET
-        settings.begin_custom()
-        self.assertEqual(settings.custom_name, "")
-        settings.save(self.dir)
-        self.assertNotIn("name", json.loads(path.read_text(encoding="utf-8"))["custom"])
+        settings.choose(1)
+        settings.remove(0)  # not the one in use: that one stays in use, at its new place
+        self.assertEqual((settings.used, settings.customs[0].name), (0, "MS-IME のコピー"))
+        settings.remove(0)
+        self.assertEqual((settings.used, settings.customs), (keymap.DEFAULT_PRESET, []))
 
     def test_rows_that_cannot_work_are_skipped_with_a_note(self):
         rows = [["composing", "Alt+F5", "commit"],                 # Alt chords are global only
@@ -103,7 +106,7 @@ class KeymapFileTest(unittest.TestCase):
         self.assertIsNone(settings.error)
         self.assertEqual([note.split(":")[0] for note in settings.notes],
                          [f"差分 {index} 行目" for index in range(1, 7)])
-        self.assertEqual(set(settings.overrides), {("global", Chord.parse("Alt+F5")),
+        self.assertEqual(set(settings.customs[0].overrides), {("global", Chord.parse("Alt+F5")),
                                                    ("editing", Chord.parse("Space"))})
 
     def test_ime_keys_take_ime_commands_in_place_of_their_function_with_no_input(self):
@@ -193,7 +196,7 @@ class OneTableTest(unittest.TestCase):
         settings = keymap.load_keymap(self.dir)
         self.assertEqual(settings.notes, [])
         settings.save(self.dir)
-        saved = json.loads(path.read_text(encoding="utf-8"))["custom"]["overrides"]
+        saved = json.loads(path.read_text(encoding="utf-8"))["customs"][0]["overrides"]
         self.assertEqual(sorted(saved), sorted(rows))
         compiled = settings.compile()
         for keyboard, present, absent in ((ANSI, 0xDE, 0xC0), (JIS, 0xC0, 0xDE)):

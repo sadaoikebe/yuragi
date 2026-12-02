@@ -61,7 +61,6 @@ struct KeyTable: Decodable {
     var notes: [String]
     var phases: [String]
     var rows: [KeyRow]
-    var dirty: Bool
 }
 
 struct PhaseChoice: Decodable, Identifiable {
@@ -132,6 +131,7 @@ final class Model: ObservableObject {
         let outcome: Outcome = await get(op, args) ?? Outcome(ok: false, message: "ゆらぎの設定を読み書きできません")
         if !quiet || !outcome.ok { notice = outcome }
         await reload()
+        keys = nil  // the keys typing uses may have changed: the key pane reads them again
         return outcome
     }
 
@@ -150,6 +150,7 @@ final class Model: ObservableObject {
         let outcome: Outcome = await get(op, args) ?? Outcome(ok: false, message: "ゆらぎの設定を読み書きできません")
         notice = outcome
         await loadKeys(selected: key)
+        await reload()  // the first pane lists the user's own keys by name
     }
 
     func press(_ vk: UInt32, _ mods: [String], _ keyboard: String) async -> Pressed {

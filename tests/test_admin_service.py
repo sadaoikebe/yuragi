@@ -69,7 +69,6 @@ class ServiceTest(unittest.TestCase):
 
     def test_a_pressed_key_gets_a_row_and_a_command(self):
         table = self.ask("keys")
-        self.assertFalse(table["dirty"])
         self.assertEqual(len(table["rows"][0]["cells"]), len(table["phases"]))
         pressed = self.ask("key_press", vk=0x51, mods=["ctrl", "shift"])  # Q
         self.assertEqual(pressed["key"], "Ctrl+Shift+Q")
@@ -80,17 +79,11 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(composing["picked"], admin_service.FOLLOW_PRESET)
         choice = composing["choices"][2]
         self.assertTrue(self.ask("key_assign", key="Ctrl+Shift+Q", phase="composing", choice=choice)["ok"])
-        table = self.ask("keys")
-        self.assertTrue(table["dirty"] and table["custom"])
         self.assertEqual(next(p for p in self.ask("key_detail", key="Ctrl+Shift+Q")["phases"]
                               if p["id"] == "composing")["picked"], choice)
-        self.assertFalse((self.dir / keymap.KEYMAP_NAME).exists())  # nothing written until save
-
-        self.assertTrue(self.ask("key_save")["ok"])
-        self.assertFalse(self.ask("keys")["dirty"])
-        saved = keymap.load_keymap(self.dir)
-        self.assertEqual(saved.use, keymap.CUSTOM)
-        self.assertEqual(len(saved.overrides), 1)
+        saved = keymap.load_keymap(self.dir)  # written at once
+        self.assertEqual((saved.used, len(saved.customs[0].overrides)), (0, 1))
+        broker_client.reload_keymap.assert_called_once()
 
     def test_a_pressed_key_is_named_by_its_keyboard(self):
         self.ask("keys")
@@ -104,28 +97,39 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(self.ask("key_assign", key="Ctrl+Shift+Q", phase="composing",
                                  choice=admin_service.REMOVE)["ok"])
 
-    def test_unsaved_key_changes_can_be_dropped(self):
-        before = self.ask("keys")
-        self.change_a_row()
-        self.assertTrue(self.ask("keys")["dirty"])
-        self.assertTrue(self.ask("key_revert")["ok"])
-        self.assertEqual(self.ask("keys"), before)
+    def keys_row(self):
+        return next(row for row in self.ask("state")["settings"] if row["name"] == admin_service.KEYS)
 
-    def test_a_chosen_preset_is_saved_and_used_at_once(self):
-        table = self.ask("keys")
-        before = keymap.load_keymap(self.dir).use
-        other = next(i for i in range(len(table["presets"])) if i != table["selected"])
-        self.assertTrue(self.ask("key_preset", index=other)["ok"])
-        self.assertNotEqual(keymap.load_keymap(self.dir).use, before)  # written without 保存
-        broker_client.reload_keymap.assert_called_once()
+    def test_the_keys_typing_uses_are_chosen_on_the_first_pane(self):
+        row = self.keys_row()
+        other = next(label for label in row["choices"] if label != row["value"])
+        self.assertTrue(self.ask("set_setting", name=admin_service.KEYS, value=other)["ok"])
+        self.assertEqual(self.keys_row()["value"], other)
+        self.service = admin_service.Service(AdminModel(self.dir))  # the window opened again
+        self.assertEqual(self.keys_row()["choices"], row["choices"])  # in the same order
+        self.assertEqual(keymap.load_keymap(self.dir).presets[keymap.load_keymap(self.dir).use].label, other)
+        broker_client.reload_keymap.assert_called_once()  # read again by the engine: no restart
+        broker_client.retry.assert_not_called()
 
-    def test_a_chosen_preset_saves_the_unsaved_changes_with_it(self):
+    def test_a_change_on_a_preset_makes_the_users_own_copy_of_it(self):
+        used = self.keys_row()["value"]
+        self.change_a_row()  # on the preset in use: its copy is used from now
+        copy = self.keys_row()["value"]
+        self.assertEqual(copy, used + " のコピー")
+        self.assertTrue(self.ask("key_rename", name="自分用")["ok"])
+        self.assertFalse(self.ask("key_rename", name=used)["ok"])  # a name that is taken
+
         table = self.ask("keys")
+        shown = next(i for i, label in enumerate(table["presets"]) if label != used and "使用中" not in label)
+        self.ask("key_preset", index=shown)  # another preset, shown and not used
         self.change_a_row()
-        self.assertTrue(self.ask("key_preset", index=table["selected"])["ok"])
-        saved = keymap.load_keymap(self.dir)
-        self.assertNotEqual(saved.use, keymap.CUSTOM)
-        self.assertEqual(len(saved.overrides), 1)  # still there, under ユーザー定義
+        self.assertEqual(self.keys_row()["value"], "自分用")  # what typing uses did not change
+        self.assertEqual(len(self.keys_row()["choices"]), len(table["presets"]) + 1)
+        self.assertEqual([len(custom.overrides) for custom in keymap.load_keymap(self.dir).customs], [1, 1])
+
+        self.assertTrue(self.ask("key_delete")["ok"])  # the second copy: the first stays, in use
+        self.assertEqual((self.keys_row()["value"], len(keymap.load_keymap(self.dir).customs)), ("自分用", 1))
+        self.assertFalse(self.ask("key_delete")["ok"])  # a preset is shown now: it cannot be deleted
 
     def test_keys_that_cannot_be_assigned(self):
         self.assertFalse(self.ask("key_press", vk=0x51, mods=["win"])["ok"])

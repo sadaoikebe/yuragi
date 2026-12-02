@@ -43,6 +43,9 @@ def _milliseconds(name: str) -> dict:
 
 # The settings config.json holds, in the order the window lists them.
 SETTINGS: dict[str, SettingText] = {
+    "keyboard": SettingText(
+        "キーボード", "親指シフトキーボードを使うときに選びます。US キーボードでは使いません。",
+        {"auto": "標準（US・JIS）", "kb232": "富士通 FMV-KB232"}),
     "learning": SettingText(
         "学習", "確定した変換を覚えて、次から先頭に出します。",
         {"on": "学習する", "off": "使わない"}),
@@ -54,9 +57,6 @@ SETTINGS: dict[str, SettingText] = {
         "言語モデル", "変換するとき、言語モデル（zenz-v2.5）が読みと直前に確定した文から"
         "変換の結果を選びます。使わないときは、辞書だけで変換します。",
         {True: "使う", False: "使わない"}),
-    "keyboard": SettingText(
-        "キーボード", "親指シフトキーボードを使うときに選びます。US キーボードでは使いません。",
-        {"auto": "標準（US・JIS）", "kb232": "富士通 FMV-KB232"}),
     "space_thumb": SettingText(
         "スペースバーの親指", "スペースバーを押す親指を決めます。US キーボードでは使いません。",
         {"auto": "ゆらぎ（自動）", "right": "右親指", "left": "左親指"}),
