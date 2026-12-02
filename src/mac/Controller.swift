@@ -515,6 +515,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     @objc func retry(_ sender: Any?) { Engine.shared.retry() }
 
     override func activateServer(_ sender: Any!) {
+        if Log.debug { Log.write("activate sid \(sid) roman \(roman)") }
         noticed = false
         Engine.shared.start()
         KeyTap.shared.start(ask: true)
@@ -523,6 +524,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     }
 
     override func deactivateServer(_ sender: Any!) {
+        if Log.debug { Log.write("deactivate sid \(sid)") }
         KeyTap.shared.listen(self, active: false, kana: false)
         commitComposition(sender)
         super.deactivateServer(sender)
@@ -530,6 +532,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
 
     override func setValue(_ value: Any!, forTag tag: Int, client sender: Any!) {
         if tag == kTextServiceInputModePropertyTag, let mode = value as? String {
+            if Log.debug { Log.write("mode \(mode) sid \(sid)") }
             let nowRoman = mode == "com.apple.inputmethod.Roman"
             if nowRoman && !roman { commitComposition(sender) }
             roman = nowRoman

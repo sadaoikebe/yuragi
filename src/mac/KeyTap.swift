@@ -9,7 +9,7 @@
 // KeyOrder as the tap's keys, in the order they come.
 // The order the engine gets them in is KeyOrder's; this file owns the tap, its thread and the timer.
 // While a Roman keyboard layout of the OS (ABC) is selected, a key whose 「常時」 command turns the
-// kana input on is taken here, and this input method's ひらがな mode is selected (MACOS.md §5.2).
+// kana input on is taken here, and the かな key is made in its place (MACOS.md §5.2).
 //
 // The tap has a thread of its own: the main thread stops while handle() waits for the engine and
 // while the application is called, and a key pressed then must still be seen here before handle()
@@ -34,7 +34,7 @@ final class KeyTap {
     private var hid: IOHIDManager?
     private var table: YRKeyTable?  // the engine's key table
     private var layout = false  // a keyboard layout of the OS is selected, not an input method
-    private var woke: Set<UInt16> = []  // the keys that selected the ひらがな mode, until their up
+    private var woke: Set<UInt16> = []  // the keys that turned the kana input on, until their up
     private var settingsInFront = false  // the settings window is the frontmost application
 
     /// Keys are tracked only while an input field has this input method in its kana mode. The
@@ -80,7 +80,7 @@ final class KeyTap {
         state.unlock()
     }
 
-    /// With `state` held, on the tap's thread: this down selects the ひらがな mode. A keyboard
+    /// With `state` held, on the tap's thread: this down turns the kana input on. A keyboard
     /// layout is selected, and the key has a 「常時」 command that turns the kana input on.
     private func wakes(_ vk: UInt32, on keyboard: String, _ flags: CGEventFlags) -> Bool {
         guard layout, !IsSecureEventInputEnabled(), let table = table?.forKeyboard(keyboard) else { return false }
@@ -90,14 +90,13 @@ final class KeyTap {
         return ["ime_on", "ime_toggle", "mode_hiragana", "mode_katakana", "mode_full_alnum"].contains(command)
     }
 
-    /// From the tap's thread: the ひらがな mode of this input method is selected.
+    /// From the tap's thread: the かな key is made for the OS, which changes to the Japanese input
+    /// source used last. Selecting this input method's mode from here (TISSelectInputSource) shows
+    /// it as selected, but the application in front often does not get it (MACOS.md §5.2).
     private func wake(_ code: UInt16) {
         DispatchQueue.main.async {
-            let id = Bundle.main.bundleIdentifier! + ".Japanese"
-            let found = TISCreateInputSourceList([kTISPropertyInputSourceID: id] as CFDictionary, false)?
-                .takeRetainedValue() as? [TISInputSource]
-            let status = found?.first.map { TISSelectInputSource($0) }
-            if Log.debug { Log.write("key \(code) selects the kana mode: \(status.map { "\($0)" } ?? "not enabled")") }
+            let sent = Keys.send(code: Keys.kana)
+            if Log.debug { Log.write("key \(code) turns the kana input on: \(sent)") }
         }
     }
 
@@ -171,7 +170,7 @@ final class KeyTap {
         if made && !down { return true }
         state.lock()
         let keyboard = Int(event.getIntegerValueField(.keyboardEventKeyboardType))
-        // A key that selected the ひらがな mode is kept from everyone, with its repeats and its up.
+        // A key that turns the kana input on is kept from everyone, with its repeats and its up.
         // 英数, かな and Control+Space are not such keys: the OS changes the input source for them itself.
         let ofOS = Keys.thumbs[code] != nil || (code == Keys.space && event.flags.contains(.maskControl))
         if !made, woke.contains(code) || (down && !ofOS && wakes(code, keyboard, event.flags)) {
@@ -253,7 +252,7 @@ final class KeyTap {
         }
     }
 
-    /// With `state` held: this down of a key the OS knows selects the ひらがな mode.
+    /// With `state` held: this down of a key the OS knows turns the kana input on.
     private func wakes(_ code: UInt16, _ keyboard: Int, _ flags: CGEventFlags) -> Bool {
         let name = Keys.keyboard(keyboard)
         guard let vk = Keys.vk(code, on: name) else { return false }

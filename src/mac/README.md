@@ -12,7 +12,7 @@ InputMethodKit の入力プログラム（`Yuragi.app`）。方針は [docs/MACO
 | `Launch.swift` | `engine.json` から Python のプロセスを作る。エンジン（`args`）と、設定ウィンドウの処理（`admin_args`）。入力プログラムと設定ウィンドウの両方が使う |
 | `settings/` | 設定ウィンドウ（SwiftUI）。バンドルの中の別のアプリ（`Contents/Helpers/Yuragi Settings.app`）になる。`App.swift`（窓とサイドバー）、`Panes.swift`（一般・単語登録・学習・状態）、`KeyPane.swift`（キー）、`Model.swift`（表示するもの）、`Service.swift`（処理を頼む相手 `yuragi/ime/admin_service.py` との 1 行 1 JSON） |
 | `Peers.swift` | 設定ウィンドウとの通信口。この利用者だけが開ける Unix ソケット（`~/Library/Application Support/yuragi-ime/broker.sock`）。相手は `yuragi/ime/broker_client.py` |
-| `KeyTap.swift` | イベントの監視。専用のスレッドで押下の実際の時刻・キーボードの種類・解放を採り、起きた順に、メインスレッドからエンジンへ渡す。JIS のキーボードの英数・かな（親指キー）は、OS に渡さずに取る。OS の英字の配列を選んでいる間は、かな入力に入るキーを取って、ひらがなモードを選ぶ（MACOS.md §5.2） |
+| `KeyTap.swift` | イベントの監視。専用のスレッドで押下の実際の時刻・キーボードの種類・解放を採り、起きた順に、メインスレッドからエンジンへ渡す。JIS のキーボードの英数・かな（親指キー）は、OS に渡さずに取る。OS の英字の配列を選んでいる間は、かな入力に入るキーを取って、かな キーを作る（MACOS.md §5.2） |
 | `KeyOrder.swift` | 監視が見たキーの順序の判断（解放と、監視が取った押下をいつエンジンへ送れるか、押下の実際の時刻とキーボード）。OS の部品を使わない。試験は `tests/KeyOrderTests.swift` |
 | `Keys.swift` | macOS のキーコードから、エンジンが使う Win32 の仮想キーへの表（US と JIS）と、キーボードの種類から名前（`ansi101`・`jis106`）への判定。試験は `tests/KeysTests.swift`（OS の英字の配列と `data/keyboards/` の刻印に照らす） |
 | `SentKeys.swift` | キーをアプリと OS に送る（`send_*`、エンジンが後から通すと決めたキー、監視が取ったがエンジンが食べなかった親指キー）。キーのイベントを作る。「アクセシビリティ」の許可が要る |
