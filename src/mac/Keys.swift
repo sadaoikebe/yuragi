@@ -27,6 +27,7 @@ enum Keys {
     /// event tap takes them; one that reaches handle() is the OS's and has no virtual key.
     static let thumbs: [UInt16: UInt32] = [102: 0x1D, 104: 0x1C]
     static let eisu: UInt16 = 102
+    static let space: UInt16 = 49
     /// 無変換, 変換 and カタカナひらがなローマ字 of a JIS keyboard made for Windows: HID usages of the
     /// keyboard page. The OS gives them no key code (MACOS.md §5.2); here theirs is hidCode.
     /// カタカナひらがなローマ字 with Shift is カタカナ.

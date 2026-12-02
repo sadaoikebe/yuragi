@@ -160,8 +160,9 @@ final class KeyTap {
         state.lock()
         let keyboard = Int(event.getIntegerValueField(.keyboardEventKeyboardType))
         // A key that selected the ひらがな mode is kept from everyone, with its repeats and its up.
-        // 英数 and かな are not such keys: the OS changes the input source for them itself.
-        if !made, woke.contains(code) || (down && Keys.thumbs[code] == nil && wakes(code, keyboard, event.flags)) {
+        // 英数, かな and Control+Space are not such keys: the OS changes the input source for them itself.
+        let ofOS = Keys.thumbs[code] != nil || (code == Keys.space && event.flags.contains(.maskControl))
+        if !made, woke.contains(code) || (down && !ofOS && wakes(code, keyboard, event.flags)) {
             let first = woke.insert(code).inserted
             if !down { woke.remove(code) }
             state.unlock()
