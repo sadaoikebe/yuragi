@@ -421,14 +421,20 @@ zenz の選んだ文節にも効く）。学習では、確認が語の末尾ま
 
 1. torch から見える各 CUDA デバイスで GPU 用のモデル（`--lm-model`。インストール時に GPU 版 torch なら
    `Miwa-Keita/zenz-v2.5-medium` を固定リビジョンで取得）。
-2. Mac の GPU（MPS）で GPU 用のモデル。
-3. CPU で CPU 用のモデル（`--lm-cpu-model`。繰り返し指定でき、指定順に試す。インストールでは常に
+2. CPU で CPU 用のモデル（`--lm-cpu-model`。繰り返し指定でき、指定順に試す。インストールでは常に
    `Miwa-Keita/zenz-v2.5-small`）。指定が無ければ `--lm-model`。
 
 どれも間に合わなければ LM なしで動き、注意 `lm` を出す（`--require-lm` のときは最後の候補を遅くても使う）。
 評価用の `--lm-device` で明示した場合は、その装置と `--lm-model` だけを使う。どれも float32。
 インストーラは各 GPU を照合して torch の配布物を選ぶ（DESIGN「インストールと更新」）。
 
+- **Mac の GPU（MPS）は試さない。** Apple M1 で、MPS は CPU より遅い（medium・MPS の変換は中央値 0.47 秒、small・CPU は 0.14 秒。
+  small も MPS の方が遅い）。小さい計算を何度も呼ぶ仕事で、呼び出しごとの手間が勝つ。試して外すだけでも、起動に 6 秒ほどと、
+  一時的に 3GB ほどのメモリを使う（PERFORMANCE §5.1）。Mac のインストーラは small だけを取る。測るときは、開発用のホスト（`yuragi.ime.server`）の `--lm-device mps`。
+  MPS を候補に戻すときに要ること:
+  - 候補に足す（`server.lm_candidates`）。Mac のインストーラで GPU 用のモデルも取る。
+  - 外した装置のメモリを返させる（`zenz.free_device` で `torch.mps.empty_cache()`）。返させないと、エンジンが 2.8GB を抱え続ける。
+  - 較正に、候補の並べ替えと、初めての長さの入力を入れる。今の較正はどちらも測らないので、MPS では実際の変換が較正の 1.5〜7 倍になる。
 - CPU では small を使う。CPU で medium の仕事を減らしても（k を 2 や 0 に、文脈を 20 字に、確認を 1 回に）、
   精度が下がるのに速さは 2〜3 割しか変わらず、最も削っても small 並みの精度で small の倍かかる（PERFORMANCE §3）。
   xsmall は使わない。Mozc 評価の正解数が LM なしと同じ（PERFORMANCE §2）。

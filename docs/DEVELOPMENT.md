@@ -36,10 +36,8 @@ Apple シリコンの Mac、Xcode、Homebrew の `python@3.13`・`python-tk@3.13
 ```sh
 /opt/homebrew/bin/python3.13 -m venv .venv
 .venv/bin/pip install torch==2.9.1 transformers==4.57.1          # LM を使うときだけ。版は packaging/requirements.in
-.venv/bin/python packaging/fetch_model.py medium data/cache/model/medium
 .venv/bin/python packaging/fetch_model.py small data/cache/model/small
-.venv/bin/python -m yuragi.engine --data-dir <空のフォルダ> --require-lm \
-    --lm-model data/cache/model/medium --lm-cpu-model data/cache/model/small
+.venv/bin/python -m yuragi.engine --data-dir <空のフォルダ> --require-lm --lm-cpu-model data/cache/model/small
 ```
 
 エンジンは標準入出力で 1 行 1 JSON を話す（`yuragi/engine.py` の冒頭）。選ばれた装置とモデルは標準エラーの `LM calibration` の行に出る。

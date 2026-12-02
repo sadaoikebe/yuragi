@@ -212,18 +212,17 @@ class LmTooSlow(RuntimeError):
 def lm_candidates(args) -> list[tuple[str, str]]:
     """(device, model) in the order they are tried (CONVERSION「装置とモデル」).
 
-    Each CUDA device and the Mac's GPU with --lm-model, then the CPU with
-    each --lm-cpu-model (with --lm-model if none is given). --lm-device: that device and
-    --lm-model only."""
-    from yuragi.ime.zenz import DEFAULT_MODEL, cuda_devices, mps_devices
+    Each CUDA device with --lm-model, then the CPU with each --lm-cpu-model (with
+    --lm-model if none is given). A Mac's GPU (MPS) is not tried: it is slower than the
+    CPU there (PERFORMANCE §5.1). --lm-device: that device and --lm-model only."""
+    from yuragi.ime.zenz import DEFAULT_MODEL, cuda_devices
 
     model = args.lm_model or DEFAULT_MODEL
     device = args.lm_device
     if device is not None:
         return [(device, model)]
     cpu_models = args.lm_cpu_model or [model]
-    gpus = [*cuda_devices(), *mps_devices()]
-    return [(d, model) for d in gpus] + [("cpu", m) for m in cpu_models]
+    return [(d, model) for d in cuda_devices()] + [("cpu", m) for m in cpu_models]
 
 
 def build_converter(args, *, warm_conversion=None, calibration=None, log=None):

@@ -153,8 +153,6 @@ class CalibrationLadderTest(unittest.TestCase):
 
         self.enterContext(mock.patch.object(zenz, "ZenzModel", FakeModel))
         self.enterContext(mock.patch.object(zenz, "cuda_devices", lambda: self.gpus))
-        self.mac = ()
-        self.enterContext(mock.patch.object(zenz, "mps_devices", lambda: self.mac))
         self.enterContext(mock.patch("sys.stderr", new_callable=io.StringIO))
 
     def build(self, argv, times, *, require_lm=False):
@@ -169,16 +167,6 @@ class CalibrationLadderTest(unittest.TestCase):
         self.assertEqual((converter.model.device, converter.model.name), ("cuda:0", "medium"))
         self.assertEqual(self.loaded, [("cuda:0", "medium")])
         self.assertEqual(converter.calibration_ms, 37)  # the fault deadline is set from it
-
-    def test_a_macs_gpu_is_tried_with_the_gpu_model(self):
-        self.gpus, self.mac = (), ("mps",)
-        converter = self.build(self.GPU_INSTALL, {("mps", "medium"): 90})
-        self.assertEqual((converter.model.device, converter.model.name), ("mps", "medium"))
-        self.loaded.clear()
-        # An M1 (2026-11-28): medium on its GPU is over the limit, small on the CPU within it.
-        converter = self.build(self.GPU_INSTALL, {("mps", "medium"): 310, ("cpu", "small"): 165})
-        self.assertEqual((converter.model.device, converter.model.name), ("cpu", "small"))
-        self.assertEqual(self.loaded, [("mps", "medium"), ("cpu", "small")])
 
     def test_too_slow_a_pc_converts_without_the_lm(self):
         self.gpus = ()  # the CPU build of torch

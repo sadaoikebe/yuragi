@@ -59,7 +59,7 @@ yuragi/             OS に依る箇所だけ分ける（下の表）
 | `yuragi/ime/keyboard_setting.py` | `kbd101`／`kbd106` の判定 | 判定は使わない。キーボードは打鍵ごとに入力プログラムが伝える（§5.1） |
 | `yuragi/ime/learning.py` | ファイルのロック | 変えない。Windows 以外では POSIX のロックを使う |
 | `yuragi/ime/admin_ui.py` | 設定ウィンドウの処理（`AdminModel`） | そのまま使う。窓は SwiftUI（§4.5） |
-| `yuragi/ime/zenz.py`・`server.py` | LM の装置の候補 | MPS が候補に入っている（§4.4） |
+| `yuragi/ime/zenz.py`・`server.py` | LM の装置の候補 | 変えない。Mac では CPU だけになる（§4.4） |
 | `yuragi/ime/host_win32.py` | 試験用の窓 | 対象外 |
 
 変換の中身（`chord/`、`lattice/`、`session.py`）は OS に依らない。
@@ -79,7 +79,7 @@ macOS 版が実用になるまでは、macOS の配布物はプレリリース�
 | Xcode（Swift 6） | 入力プログラムのビルド、署名 |
 | Python 3.12 以上 | エンジンと試験。同梱は Windows 版と同じ 3.13〔リポジトリ〕 |
 | CMake（C++17 は Xcode の clang） | `broker_core`・`tip_logic.h` の試験 |
-| PyTorch（arm64） | LM。MPS で GPU を使う |
+| PyTorch（arm64） | LM。CPU で動かす |
 | Apple Developer Program（年額の有料） | Developer ID の署名と公証（§6.2） |
 | JIS キーボード（Mac 用と Windows 用） | §9.2 の JIS の問い |
 
@@ -156,7 +156,7 @@ macOS には IME のオン・オフが無く、入力ソースを切り替える
 | キーコード | 入力プログラムが、macOS のキーコードを、エンジンが使う Win32 の仮想キーに直して送る（§5.1） |
 | キーボード | エンジンは起動時に 1 つ決めず、打鍵に付いたキーボードを使う（§5.1） |
 
-- LM の装置は、MPS で GPU 用のモデル、CPU で CPU 用のモデルの順に実測して選ぶ（CONVERSION「装置とモデル」）。M1 では MPS の medium が上限を超え、CPU の small になる（PERFORMANCE §5）〔実機〕。
+- LM は CPU の small を、実測して使うかを決める（CONVERSION「装置とモデル」）。Mac の GPU（MPS）は試さない。M1 で、MPS は CPU より遅い（PERFORMANCE §5.1）〔実機〕。
 - 同梱の Python は、移動できる形の CPython（arm64）を使う。版とハッシュを固定する規則は Windows 版と同じ。
 - **将来の選択肢**: zenz を Python と PyTorch なしで動かす（llama.cpp や Core ML）。同梱物が小さくなり、起動が速くなる。最初の版では採らない。
 
@@ -327,7 +327,7 @@ Windows は、日本語キーボードの設定（`kbd101` か `kbd106`）が PC
 | 段 | すること |
 |---|---|
 | 1 | リリース版のスクリプトであることと、動作環境（Apple シリコン、macOS 13 以降、ディスクの空き）を確かめる |
-| 2 | `staging/<tag>/` に、ソースの zip と公証済みの入力プログラム（`Yuragi-macos-arm64.zip`）を取得して展開する。足りない共有物だけ `shared/` に作る。ランタイムは移動できる形の CPython（版と SHA-256 を `setup.sh` に固定）に、ロックファイル（`packaging/mac/requirements.txt`）のとおりに torch と依存を入れる。言語モデルは medium と small の両方を取る |
+| 2 | `staging/<tag>/` に、ソースの zip と公証済みの入力プログラム（`Yuragi-macos-arm64.zip`）を取得して展開する。足りない共有物だけ `shared/` に作る。ランタイムは移動できる形の CPython（版と SHA-256 を `setup.sh` に固定）に、ロックファイル（`packaging/mac/requirements.txt`）のとおりに torch と依存を入れる。言語モデルは small を取る |
 | 3 | 本物の入力プログラムで試運転: `Yuragi --selftest <staging の engine.json>`。`--require-lm` 付きで、利用者のデータは使わない |
 | 4 | 有効なほかの入力ソースを選ぶ（`ctl leave`。ゆらぎ以外に選べる入力ソースが無ければ、追加を案内して止まる）。`staging/<tag>` を `versions/<tag>` へ改名し、入力プログラムを止め、`~/Library/Input Methods/Yuragi.app` を置き換えて、`Yuragi --register` を呼ぶ（§6.3）。ゆらぎを選んでいたなら選び直す |
 | 5 | 旧版と、使われていない共有物を片付ける。入力プログラムが無かったところに入れたなら、ログインし直し、入力ソースの追加、「入力監視」「アクセシビリティ」の 2 つの許可の手順を案内する（§6.2、§6.3）。置き換えたなら、そのまま使えると伝える |
@@ -433,7 +433,7 @@ macOS のライブ変換と、候補ウインドウのタブ（読み・部首�
 | イベントの監視 | 入力プログラムのプロセスから使える。解放、実際の時刻、キーボードの種類、送り元のプロセスが採れる |
 | 許可 | §6.2 の表 |
 | 英数・かな | OS が先に入力ソースを切り替え、そのあと押下が届く。食べても切り替わる。英数 の行き先が ABC のときは、入力プログラムが外れて英数 は届かない（合成したキーで確認） |
-| エンジン | Python 3.13 と torch 2.9.1 で、Python と C++ の試験が通り、`yuragi.engine` が MPS を含めて装置を選んで変換する |
+| エンジン | Python 3.13 と torch 2.9.1 で、Python と C++ の試験が通り、`yuragi.engine` が CPU の LM で変換する |
 | 入力プログラム | `src/mac/` の入力プログラムで、人の打鍵の親指シフト（Space との同時打鍵）が VSCode・テキストエディット・ターミナルで打てる。イベントの監視は、押下を InputMethodKit より 6〜37 ミリ秒早く伝える。合成したキーの打鍵がかなになり、Space で変換（LM を待つ変換を含む）、Return で確定、Esc で取り消せる。入力が無いときの Return・Esc と、Command 付きのキーはアプリに届く。エンジンを止めると、見えている文字が確定し、入力プログラムは動き続ける |
 | 子プロセス | Python を起動して標準入出力で話せる。起動 40 ミリ秒、往復 0.05 ミリ秒 |
 | 登録と更新 | §6.3 |

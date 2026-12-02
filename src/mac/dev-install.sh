@@ -17,13 +17,12 @@ pkill -f "Input Methods/Yuragi.app/Contents" || true
 mkdir -p "$HOME/Library/Input Methods" "$VERSION"
 ROOT="$ROOT" PYTHON="$PYTHON" DATA_DIR="${DATA_DIR:-}" "$PYTHON" - "$VERSION/engine.json" <<'PY'
 import json, os, sys
-root, model = os.environ["ROOT"], os.path.join(os.environ["ROOT"], "data", "cache", "model")
+root, model = os.environ["ROOT"], os.path.join(os.environ["ROOT"], "data", "cache", "model")  # DEVELOPMENT.md
 args = ["-m", "yuragi.engine"]
 if os.environ["DATA_DIR"]:
     args += ["--data-dir", os.environ["DATA_DIR"]]
-for option, name in (("--lm-model", "medium"), ("--lm-cpu-model", "small")):
-    if os.path.isdir(os.path.join(model, name)):
-        args += [option, os.path.join(model, name)]
+if os.path.isdir(os.path.join(model, "small")):
+    args += ["--lm-cpu-model", os.path.join(model, "small")]
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     admin = ["-m", "yuragi.ime.admin_service"] + (["--runtime-dir", os.environ["DATA_DIR"]] if os.environ["DATA_DIR"] else [])
     json.dump({"python": os.environ["PYTHON"], "app": root, "args": args, "admin_args": admin},

@@ -64,7 +64,7 @@ say "  ゆらぎ本体・入力プログラム (GitHub Releases、約 5MB)"
 say "  Python $PYTHON_VERSION (github.com/astral-sh/python-build-standalone、約 25MB)"
 say "  PyTorch・transformers ほか (PyPI、約 100MB)"
 say "  Mozc 辞書 (github.com/google/mozc、約 93MB)"
-say "  言語モデル zenz-v2.5-small・zenz-v2.5-medium (huggingface.co、約 790MB)"
+say "  言語モデル zenz-v2.5-small (huggingface.co、約 180MB)"
 say "ライセンス一覧: https://github.com/$REPO/blob/$TAG/NOTICE.md"
 if [ -n "$YES" ]; then
     say "ライセンスに同意して続行しますか? [Y/n] Y (--yes)"
@@ -126,8 +126,8 @@ build_dict() {
     (cd "$STAGE_APP" && "$PYTHON" -m tools.eval.fetch_mozc_dict --out "$1")
 }
 new_shared "$DICT" build_dict
-# 言語モデル (CONVERSION「装置とモデル」): GPU 用の medium と CPU 用の small。
-# どれを使うかは、エンジンが起動のたびに実測して決める。
+# 言語モデル (CONVERSION「装置とモデル」): CPU 用の small。Mac の GPU は使わない。
+# 使うかどうかは、エンジンが起動のたびに実測して決める。
 get_model() {  # <名前>: 置き場所を MODEL_DIR に入れる
     MODEL_NAME=$1
     revision=$(sed -n "s/^MODEL_$1 = (\"[^\"]*\", \"\([0-9a-f]*\)\")\$/\1/p" "$STAGE_APP/packaging/fetch_model.py")
@@ -139,8 +139,6 @@ build_model() {
     say "== 言語モデルのダウンロード (zenz-v2.5-$MODEL_NAME)"
     "$PYTHON" "$STAGE_APP/packaging/fetch_model.py" "$MODEL_NAME" "$1"
 }
-get_model medium
-MEDIUM=$MODEL_DIR
 get_model small
 SMALL=$MODEL_DIR
 CACHE="$SHARED/cache"
@@ -150,13 +148,13 @@ write_engine_json() {  # <書く場所> <app> [エンジンに足す引数...]
     out=$1
     app=$2
     shift 2
-    "$PYTHON" - "$out" "$PYTHON" "$app" "$DICT" "$CACHE" "$MEDIUM" "$SMALL" "$@" <<'PY'
+    "$PYTHON" - "$out" "$PYTHON" "$app" "$DICT" "$CACHE" "$SMALL" "$@" <<'PY'
 import json, sys
-out, python, app, dict_dir, cache, medium, small, *extra = sys.argv[1:]
+out, python, app, dict_dir, cache, small, *extra = sys.argv[1:]
 with open(out, "w", encoding="utf-8") as f:
     json.dump({"python": python, "app": app,
                "args": ["-m", "yuragi.engine", "--dict-dir", dict_dir, "--cache-dir", cache,
-                        "--lm-model", medium, "--lm-cpu-model", small, *extra],
+                        "--lm-cpu-model", small, *extra],
                "admin_args": ["-m", "yuragi.ime.admin_service", "--dict-dir", dict_dir]},
               f, ensure_ascii=False, indent=1)
 PY
@@ -208,7 +206,7 @@ for item in "$VERSIONS"/*; do
     if [ "$item" != "$VERSION" ]; then discard "$item"; fi
 done
 for item in "$SHARED"/runtime/* "$SHARED"/dict/* "$SHARED"/model/*; do
-    case "$item" in "$RUNTIME"|"$DICT"|"$MEDIUM"|"$SMALL") ;; *) discard "$item" ;; esac
+    case "$item" in "$RUNTIME"|"$DICT"|"$SMALL") ;; *) discard "$item" ;; esac
 done
 CACHE_NAME=$(cd "$VERSION/app" && "$PYTHON" -c "from yuragi.lattice.mozc_dict import cache_name; print(cache_name())")
 for item in "$CACHE"/*; do
