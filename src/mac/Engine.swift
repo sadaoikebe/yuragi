@@ -121,7 +121,10 @@ final class Engine: NSObject, YRWatcherPlatform {
             let (sid, line) = outbox.removeFirst()
             guard let session = sessions[sid] else { Peers.shared.write(sid, line); continue }
             guard let m = YRMessage.parse(line) else { continue }
-            if let keymap = m.keymap { table = keymap }
+            if let keymap = m.keymap {
+                table = keymap
+                KeyTap.shared.use(keymap)
+            }
             session()?.receive(m)
         }
     }

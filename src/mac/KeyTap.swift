@@ -8,10 +8,13 @@
 // never come to the tap: they are read as HID values, on the tap's thread, and go into the same
 // KeyOrder as the tap's keys, in the order they come.
 // The order the engine gets them in is KeyOrder's; this file owns the tap, its thread and the timer.
+// While a Roman keyboard layout of the OS (ABC) is selected, a key whose 「常時」 command turns the
+// kana input on is taken here, and this input method's ひらがな mode is selected (MACOS.md §5.2).
 //
 // The tap has a thread of its own: the main thread stops while handle() waits for the engine and
 // while the application is called, and a key pressed then must still be seen here before handle()
 // gets it. What the tap saw is kept under `state`; the ups go to the engine on the main thread.
+import Carbon
 import Cocoa
 import IOKit.hid
 
@@ -29,6 +32,9 @@ final class KeyTap {
     private weak var owner: KeyReceiver?  // the input field that is active
     private var taken: Set<UInt16> = []  // the thumb keys the tap took, until their up
     private var hid: IOHIDManager?
+    private var table: YRKeyTable?  // the engine's key table
+    private var layout = false  // a keyboard layout of the OS is selected, not an input method
+    private var woke: Set<UInt16> = []  // the keys that selected the ひらがな mode, until their up
 
     /// Keys are tracked only while an input field has this input method in its kana mode. The
     /// field that was activated last owns it: when the focus moves, the new field may be activated
@@ -48,6 +54,45 @@ final class KeyTap {
     }
 
     var running: Bool { port != nil }
+
+    /// The engine's key table, when it comes or changes.
+    func use(_ table: YRKeyTable) {
+        state.lock()
+        self.table = table
+        state.unlock()
+    }
+
+    /// On the main thread, at the start and when the input source changes: whether the OS has a
+    /// keyboard layout selected.
+    private func lookAtSource() {
+        let source = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
+        let type = TISGetInputSourceProperty(source, kTISPropertyInputSourceType)
+            .map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() }
+        state.lock()
+        layout = type == kTISTypeKeyboardLayout
+        state.unlock()
+    }
+
+    /// With `state` held, on the tap's thread: this down selects the ひらがな mode. A keyboard
+    /// layout is selected, and the key has a 「常時」 command that turns the kana input on.
+    private func wakes(_ vk: UInt32, on keyboard: String, _ flags: CGEventFlags) -> Bool {
+        guard layout, !IsSecureEventInputEnabled(), let table = table?.forKeyboard(keyboard) else { return false }
+        let command = table.globalVk(vk, shift: flags.contains(.maskShift), ctrl: flags.contains(.maskControl),
+                                     alt: flags.contains(.maskAlternate), win: flags.contains(.maskCommand),
+                                     phase: .direct)
+        return ["ime_on", "ime_toggle", "mode_hiragana", "mode_katakana", "mode_full_alnum"].contains(command)
+    }
+
+    /// From the tap's thread: the ひらがな mode of this input method is selected.
+    private func wake(_ code: UInt16) {
+        DispatchQueue.main.async {
+            let id = Bundle.main.bundleIdentifier! + ".Japanese"
+            let found = TISCreateInputSourceList([kTISPropertyInputSourceID: id] as CFDictionary, false)?
+                .takeRetainedValue() as? [TISInputSource]
+            let status = found?.first.map { TISSelectInputSource($0) }
+            if Log.debug { Log.write("key \(code) selects the kana mode: \(status.map { "\($0)" } ?? "not enabled")") }
+        }
+    }
 
     /// Starts the tap if both permissions are there. ask: request both once, together (the OS
     /// shows its dialogs, and starts this process again when the user allows Input Monitoring).
@@ -73,6 +118,10 @@ final class KeyTap {
             return
         }
         self.port = port
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
+            queue: .main) { [weak self] _ in self?.lookAtSource() }
+        lookAtSource()
         let source = CFMachPortCreateRunLoopSource(nil, port, 0)
         let hid = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         self.hid = hid
@@ -109,11 +158,20 @@ final class KeyTap {
         let made = Keys.made(event)
         if made && !down { return true }
         state.lock()
+        let keyboard = Int(event.getIntegerValueField(.keyboardEventKeyboardType))
+        // A key that selected the ひらがな mode is kept from everyone, with its repeats and its up.
+        // 英数 and かな are not such keys: the OS changes the input source for them itself.
+        if !made, woke.contains(code) || (down && Keys.thumbs[code] == nil && wakes(code, keyboard, event.flags)) {
+            let first = woke.insert(code).inserted
+            if !down { woke.remove(code) }
+            state.unlock()
+            if first { wake(code) }
+            return false
+        }
         guard tracked || made else {
             state.unlock()
             return true
         }
-        let keyboard = Int(event.getIntegerValueField(.keyboardEventKeyboardType))
         // A thumb key of a JIS keyboard with no modifier is taken: the OS would change the input
         // source for it.
         var take: KeyOrder.Held?
@@ -148,6 +206,11 @@ final class KeyTap {
         mach_timebase_info(&base)
         let t = IOHIDValueGetTimeStamp(value) * UInt64(base.numer) / UInt64(base.denom) / 1_000_000
         state.lock()
+        if down, wakes(vk, on: "jis106", flags) {
+            state.unlock()
+            wake(code)
+            return
+        }
         guard let owner = owner, tracked || down else {
             state.unlock()
             return
@@ -164,6 +227,13 @@ final class KeyTap {
         } else {
             DispatchQueue.main.async { owner.keyTaken(code: code, vk: vk, flags: UInt(flags.rawValue), t: t) }
         }
+    }
+
+    /// With `state` held: this down of a key the OS knows selects the ひらがな mode.
+    private func wakes(_ code: UInt16, _ keyboard: Int, _ flags: CGEventFlags) -> Bool {
+        let name = Keys.keyboard(keyboard)
+        guard let vk = Keys.vk(code, on: name) else { return false }
+        return wakes(vk, on: name, flags)
     }
 
     /// From the tap's thread: the main thread sends what was found.
