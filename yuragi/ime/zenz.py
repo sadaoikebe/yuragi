@@ -137,6 +137,17 @@ def usable_cpus() -> int | None:
     return count()
 
 
+def free_device(device: str) -> None:
+    """After the model on this device was dropped: PyTorch keeps a GPU's memory for itself
+    until it is asked to give it back."""
+    import torch
+
+    if device.startswith("cuda"):
+        torch.cuda.empty_cache()
+    elif device == "mps":
+        torch.mps.empty_cache()
+
+
 class ZenzModel:
     def __init__(self, model: str = DEFAULT_MODEL, *, threads: int | None = DEFAULT_THREADS,
                  device: str = "cpu") -> None:

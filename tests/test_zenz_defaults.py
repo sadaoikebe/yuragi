@@ -24,7 +24,7 @@ class DeviceStartupTest(unittest.TestCase):
         self.warmed = []
         self.model_loads = []
         torch = SimpleNamespace(
-            cuda=SimpleNamespace(device_count=lambda: self.devices),
+            cuda=SimpleNamespace(device_count=lambda: self.devices, empty_cache=lambda: None),
             set_num_threads=lambda threads: None,
         )
 
