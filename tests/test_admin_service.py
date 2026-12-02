@@ -98,12 +98,34 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.ask("key_press", vk=oem_3, mods=["ctrl"])["key"], "Ctrl+`")
         self.assertEqual(self.ask("key_press", vk=oem_3, mods=["ctrl"], keyboard="jis106")["key"], "Ctrl+@")
 
+    def change_a_row(self):
+        self.ask("key_press", vk=0x51, mods=["ctrl", "shift"])  # Q
+        self.ask("keys")
+        self.assertTrue(self.ask("key_assign", key="Ctrl+Shift+Q", phase="composing",
+                                 choice=admin_service.REMOVE)["ok"])
+
     def test_unsaved_key_changes_can_be_dropped(self):
         before = self.ask("keys")
-        self.ask("key_press", vk=0x51, mods=["ctrl", "shift"])
-        self.ask("key_preset", index=0)
+        self.change_a_row()
+        self.assertTrue(self.ask("keys")["dirty"])
         self.assertTrue(self.ask("key_revert")["ok"])
         self.assertEqual(self.ask("keys"), before)
+
+    def test_a_chosen_preset_is_saved_and_used_at_once(self):
+        table = self.ask("keys")
+        before = keymap.load_keymap(self.dir).use
+        other = next(i for i in range(len(table["presets"])) if i != table["selected"])
+        self.assertTrue(self.ask("key_preset", index=other)["ok"])
+        self.assertNotEqual(keymap.load_keymap(self.dir).use, before)  # written without 保存
+        broker_client.reload_keymap.assert_called_once()
+
+    def test_a_chosen_preset_saves_the_unsaved_changes_with_it(self):
+        table = self.ask("keys")
+        self.change_a_row()
+        self.assertTrue(self.ask("key_preset", index=table["selected"])["ok"])
+        saved = keymap.load_keymap(self.dir)
+        self.assertNotEqual(saved.use, keymap.CUSTOM)
+        self.assertEqual(len(saved.overrides), 1)  # still there, under ユーザー定義
 
     def test_keys_that_cannot_be_assigned(self):
         self.assertFalse(self.ask("key_press", vk=0x51, mods=["win"])["ok"])

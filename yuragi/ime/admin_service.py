@@ -88,12 +88,14 @@ class KeyEditor:
         }
 
     def select_preset(self, index: int) -> Outcome:
+        """The chosen key settings are saved and used at once, with the changes not yet saved."""
         settings = self._open()
         use = self.presets[index]
-        if use != settings.use:
-            settings.use = use
-            self.dirty = True
-        return Outcome(True, "")
+        if use == settings.use:
+            return Outcome(True, "")
+        settings.use = use
+        self.dirty = True
+        return self.save()
 
     def rename(self, name: str) -> Outcome:
         settings = self._open()

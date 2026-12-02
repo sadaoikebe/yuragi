@@ -1,5 +1,5 @@
 // The key editor: the table of keys by phase, the selected key's commands, and picking a key by pressing it.
-// Nothing is written until 保存.
+// A changed row is written at 保存; a chosen set of keys at once, with the rows changed before it.
 import SwiftUI
 
 struct KeyPane: View {

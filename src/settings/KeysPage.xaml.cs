@@ -1,5 +1,6 @@
 // The key editor: the table of keys by phase, and the selected key's commands.
-// The edits are held by the Python side; nothing is written until 保存.
+// The edits are held by the Python side. A changed row is written at 保存; a chosen set of keys
+// at once, with the rows changed before it.
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
