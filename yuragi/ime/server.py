@@ -231,7 +231,7 @@ def build_converter(args, *, warm_conversion=None, calibration=None, log=None):
 
     The last candidate's failure is raised; LmTooSlow if none was fast enough."""
     from yuragi.ime.zenz import (CALIBRATION_LIMIT_MS, DEFAULT_ALPHA, DEFAULT_K, DEFAULT_STEPS,
-                                DEFAULT_THREADS, REVIEW_BUDGET_MS, ZenzConverter, ZenzModel, free_device)
+                                DEFAULT_THREADS, REVIEW_BUDGET_MS, ZenzConverter, ZenzModel)
 
     budget = args.lm_review_ms
     if log is None:
@@ -279,7 +279,6 @@ def build_converter(args, *, warm_conversion=None, calibration=None, log=None):
             converter = None
         # Collect cycles from the failed or rejected model before trying a fresh one.
         gc.collect()
-        free_device(device)
     raise LmTooSlow("no device and model within the calibration limit", fastest)
 
 

@@ -433,7 +433,7 @@ zenz の選んだ文節にも効く）。学習では、確認が語の末尾ま
   一時的に 3GB ほどのメモリを使う（PERFORMANCE §5.1）。Mac のインストーラは small だけを取る。測るときは、開発用のホスト（`yuragi.ime.server`）の `--lm-device mps`。
   MPS を候補に戻すときに要ること:
   - 候補に足す（`server.lm_candidates`）。Mac のインストーラで GPU 用のモデルも取る。
-  - 外した装置のメモリを返させる（`zenz.free_device` で `torch.mps.empty_cache()`）。返させないと、エンジンが 2.8GB を抱え続ける。
+  - 外した装置のメモリを返させる（`torch.mps.empty_cache()`）。返させないと、エンジンが 2.8GB を抱え続ける。
   - 較正に、候補の並べ替えと、初めての長さの入力を入れる。今の較正はどちらも測らないので、MPS では実際の変換が較正の 1.5〜7 倍になる。
 - CPU では small を使う。CPU で medium の仕事を減らしても（k を 2 や 0 に、文脈を 20 字に、確認を 1 回に）、
   精度が下がるのに速さは 2〜3 割しか変わらず、最も削っても small 並みの精度で small の倍かかる（PERFORMANCE §3）。
