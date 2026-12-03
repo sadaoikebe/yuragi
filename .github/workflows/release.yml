@@ -112,29 +112,31 @@ jobs:
       matrix:
         include:
           - cpu: x86_64
-            runner: ubuntu-latest
+            runner: ubuntu-26.04
           - cpu: arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
-    container: ubuntu:26.04
     steps:
-      - name: ビルドに使うものを入れる
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git g++ cmake make pkg-config libibus-1.0-dev python3
-
       - uses: actions/checkout@v4
+
+      - name: IBus のライブラリの開発用のファイルを入れる
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libibus-1.0-dev
 
       - name: 入力プログラムのパッケージのビルド (タグを埋め込む) と試験
         env:
           TAG: ${{ github.ref_name }}
-        run: src/ubuntu/build.sh
+        run: |
+          src/ubuntu/build.sh
+          cp src/ubuntu/out/Yuragi-ubuntu-${{ matrix.cpu }}.deb .
 
+      # setup-ubuntu.sh は CPU に依らない: 1 つのジョブで作る。
       - name: スクリプトの組み立てと構文チェック
+        if: matrix.cpu == 'x86_64'
         run: |
           sed "s/__TAG__/$GITHUB_REF_NAME/" packaging/ubuntu/setup.sh > setup-ubuntu.sh
           sh -n setup-ubuntu.sh
-          cp src/ubuntu/out/Yuragi-ubuntu-${{ matrix.cpu }}.deb .
 
       - uses: actions/upload-artifact@v4
         with:
@@ -216,7 +218,6 @@ jobs:
         with:
           name: macos
 
-      # setup-ubuntu.sh は 2 つの CPU で同じものができる。
       - name: Ubuntu の配布物を受け取る
         uses: actions/download-artifact@v4
         with:

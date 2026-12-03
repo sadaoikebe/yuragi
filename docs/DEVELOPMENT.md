@@ -48,8 +48,8 @@ Apple シリコンの Mac、Xcode、Homebrew の `python@3.13`・`python-tk@3.13
 
 Ubuntu 26.04（x86_64 か arm64）に、C++ のコンパイラと、IBus のライブラリの開発用のファイル。`src/ubuntu/build.sh` が
 入力プログラムをビルドし、キーの表の試験（`keys_test`）を回して、入力プログラムと登録ファイルを 1 つのパッケージにする
-（`src/ubuntu/out/`。タグは `TAG=<tag>`）。CI の Ubuntu のジョブと同じ。キーの表の試験だけなら、IBus の無い環境でも
-`-DYURAGI_INPUT=OFF` で回る。
+（`src/ubuntu/out/`。タグは `TAG=<tag>`。リリースのワークフローもこれ）。CI の Linux のジョブは、パッケージを作らずに
+ビルドと試験だけをする。キーの表の試験だけなら、IBus の無い環境でも `-DYURAGI_INPUT=OFF` で回る。
 
 ### Windows（TIP の DLL とブローカーの exe）
 
