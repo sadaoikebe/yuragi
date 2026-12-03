@@ -70,6 +70,8 @@ void Engine::Start(Session& session) {
     });
 }
 
+void Engine::Retry() { Call([&] { broker_->Retry(); }); }
+
 void Engine::Stop() {
     if (input_ >= 0) close(input_);
     input_ = -1;

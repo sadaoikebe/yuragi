@@ -35,7 +35,7 @@ public:
 
     void Start(Session& session);  // the session says hello; the engine is started
     void Stop();  // the engine's stdin is closed: it ends by itself (DESIGN §5)
-    void Retry() { Call([&] { broker_->Retry(); }); }
+    void Retry();
     broker::EngineState State() const { return broker_->State(); }
 
     // The eat table for the keyboard a key was typed on (DESIGN「通信」 keyboard).
