@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IBus への登録 (docs/UBUNTU.md §6)。/usr/share/ibus/component/yuragi.xml に置く。 -->
+<component>
+	<name>io.github.yuragi.IBus</name>
+	<description>ゆらぎ</description>
+	<exec>/usr/libexec/yuragi-ime/yuragi-input</exec>
+	<version>__TAG__</version>
+	<license>MIT</license>
+	<homepage>https://github.com/sadaoikebe/yuragi</homepage>
+	<engines>
+		<engine>
+			<name>yuragi-jis</name>
+			<longname>ゆらぎ（JIS）</longname>
+			<description>ゆらぎ（JIS）</description>
+			<language>ja</language>
+			<license>MIT</license>
+			<layout>jp</layout>
+			<symbol>ゆ</symbol>
+		</engine>
+		<engine>
+			<name>yuragi-us</name>
+			<longname>ゆらぎ（US）</longname>
+			<description>ゆらぎ（US）</description>
+			<language>ja</language>
+			<license>MIT</license>
+			<layout>us</layout>
+			<symbol>ゆ</symbol>
+		</engine>
+	</engines>
+</component>

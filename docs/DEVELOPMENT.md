@@ -10,6 +10,7 @@
 - [KEYBIND.md](KEYBIND.md) — キーバインドの設計（局面とコマンド、プリセット、TIP の食べる表と送り直し）。前提にした Windows のキー入力と各 IME の資料は [keybind/](keybind/)
 - [JIS.md](JIS.md) — JIS 106 対応の実装仕様（キーボードで変わるもの、TIP とエンジンの接続、検証、親指キーの接続）
 - [MACOS.md](MACOS.md) — macOS 版の設計方針（リポジトリ、開発環境、構成、キーボード、ハードル、進める順序、実機で確かめたこと）
+- [UBUNTU.md](UBUNTU.md) — Ubuntu 版の設計（構成、入力プログラム、キーボード、設定ウィンドウ、置き場所、インストールと更新）
 - [JIS-FSM.md](JIS-FSM.md) — 親指キーが Space・無変換・変換の 3 個のときの同時打鍵の状態機械
 - [JIS-LAYOUT.md](JIS-LAYOUT.md) — JIS 106 の全キーの配置と、MS-IME プリセットの局面ごとの割り当て
 - [EVALUATION.md](EVALUATION.md) — 変換の評価と診断、実打鍵の記録と再生
@@ -42,6 +43,13 @@ Apple シリコンの Mac、Xcode、Homebrew の `python@3.13`・`python-tk@3.13
 
 エンジンは標準入出力で 1 行 1 JSON を話す（`yuragi/engine.py` の冒頭）。選ばれた装置とモデルは標準エラーの `LM calibration` の行に出る。
 入力プログラムのビルドと開発用のインストールは [`src/mac/README.md`](../src/mac/README.md)。
+
+### Ubuntu（入力プログラム。設計は [UBUNTU.md](UBUNTU.md)）
+
+Ubuntu 26.04（x86_64 か arm64）に、C++ のコンパイラと、IBus のライブラリの開発用のファイル。`src/ubuntu/build.sh` が
+入力プログラムをビルドし、キーの表の試験（`keys_test`）を回して、入力プログラムと登録ファイルを 1 つのパッケージにする
+（`src/ubuntu/out/`。タグは `TAG=<tag>`）。CI の Ubuntu のジョブと同じ。キーの表の試験だけなら、IBus の無い環境でも
+`-DYURAGI_INPUT=OFF` で回る。
 
 ### Windows（TIP の DLL とブローカーの exe）
 

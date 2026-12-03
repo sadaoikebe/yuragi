@@ -5,6 +5,7 @@
 # C++ の単体試験は Linux と macOS で回し、Windows ではビルドだけする。
 # macOS (Apple シリコン) では Linux と同じ試験を回し、入力プログラム (src/mac) をビルドして、
 # その打鍵の順序の試験を回す。32 ビットの TIP はリリースのときだけビルドする。
+# Ubuntu 26.04 では、入力プログラム (src/ubuntu) をビルドし、キーの表の試験を回す。
 name: ci
 
 on:
@@ -42,6 +43,23 @@ jobs:
       - name: Python の試験 (インストーラの脚本の実動作を含む。ブローカーのプロセスの試験は Windows で)
         run: |
           python -m unittest discover -v
+
+  ubuntu-input:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - name: ビルドに使うものを入れる
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git g++ cmake make pkg-config libibus-1.0-dev python3
+
+      - uses: actions/checkout@v4
+
+      - name: 入力プログラムのビルドと、キーの表の試験 (CTest)
+        run: |
+          cmake -S src/ubuntu -B build/ubuntu -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/ubuntu -j 4
+          ctest --test-dir build/ubuntu --output-on-failure
 
   macos:
     runs-on: macos-latest

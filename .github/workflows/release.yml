@@ -3,6 +3,8 @@
 # 取得するアセット (DLL 2 つ・ブローカー・設定ウィンドウの zip・ソース zip・タグ/ハッシュを刻んだ setup.ps1)
 # と、アンインストールの入口 uninstall.ps1 を公開する。macOS ランナーでは入力プログラムをタグ入りでビルドし、
 # Developer ID で署名して公証し、setup-mac.sh・uninstall-mac.sh と一緒に同じリリースに添える (MACOS.md §6.2)。
+# Ubuntu 26.04 の上では、x86_64 と arm64 のそれぞれで入力プログラムのパッケージを作り、setup-ubuntu.sh と
+# 一緒に添える (UBUNTU.md §7)。
 # 公開前の検証が1つでも失敗すればリリースは出ない。
 # 公開のあとで、配布先の確認とインストールの試験をする。
 name: release
@@ -103,8 +105,47 @@ jobs:
             setup-mac.sh
             uninstall-mac.sh
 
+  # Ubuntu の配布物: CPU ごとの入力プログラムのパッケージと、タグを刻んだ setup-ubuntu.sh。
+  ubuntu:
+    needs: pins
+    strategy:
+      matrix:
+        include:
+          - cpu: x86_64
+            runner: ubuntu-latest
+          - cpu: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:26.04
+    steps:
+      - name: ビルドに使うものを入れる
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git g++ cmake make pkg-config libibus-1.0-dev python3
+
+      - uses: actions/checkout@v4
+
+      - name: 入力プログラムのパッケージのビルド (タグを埋め込む) と試験
+        env:
+          TAG: ${{ github.ref_name }}
+        run: src/ubuntu/build.sh
+
+      - name: スクリプトの組み立てと構文チェック
+        run: |
+          sed "s/__TAG__/$GITHUB_REF_NAME/" packaging/ubuntu/setup.sh > setup-ubuntu.sh
+          sh -n setup-ubuntu.sh
+          cp src/ubuntu/out/Yuragi-ubuntu-${{ matrix.cpu }}.deb .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-${{ matrix.cpu }}
+          if-no-files-found: error
+          path: |
+            Yuragi-ubuntu-${{ matrix.cpu }}.deb
+            setup-ubuntu.sh
+
   build:
-    needs: [pins, macos]
+    needs: [pins, macos, ubuntu]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -175,6 +216,13 @@ jobs:
         with:
           name: macos
 
+      # setup-ubuntu.sh は 2 つの CPU で同じものができる。
+      - name: Ubuntu の配布物を受け取る
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ubuntu-*
+          merge-multiple: true
+
       # 正式公開済みのタグで再実行すると、下の公開がプレリリースに戻してしまう。その前に止める。
       - name: 正式公開済みのタグでないことの確認
         shell: pwsh
@@ -216,6 +264,9 @@ jobs:
             Yuragi-macos-arm64.zip
             setup-mac.sh
             uninstall-mac.sh
+            Yuragi-ubuntu-x86_64.deb
+            Yuragi-ubuntu-arm64.deb
+            setup-ubuntu.sh
 
       - name: プレリリースと正式版の配布先を確認
         shell: pwsh

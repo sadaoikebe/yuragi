@@ -1,9 +1,10 @@
 """The management tools' line to the broker for status, restart, keymap reload and data reload.
 
 On Windows the broker listens on \\\\.\\pipe\\yuragi-ime-<user SID>-<session>; on macOS
-the input program does, on a Unix domain socket (SOCKET_PATH; docs/MACOS.md). Elsewhere
-there is no broker. These functions connect and say hello as a TIP would. A retry
-restarts the engine; a keymap reload keeps its sessions. Nothing here starts a broker.
+and Ubuntu the input program does, on a Unix domain socket (socket_path(); docs/MACOS.md,
+docs/UBUNTU.md §6). Elsewhere there is no broker. These functions connect and say hello as
+a TIP would. A retry restarts the engine; a keymap reload keeps its sessions. Nothing here
+starts a broker.
 """
 from __future__ import annotations
 
@@ -15,7 +16,12 @@ import sys
 import time
 
 HELLO = {"op": "hello", "proto": 1}
-SOCKET_PATH = Path.home() / "Library" / "Application Support" / "yuragi-ime" / "broker.sock"
+
+
+def socket_path() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "yuragi-ime" / "broker.sock"
+    return Path.home() / ".local" / "share" / "yuragi-ime" / "broker.sock"
 
 
 def pipe_address() -> str:
@@ -144,8 +150,8 @@ class _SocketConnection:
 
 def _connect(address: str | None, timeout: float) -> _Connection | _SocketConnection | None:
     try:
-        if sys.platform == "darwin":
-            return _SocketConnection(address or str(SOCKET_PATH), timeout)
+        if sys.platform == "darwin" or sys.platform.startswith("linux"):
+            return _SocketConnection(address or str(socket_path()), timeout)
         if os.name != "nt":
             return None  # no broker
         return _Connection(address or pipe_address(), timeout)
