@@ -3,8 +3,8 @@
 # 取得するアセット (DLL 2 つ・ブローカー・設定ウィンドウの zip・ソース zip・タグ/ハッシュを刻んだ setup.ps1)
 # と、アンインストールの入口 uninstall.ps1 を公開する。macOS ランナーでは入力プログラムをタグ入りでビルドし、
 # Developer ID で署名して公証し、setup-mac.sh・uninstall-mac.sh と一緒に同じリリースに添える (MACOS.md §6.2)。
-# Ubuntu 26.04 の上では、x86_64 と arm64 のそれぞれで入力プログラムのパッケージを作り、setup-ubuntu.sh と
-# 一緒に添える (UBUNTU.md §7)。
+# Ubuntu 26.04 の上では、x86_64 と arm64 のそれぞれで入力プログラムのパッケージを作り、setup-ubuntu.sh・
+# uninstall-ubuntu.sh と一緒に添える (UBUNTU.md §7)。
 # 公開前の検証が1つでも失敗すればリリースは出ない。
 # 公開のあとで、配布先の確認とインストールの試験をする。
 name: release
@@ -105,7 +105,7 @@ jobs:
             setup-mac.sh
             uninstall-mac.sh
 
-  # Ubuntu の配布物: CPU ごとの入力プログラムのパッケージと、タグを刻んだ setup-ubuntu.sh。
+  # Ubuntu の配布物: CPU ごとの入力プログラムのパッケージと、タグを刻んだ setup-ubuntu.sh、uninstall-ubuntu.sh。
   ubuntu:
     needs: pins
     strategy:
@@ -131,12 +131,13 @@ jobs:
           src/ubuntu/build.sh
           cp src/ubuntu/out/Yuragi-ubuntu-${{ matrix.cpu }}.deb .
 
-      # setup-ubuntu.sh は CPU に依らない: 1 つのジョブで作る。
+      # setup-ubuntu.sh と uninstall-ubuntu.sh は CPU に依らない: 1 つのジョブで作る。
       - name: スクリプトの組み立てと構文チェック
         if: matrix.cpu == 'x86_64'
         run: |
           sed "s/__TAG__/$GITHUB_REF_NAME/" packaging/ubuntu/setup.sh > setup-ubuntu.sh
-          sh -n setup-ubuntu.sh
+          cp packaging/ubuntu/uninstall.sh uninstall-ubuntu.sh
+          for f in setup-ubuntu.sh uninstall-ubuntu.sh; do sh -n "$f"; done
 
       - uses: actions/upload-artifact@v4
         with:
@@ -145,6 +146,7 @@ jobs:
           path: |
             Yuragi-ubuntu-${{ matrix.cpu }}.deb
             setup-ubuntu.sh
+            uninstall-ubuntu.sh
 
   build:
     needs: [pins, macos, ubuntu]
@@ -268,6 +270,7 @@ jobs:
             Yuragi-ubuntu-x86_64.deb
             Yuragi-ubuntu-arm64.deb
             setup-ubuntu.sh
+            uninstall-ubuntu.sh
 
       - name: プレリリースと正式版の配布先を確認
         shell: pwsh

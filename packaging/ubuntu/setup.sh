@@ -203,4 +203,7 @@ else
     say "そのまま使えます。"
 fi
 say "更新: インストールと同じ手順を再実行します。"
-say "学習データ・登録した単語・設定は $USER_DATA にあります。"
+say "アンインストール (端末):"
+# 取得できたときだけ実行する (取得に失敗して空のファイルが走らないように)。
+say "  f=\$(mktemp) && wget -qO \"\$f\" https://github.com/$REPO/releases/download/$TAG/uninstall-ubuntu.sh && sh \"\$f\""
+say "  学習データ・登録した単語・設定 ($USER_DATA) は残ります。"

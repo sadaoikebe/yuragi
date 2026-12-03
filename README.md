@@ -1,12 +1,17 @@
 # ゆらぎ
 
-ゆらぎは、親指シフト（NICOLA）で日本語を打つための IME です。Windows と macOS で使えます。
+ゆらぎは、親指シフト（NICOLA）で日本語を打つための IME です。Windows・macOS・Ubuntu で使えます。
 
 専用の親指シフトキーボードがなくても、普通のキーボードで親指シフトが使えます。
 
-## インストール・更新
+## インストール・更新・アンインストール
 
-Windows では、管理者ではない普段の PowerShell で、次の1行を実行します。
+<details>
+<summary><b>Windows</b></summary>
+
+**インストール・更新**
+
+管理者ではない普段の PowerShell で、次の1行を実行します。
 
 ```powershell
 $f = "$env:TEMP\yuragi-setup.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -UseBasicParsing https://github.com/sadaoikebe/yuragi/releases/latest/download/setup.ps1 -OutFile $f; if ($?) { powershell -ExecutionPolicy Bypass -File $f }
@@ -14,21 +19,9 @@ $f = "$env:TEMP\yuragi-setup.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -UseB
 
 途中で、管理者の確認が1回出ます。アプリは開いたままで構いません。
 
-macOS（Apple シリコン、macOS 13 以降）では、ターミナルで次の1行を実行します。
+**アンインストール**
 
-```sh
-f=$(mktemp) && curl -fsSL https://github.com/sadaoikebe/yuragi/releases/latest/download/setup-mac.sh -o "$f" && sh "$f"
-```
-
-初めて入れたときは、続けて次のことをします。
-
-1. Mac からログアウトして、ログインし直す。
-2. 入力メニューで「ひらがな (Yuragi)」を選ぶ。無ければ、システム設定 > キーボード > 入力ソース で「Yuragi」を追加する。
-3. 許可を求める表示が 2 回出る。どちらも、システム設定で「Yuragi」をオンにする。
-
-## アンインストール
-
-Windows では、同じく PowerShell で、次の1行を実行します。
+同じく PowerShell で、次の1行を実行します。
 
 ```powershell
 $f = "$env:TEMP\yuragi-uninstall.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -UseBasicParsing https://github.com/sadaoikebe/yuragi/releases/latest/download/uninstall.ps1 -OutFile $f; if ($?) { powershell -ExecutionPolicy Bypass -File $f }
@@ -42,7 +35,28 @@ $f = "$env:TEMP\yuragi-uninstall.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -
 $f = "$env:TEMP\yuragi-uninstall.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -UseBasicParsing https://github.com/sadaoikebe/yuragi/releases/latest/download/uninstall.ps1 -OutFile $f; if ($?) { powershell -ExecutionPolicy Bypass -File $f -RemoveData }
 ```
 
-macOS では、ターミナルで次の1行を実行します。
+</details>
+
+<details>
+<summary><b>macOS</b>（Apple シリコン、macOS 13 以降）</summary>
+
+**インストール・更新**
+
+ターミナルで次の1行を実行します。
+
+```sh
+f=$(mktemp) && curl -fsSL https://github.com/sadaoikebe/yuragi/releases/latest/download/setup-mac.sh -o "$f" && sh "$f"
+```
+
+初めて入れたときは、続けて次のことをします。
+
+1. Mac からログアウトして、ログインし直す。
+2. 入力メニューで「ひらがな (Yuragi)」を選ぶ。無ければ、システム設定 > キーボード > 入力ソース で「Yuragi」を追加する。
+3. 許可を求める表示が 2 回出る。どちらも、システム設定で「Yuragi」をオンにする。
+
+**アンインストール**
+
+ターミナルで次の1行を実行します。
 
 ```sh
 f=$(mktemp) && curl -fsSL https://github.com/sadaoikebe/yuragi/releases/latest/download/uninstall-mac.sh -o "$f" && sh "$f"
@@ -50,10 +64,43 @@ f=$(mktemp) && curl -fsSL https://github.com/sadaoikebe/yuragi/releases/latest/d
 
 学習した内容・登録した単語・設定は残ります。全部消す場合は、末尾に ` --remove-data` を付けます。
 
+</details>
+
+<details>
+<summary><b>Ubuntu</b>（Ubuntu 26.04、x86_64・arm64）</summary>
+
+**インストール・更新**
+
+端末で次の1行を実行します。
+
+```sh
+f=$(mktemp) && wget -qO "$f" https://github.com/sadaoikebe/yuragi/releases/latest/download/setup-ubuntu.sh && sh "$f"
+```
+
+途中で、管理者のパスワードを1回聞かれます。
+
+初めて入れたときは、続けて次のことをします。
+
+1. 「設定」の「キーボード」で、「入力ソースを追加」から「日本語」の「ゆらぎ（JIS）」か「ゆらぎ（US）」を足す。日本語のキーボードなら JIS、英語のキーボードなら US。
+2. **Super+Space**（Windows キー＋スペース）で、ゆらぎを選ぶ。
+
+**アンインストール**
+
+端末で次の1行を実行します。
+
+```sh
+f=$(mktemp) && wget -qO "$f" https://github.com/sadaoikebe/yuragi/releases/latest/download/uninstall-ubuntu.sh && sh "$f"
+```
+
+学習した内容・登録した単語・設定は残ります。全部消す場合は、末尾に ` --remove-data` を付けます。
+
+</details>
+
 ## 使い始め
 
 Windows では、**Win+Space** で「ゆらぎ」を選びます。タスクバーの右下に、入力モードが出ます。
 macOS では、入力メニューで「ひらがな (Yuragi)」を選びます。メニューバーに「ゆ」が出ます。
+Ubuntu では、**Super+Space**（Windows キー＋スペース）で「ゆらぎ」を選びます。上端に入力モード（最初は直接入力の「Y」）が出ます。
 
 Windows の表示は次のとおりです。
 
