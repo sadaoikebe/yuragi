@@ -76,20 +76,15 @@ class KeymapFileTest(unittest.TestCase):
 
         settings.customs[0].name = "親指シフト用"
         settings.choose(keymap.DEFAULT_PRESET)
-        made = settings.copy(keymap.DEFAULT_PRESET)  # a change on the preset in use: a copy of it, used
-        self.assertEqual((settings.used, settings.customs[made].name), (1, "MS-IME のコピー"))
+        settings.copy()  # a change on the preset in use: a copy of it, used
         settings.save(self.dir)
         settings = keymap.load_keymap(self.dir)
         self.assertEqual([custom.name for custom in settings.customs], ["親指シフト用", "MS-IME のコピー"])
         self.assertEqual(settings.used, 1)
         settings.choose(0)
         self.assertEqual(settings.compile().eat_table(ANSI), original)
-
-        settings.choose(1)
-        settings.remove(0)  # not the one in use: that one stays in use, at its new place
-        self.assertEqual((settings.used, settings.customs[0].name), (0, "MS-IME のコピー"))
-        settings.remove(0)
-        self.assertEqual((settings.used, settings.customs), (keymap.DEFAULT_PRESET, []))
+        settings.remove()  # the preset it was made from is used
+        self.assertEqual((settings.used, len(settings.customs)), ("macos", 1))
 
     def test_rows_that_cannot_work_are_skipped_with_a_note(self):
         rows = [["composing", "Alt+F5", "commit"],                 # Alt chords are global only

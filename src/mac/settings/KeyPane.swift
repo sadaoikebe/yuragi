@@ -1,5 +1,5 @@
 // The key editor: the table of keys by phase, the selected key's commands, and picking a key by pressing it.
-// The list at the top chooses the keys shown here; the keys typing uses are chosen on the first pane.
+// The list at the top chooses the keys typing uses, as the first pane's row does.
 // Every change is written at once. A preset is not changed: a row changed on one makes a copy of
 // it, the user's own, which can be renamed and deleted.
 import SwiftUI

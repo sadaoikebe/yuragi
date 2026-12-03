@@ -1,6 +1,6 @@
 // The key editor: the table of keys by phase, and the selected key's commands.
-// The list at the top chooses the keys shown here; the keys typing uses are chosen on the first
-// page. Every change is written at once by the Python side. A preset is not changed: a row
+// The list at the top chooses the keys typing uses, as the first page's row does.
+// Every change is written at once by the Python side. A preset is not changed: a row
 // changed on one makes a copy of it, the user's own, which can be renamed and deleted.
 using System.Collections.Generic;
 using System.Linq;

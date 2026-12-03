@@ -48,13 +48,12 @@ def cell(rows, phase, chord) -> str:
 
 class KeyEditor:
     """The key settings, as the window shows and changes them. Every change is written and
-    told to the engine at once. `target` is what the 「キー」 pane shows: a preset, or one of the
-    user's own. What typing uses is chosen apart from it (use())."""
+    told to the engine at once. The 「キー」 pane shows the keys typing uses: a preset, or one of
+    the user's own, picked in its list (select()) or on the first pane (use())."""
 
     def __init__(self, model: AdminModel):
         self.model = model
         self.settings: keymap.KeymapSettings | None = None
-        self.target: str | int = keymap.DEFAULT_PRESET
         self.added: set[Chord] = set()
         self.chords: dict[str, Chord] = {}
         self.keyboard = system_keyboard()
@@ -62,7 +61,6 @@ class KeyEditor:
     def _open(self) -> keymap.KeymapSettings:
         if self.settings is None:
             self.settings = self.model.key_settings()
-            self.target = self.settings.used
         return self.settings
 
     def _targets(self) -> list[str | int]:
@@ -87,56 +85,51 @@ class KeyEditor:
         return outcome
 
     def use(self, label: str) -> Outcome:
-        """What typing uses from now."""
         labels = self.labels()
         if label not in labels:
             return Outcome(False, "「キー操作」は一覧から選んでください")
-        self._open().choose(self._targets()[labels.index(label)])
+        return self.select(labels.index(label))
+
+    def select(self, index: int) -> Outcome:
+        """What typing uses from now."""
+        self._open().choose(self._targets()[index])
         return self._save()
 
     def view(self) -> dict:
-        settings, targets = self._open(), self._targets()
-        used = settings.used
-        rows = settings.bindings(self.target)
+        settings = self._open()
+        rows = settings.bindings()
         keys = sorted(self.added | {key for _, key in rows}, key=lambda k: str(k).casefold())
         self.chords = {str(key): key for key in keys}
-        own = isinstance(self.target, int)
+        own = settings.use == keymap.CUSTOM
         return {
-            "presets": [label + "（使用中）" if target == used else label
-                        for target, label in zip(targets, self.labels())],
-            "selected": targets.index(self.target),
+            "presets": self.labels(),
+            "selected": self._targets().index(settings.used),
             "custom": own,
-            "name": settings.customs[self.target].name if own else "",
+            "name": settings.customs[settings.selected].name if own else "",
             "notes": ([settings.error] if settings.error else []) + settings.notes,
             "phases": list(PHASES.values()),
             "rows": [{"key": name, "cells": [cell(rows, phase, key) for phase in PHASES]}
                      for name, key in self.chords.items()],
         }
 
-    def select(self, index: int) -> Outcome:
-        """The keys the pane shows. What typing uses does not change."""
-        self.target = self._targets()[index]
-        return Outcome(True, "")
-
     def rename(self, name: str) -> Outcome:
         settings, name = self._open(), name.strip()
-        if not isinstance(self.target, int):
+        if settings.use != keymap.CUSTOM:
             return Outcome(False, "名前を変えられるのは、自分で作ったキー設定です")
         if not name:
             return Outcome(False, "名前を入れてください")
         labels = self.labels()
-        del labels[self._targets().index(self.target)]
+        del labels[self._targets().index(settings.used)]
         if name in labels:
             return Outcome(False, f"「{name}」という名前のキー設定が、もうあります")
-        settings.customs[self.target].name = name
+        settings.customs[settings.selected].name = name
         return self._save()
 
     def delete(self) -> Outcome:
         settings = self._open()
-        if not isinstance(self.target, int):
+        if settings.use != keymap.CUSTOM:
             return Outcome(False, "削除できるのは、自分で作ったキー設定です")
-        index, self.target = self.target, settings.customs[self.target].base
-        settings.remove(index)
+        settings.remove()
         return self._save()
 
     def _choices(self, phase: str, chord: Chord) -> dict[str, str]:
@@ -146,8 +139,8 @@ class KeyEditor:
     def detail(self, key: str) -> dict:
         """What one key does in each phase, and what it can be given there."""
         settings, chord = self._open(), self.chords[key]
-        active = settings.customs[self.target].overrides if isinstance(self.target, int) else {}
-        rows = settings.bindings(self.target)
+        active = settings.customs[settings.selected].overrides if settings.use == keymap.CUSTOM else {}
+        rows = settings.bindings()
         phases = []
         for phase, label in PHASES.items():
             allowed = keymap.chord_allowed(phase, chord)
@@ -168,11 +161,11 @@ class KeyEditor:
         choices = self._choices(phase, chord)
         if choice not in (FOLLOW_PRESET, REMOVE, *choices):
             return Outcome(False, f"{key} に「{choice}」は割り当てられません")
-        if not isinstance(self.target, int):
+        if settings.use != keymap.CUSTOM:
             if choice == FOLLOW_PRESET:
                 return Outcome(True, "")  # a preset as it is: nothing to copy it for
-            self.target = settings.copy(self.target)
-        overrides = settings.customs[self.target].overrides
+            settings.copy()
+        overrides = settings.customs[settings.selected].overrides
         if choice == FOLLOW_PRESET:
             overrides.pop((phase, chord), None)
         else:

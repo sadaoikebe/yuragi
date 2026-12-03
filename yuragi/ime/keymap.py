@@ -238,40 +238,30 @@ class KeymapSettings:
         else:
             self.use = target
 
-    def bindings(self, target: str | int | None = None) -> Bindings:
-        """The rows of `target` (default: of what is used)."""
-        target = self.used if target is None else target
-        if isinstance(target, int):
-            custom = self.customs[target]
+    def bindings(self) -> Bindings:
+        if self.use == CUSTOM:
+            custom = self.customs[self.selected]
             return merged_bindings(self.presets[custom.base].bindings, custom.overrides)
-        return self.presets[target].bindings
+        return self.presets[self.use].bindings
 
     def compile(self) -> Keymap:
         if self.use == DEFAULT_PRESET:
             return default_keymap()
-        used = self.used
-        preset = self.presets[self.customs[used].base if isinstance(used, int) else used]
+        preset = self.presets[self.customs[self.selected].base if self.use == CUSTOM else self.use]
         return Keymap(self.bindings(), preset.unbound_input)
 
-    def copy(self, preset: str) -> int:
-        """A preset is never changed: the user's own keys start as a copy of one. Its place in
-        `customs`. It is used from now if the preset was."""
+    def copy(self) -> None:
+        """A preset is never changed: the user's own keys start as a copy of the one in use,
+        and are used from now."""
         names = {custom.name for custom in self.customs}
-        base = self.presets[preset].label + " のコピー"
+        base = self.presets[self.use].label + " のコピー"
         name = next(n for n in (base, *(f"{base} {i}" for i in range(2, len(names) + 3))) if n not in names)
-        self.customs.append(Custom(preset, name=name))
-        if self.use == preset:
-            self.choose(len(self.customs) - 1)
-        return len(self.customs) - 1
+        self.customs.append(Custom(self.use, name=name))
+        self.choose(len(self.customs) - 1)
 
-    def remove(self, index: int) -> None:
-        """Drops one of the user's own. If it was used, the preset it was made from is."""
-        base = self.customs.pop(index).base
-        if self.use == CUSTOM:
-            if self.selected == index:
-                self.use, self.selected = base, 0
-            elif self.selected > index:
-                self.selected -= 1
+    def remove(self) -> None:
+        """Drops the user's own keys in use: the preset they were made from is used."""
+        self.use, self.selected = self.customs.pop(self.selected).base, 0
 
     def save(self, data_dir: Path) -> None:
         raw = {"version": 1, "use": self.use}

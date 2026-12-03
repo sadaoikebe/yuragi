@@ -100,36 +100,28 @@ class ServiceTest(unittest.TestCase):
     def keys_row(self):
         return next(row for row in self.ask("state")["settings"] if row["name"] == admin_service.KEYS)
 
-    def test_the_keys_typing_uses_are_chosen_on_the_first_pane(self):
-        row = self.keys_row()
-        other = next(label for label in row["choices"] if label != row["value"])
-        self.assertTrue(self.ask("set_setting", name=admin_service.KEYS, value=other)["ok"])
-        self.assertEqual(self.keys_row()["value"], other)
+    def test_the_keys_typing_uses_are_chosen_on_either_pane(self):
+        choices = self.keys_row()["choices"]
+        self.assertTrue(self.ask("key_preset", index=1)["ok"])  # in the 「キー」 pane's list
+        self.assertEqual(self.keys_row()["value"], choices[1])
+        self.assertTrue(self.ask("set_setting", name=admin_service.KEYS, value=choices[2])["ok"])
+        self.assertEqual(self.ask("keys")["selected"], 2)
         self.service = admin_service.Service(AdminModel(self.dir))  # the window opened again
-        self.assertEqual(self.keys_row()["choices"], row["choices"])  # in the same order
-        self.assertEqual(keymap.load_keymap(self.dir).presets[keymap.load_keymap(self.dir).use].label, other)
-        broker_client.reload_keymap.assert_called_once()  # read again by the engine: no restart
-        broker_client.retry.assert_not_called()
+        self.assertEqual((self.ask("keys")["selected"], self.ask("keys")["presets"]), (2, choices))
+        broker_client.retry.assert_not_called()  # read again by the engine: no restart
 
     def test_a_change_on_a_preset_makes_the_users_own_copy_of_it(self):
         used = self.keys_row()["value"]
-        self.change_a_row()  # on the preset in use: its copy is used from now
-        copy = self.keys_row()["value"]
-        self.assertEqual(copy, used + " のコピー")
+        self.change_a_row()
+        self.assertEqual(self.keys_row()["value"], used + " のコピー")
         self.assertTrue(self.ask("key_rename", name="自分用")["ok"])
         self.assertFalse(self.ask("key_rename", name=used)["ok"])  # a name that is taken
-
-        table = self.ask("keys")
-        shown = next(i for i, label in enumerate(table["presets"]) if label != used and "使用中" not in label)
-        self.ask("key_preset", index=shown)  # another preset, shown and not used
-        self.change_a_row()
-        self.assertEqual(self.keys_row()["value"], "自分用")  # what typing uses did not change
-        self.assertEqual(len(self.keys_row()["choices"]), len(table["presets"]) + 1)
+        self.ask("key_preset", index=1)
+        self.change_a_row()  # a second copy: the first stays
         self.assertEqual([len(custom.overrides) for custom in keymap.load_keymap(self.dir).customs], [1, 1])
-
-        self.assertTrue(self.ask("key_delete")["ok"])  # the second copy: the first stays, in use
-        self.assertEqual((self.keys_row()["value"], len(keymap.load_keymap(self.dir).customs)), ("自分用", 1))
-        self.assertFalse(self.ask("key_delete")["ok"])  # a preset is shown now: it cannot be deleted
+        self.assertTrue(self.ask("key_delete")["ok"])  # back to the preset it was made from
+        self.assertEqual(self.keys_row()["value"], self.keys_row()["choices"][1])
+        self.assertFalse(self.ask("key_delete")["ok"])  # a preset cannot be deleted
 
     def test_keys_that_cannot_be_assigned(self):
         self.assertFalse(self.ask("key_press", vk=0x51, mods=["win"])["ok"])
