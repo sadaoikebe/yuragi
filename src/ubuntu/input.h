@@ -70,7 +70,7 @@ private:
     IBusEngine* engine_ = nullptr;
     std::string keyboard_ = "jis106";
     std::string state_;  // the engine's, as the watcher tells it: ready, starting, down
-    bool direct_ = true;  // docs/UBUNTU.md §3.5: direct input when the program starts
+    bool direct_ = false;  // docs/UBUNTU.md §3.5: kana input when the program starts
     std::string input_mode_ = "hiragana";
     bool password_ = false;
     tip_logic::Phase phase_ = tip_logic::Phase::Empty;

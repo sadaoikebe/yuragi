@@ -100,7 +100,7 @@ f=$(mktemp) && wget -qO "$f" https://github.com/sadaoikebe/yuragi/releases/lates
 
 Windows では、**Win+Space** で「ゆらぎ」を選びます。タスクバーの右下に、入力モードが出ます。
 macOS では、入力メニューで「ひらがな (Yuragi)」を選びます。メニューバーに「ゆ」が出ます。
-Ubuntu では、**Super+Space**（Windows キー＋スペース）で「ゆらぎ」を選びます。上端に入力モード（最初は直接入力の「Y」）が出ます。
+Ubuntu では、**Super+Space**（Windows キー＋スペース）で「ゆらぎ」を選びます。上端に入力モード（最初はかな入力の「ゆ」）が出ます。
 
 Windows の表示は次のとおりです。
 
