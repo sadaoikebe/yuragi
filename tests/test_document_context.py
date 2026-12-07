@@ -43,7 +43,7 @@ class Reviewer:
     def candidate_nll(self, context, candidates):
         return [0.0] * len(candidates)
 
-    def review(self, context, reading, draft, accepted, reachable):
+    def review(self, context, reading, draft, accepted, reachable, allow=()):
         self.calls.append((context, reading, draft))
         return None
 
@@ -253,7 +253,6 @@ class PipelineContextTest(ContextCase):
         prefetch = self.pipeline.spec
         # Retain the old prefetch while preparing identical input with a
         # verified position, to isolate the POS component of the cache key.
-        # A number leaves no left bunsetsu and is not a standalone commit.
         # The keys bypass the pipeline, which would cancel the prefetch.
         self.sess._cancel()
         direct = Keys(lambda msg: dispatch(self.sess, msg))
@@ -269,8 +268,7 @@ class PipelineContextTest(ContextCase):
         job = self.pipeline.job
         self.assertIsNot(job, prefetch)
         before, after = prefetch.request, job.request
-        self.assertEqual((before.lm_context, before.parts, before.prev, before.repeat),
-                         (after.lm_context, after.parts, after.prev, after.repeat))
+        self.assertEqual((before.lm_context, before.parts), (after.lm_context, after.parts))
         self.assertEqual((before.left_id, after.left_id), (BOS_ID, pos_ids().number))
 
     def test_deadline_keeps_the_display_and_candidate_order(self):

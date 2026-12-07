@@ -60,37 +60,38 @@ def candidate_note(candidate: Candidate) -> str:
     return ""
 
 
-@dataclass(frozen=True)
-class Bunsetsu:
-    reading: str
-    surface: str
-    last_word: Bunsetsu | None = None
-
-
 def word_piece(piece: Piece, lex: MozcLex) -> bool:
-    return not piece.learned and content(lex.base_pos(piece.lid))
+    """A content word on its own (not inside a learned span or pair)."""
+    return not piece.learned and not piece.literal and content(lex.base_pos(piece.lid))
 
 
 def learnable(c: Candidate) -> bool:
-    return bool(c.reading and c.kind not in ("literal", "number", "date", "alnum", "symbol")
+    """A clause a commit can learn: not a literal, a generated spelling or F8's half width."""
+    return bool(c.reading and c.kind not in ("literal", "number", "date", "alnum", "symbol",
+                                             "half", "raw")
                 and (c.word_cost is not None or c.kind == "kana"))
 
 
-def normal_bunsetsu(c: Candidate, lex: MozcLex) -> Bunsetsu | None:
-    """The interval and its last independent word for the next selection."""
-    if not learnable(c):
-        return None
-    last = next((Bunsetsu(p.reading, p.surface) for p in reversed(c.words)
-                 if p.learned or word_piece(p, lex)), None)
-    return Bunsetsu(c.reading, c.surface, last)
+def open_pieces(pieces) -> list[Piece]:
+    """A path with its learned arcs opened into their words (CONVERSION「効き方」).
 
-
-@dataclass(frozen=True)
-class ZenzEvidence:
-    left: str  # reviewed text to the left within this input
-    candidate: Candidate
-    reviewed_words: int
-    complete: bool
+    A word row's word is a dictionary word; the words of a span row stay one
+    clause, those of a pair row two clauses (split at its head). Each keeps
+    its row; the words carry their dictionary costs."""
+    out: list[Piece] = []
+    for p in pieces:
+        row = p.row
+        if row is None:
+            out.append(p)
+            continue
+        at = p.start
+        clause = row.kind != "word"
+        for k, (reading, surface, lid, rid, cost) in enumerate(row.words()):
+            out.append(Piece(surface, reading, lid, cost, at, at + len(reading), rid,
+                             learned=clause, row=row,
+                             lead=clause and (k == 0 or k == row.head)))
+            at += len(reading)
+    return out
 
 
 @dataclass(frozen=True)
@@ -110,9 +111,8 @@ class Segment:
     choices: CandidateStream | None = None
     context: tuple | None = None
     index: int = 0
-    zenz: ZenzEvidence | None = None
     order: CandidateOrder | None = None
-    # The dictionary/LM base and what was displayed after learning respectively.
+    # What the conversion gave (the candidates' head) and what was displayed first.
     source: Candidate | None = None
     shown: Candidate | None = None  # None for explicitly resized intervals
     raw: bool = False  # a resized interval still showing its reading
@@ -127,7 +127,7 @@ class Segment:
 
 
 def _joins(previous: Piece, current: Piece, lex: MozcLex | None) -> bool:
-    if previous.learned:
+    if previous.learned or current.learned:
         return False
     base = lex.base_pos if lex is not None else int
     names = mozc_dict.pos_names()
@@ -156,11 +156,14 @@ def from_words(words: tuple[Piece, ...], lex: MozcLex | None, score: int = 0) ->
 
 
 def segments_from(pieces: list[Piece], offset: int, lex: MozcLex | None = None) -> list[Segment]:
+    """Clauses of an opened path (open_pieces): a learned clause starts at its
+    lead and keeps its words; function words after it join it."""
     # A kana run has no literals: ImeSession._refresh() makes their segments.
     groups: list[list[Piece]] = []
     for piece in pieces:
         lid = piece.lid if lex is None else lex.base_pos(piece.lid)
-        if not groups or piece.learned or (content(lid) and not _joins(groups[-1][-1], piece, lex)):
+        if (not groups or piece.lead
+                or (not piece.learned and content(lid) and not _joins(groups[-1][-1], piece, lex))):
             groups.append([])
         groups[-1].append(piece)
     return [Segment(offset + g[0].start, offset + g[-1].end, from_words(tuple(g), lex))
@@ -223,7 +226,8 @@ def _paths(tokens: list[dict], lex: MozcLex, left: int, right: int,
                 yield Candidate(surface, reading, int(bound), lid,
                                 BOS_ID if rid == BOUNDARY_RID else rid, "dictionary",
                                 cost - lex.transition(BOS_ID if initial[0] == BOUNDARY_RID
-                                                      else initial[0], lid), words)
+                                                      else initial[0], lid),
+                                tuple(open_pieces(words)))
             continue
         for w in arcs[pos]:
             if not admits(w.sides, side):
@@ -241,8 +245,7 @@ def _paths(tokens: list[dict], lex: MozcLex, left: int, right: int,
                 if nc >= prefixes.get(key, inf):
                     continue
                 prefixes[key] = nc
-            path = words if kana else words + (Piece(
-                e.surface, e.reading, e.lid, e.cost, pos, w.end, w.rid, learned=w.learned),)
+            path = words if kana else words + (w.piece(),)
             heappush(heap, (bound, next(serial), nc, w.end, w.rid, out,
                             e.lid if pos == 0 else lid, ns, nr, path))
 
@@ -250,7 +253,7 @@ def _paths(tokens: list[dict], lex: MozcLex, left: int, right: int,
 def candidates(tokens: list[dict], lex: MozcLex, left: int, right: int,
                *, learning=None, now: datetime | None = None) -> Iterator[Candidate]:
     """Dictionary rows, then kana rows, then date rows (with now). learning (a
-    LearningView) adds the learned bunsetsu as paths, at their own cost."""
+    LearningView) adds the learned arcs, at their learned cost."""
     dictionary = []
     for c in dictionary_candidates(tokens, lex, left, right, learning=learning):
         dictionary.append(c)
@@ -311,41 +314,29 @@ def with_symbols(rows: Iterator[Candidate],
     yield from symbol_rows(found)
 
 
-def learned_row(row) -> Candidate:
-    """A learned confirmation (LearningView.head) as a row: a kana spelling of
-    its reading is a kana row, as when it was chosen."""
-    kind = "kana" if row.surface in (row.reading, katakana(row.reading)) else "dictionary"
-    return Candidate(row.surface, row.reading, 0, row.lid, row.rid, kind, row.cost)
-
-
-def without_heads(rows: Iterator[Candidate],
-                  heads: tuple[Candidate | None, Candidate | None]) -> Iterator[Candidate]:
-    learned, confirmed = heads
+def without_head(rows: Iterator[Candidate], head: Candidate | None) -> Iterator[Candidate]:
     for c in rows:
-        if learned is not None and c.surface == learned.surface:
-            continue
-        if confirmed is not None and c.surface == confirmed.surface and c.kind != "kana":
+        if head is not None and c.surface == head.surface and c.kind != "kana":
             continue  # The kana row is still how F6/F7 select this script.
         yield c
 
 
-def arranged_candidates(rows: Iterator[Candidate],
-                        heads: tuple[Candidate | None, Candidate | None],
+def arranged_candidates(rows: Iterator[Candidate], head: Candidate | None,
                         order: CandidateOrder | None, symbols, learning) -> Iterator[Candidate]:
-    """Keep the pre-LM symbol lookup and leave the tail of the list lazy."""
-    learned, _ = heads
-    anchor = learned
+    """The conversion's spelling (head), then the rows; keep the pre-LM symbol
+    lookup and leave the tail of the list lazy."""
+    anchor = head
     if anchor is None:
         anchor = next(rows, None)
         if anchor is not None:
             rows = chain((anchor,), rows)
-    rows = without_heads(rows, heads)
+    rows = without_head(rows, head)
     if order is not None:
         prefix = tuple(islice(rows, len(order.original)))
         if prefix == order.original:
             prefix = tuple(prefix[i] for i in order.permutation)
         rows = chain(prefix, rows)
-    fixed = (c for c in heads if c is not None)
+    fixed = (head,) if head is not None else ()
     yield from with_symbols(chain(fixed, rows), symbols, learning, anchor=anchor)
 
 

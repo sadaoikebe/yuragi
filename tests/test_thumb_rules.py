@@ -141,7 +141,8 @@ class AlternationTest(unittest.TestCase):
         keys = Keys(kana_session(lex))
         keys.chords("w", "w")
         self.assertEqual(keys.convert()["composition"], "絵蛾")
-        self.assertEqual(keys.tap(0x20)["candidates"], ["蛾絵", "絵蛾", "がえ", "ガエ", "えが", "エガ"])
+        # The conversion's spelling first; 蛾絵 costs the same.
+        self.assertEqual(keys.tap(0x20)["candidates"], ["絵蛾", "蛾絵", "がえ", "ガエ", "えが", "エガ"])
 
         keys = Keys(kana_session(lex))
         keys.chords("w", "w")

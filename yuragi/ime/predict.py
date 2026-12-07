@@ -100,7 +100,7 @@ def history_predictions(store, tokens: list[dict],
     rows = store.learned()
     if budget is not None:
         rows = budget.take(islice(rows, PREVIEW_HISTORY_ROWS))
-    return [Candidate(row.surface, row.reading, 0, row.lid, row.rid, "predict", row.cost)
+    return [Candidate(row.surface, row.reading, 0, row.lid, row.rid, "predict", row.own)
             for row in rows
             if any(len(row.reading) > len(r) and row.reading.startswith(r) for r in readings)]
 

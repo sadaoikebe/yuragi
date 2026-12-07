@@ -132,16 +132,15 @@ class TabGestureTest(Fixture):
             self.assertNotEqual(forgotten["candidates"][0], "公正")
             self.assertEqual(forgotten["composition"], forgotten["candidates"][0])
 
-    def test_no_prediction_keeps_the_original_clauses(self):
+    def test_tab_without_a_prediction_leaves_the_input_as_it_was(self):
         s = self.session()
         type_plain(s, "このてん")
-        original = s.segments
-        with patch("yuragi.ime.session.predict", return_value=[]) as predict:
+        before = dispatch(s, {"op": "timeout"})
+        with patch("yuragi.ime.session.predict", return_value=[]):  # nothing continues it
             reply = press(s, VK_TAB)
-
-        self.assertEqual([len(call.args[0]) for call in predict.call_args_list], [4, 2])
         self.assertFalse(reply["predicting"])
-        self.assertIs(s.segments, original)
+        self.assertEqual((reply["composition"], reply["segments"]),
+                         (before["composition"], before["segments"]))
 
 
 class AutomaticPredictionTest(Fixture):

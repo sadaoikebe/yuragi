@@ -745,13 +745,14 @@ class PartialCommitTest(unittest.TestCase):
     def test_learning_records_a_chosen_word_in_a_partially_committed_clause(self):
         k = self.typed("わたしはがっこうにいく", learning=True)
         k.convert()
-        k.ctrl_down()  # 私は, as shown: not learned, but the next clause's left
+        k.ctrl_down()  # 私は, as shown: not learned, and gone from the input
         k.convert()
         reply = k.press(ord("2"))
         chosen = reply["segments"][reply["focus"]]["surface"]
         k.ctrl_down()
-        self.assertEqual([(r["reading"], r["surface"], r["prev"]) for r in self.rows()],
-                         [("がっこう", chosen.removesuffix("に"), "私")])
+        # One word row; no pair, since the clause to its left is no longer in the input.
+        self.assertEqual([(r["kind"], r["reading"], r["surface"]) for r in self.rows()],
+                         [("word", "がっこう", chosen.removesuffix("に"))])
 
     def test_the_committed_head_keeps_the_press_direction(self):
         # い, then one press: w (turn 1) d (turn 2): left え・で or right が・な; る.
@@ -776,7 +777,7 @@ class PartialCommitTest(unittest.TestCase):
         reply = k.convert()
         self.assertEqual(reply["segments"][0]["reading"], "でる")
         model.reading_nll.assert_called_once_with("家", ["でる", "でぐ"])
-        model.review.assert_called_once_with("家", "でる", "出る", b"", ANY)
+        model.review.assert_called_once_with("家", "でる", "出る", b"", ANY, allow=())
 
     def test_lm_only_compares_readings_that_alternate_within_one_press(self):
         words = {

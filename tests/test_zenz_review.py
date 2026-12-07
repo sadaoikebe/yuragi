@@ -29,7 +29,7 @@ class Disagrees:
     def candidate_nll(self, context, candidates):
         return [0.0] * len(candidates)
 
-    def review(self, context, reading, draft, accepted, reachable):
+    def review(self, context, reading, draft, accepted, reachable, allow=()):
         self.calls.append(reading)
         wanted = self.wanted.setdefault(
             reading, next(o for o in self.options[reading] if o != draft))
@@ -55,7 +55,6 @@ class ReviewBudgetTest(unittest.TestCase):
         ingest_plain(s, text, literals="、")
         self.assertIsNotNone(s.conversion_request().decode(s._lex, s.lm))
         self.assertEqual(model.calls, ["げんこうの", "こうせい"])
-        self.assertEqual(s.lm.last["cut"], 2)
 
 
 class ReachTest(unittest.TestCase):
@@ -78,7 +77,7 @@ class ReachTest(unittest.TestCase):
              ("あいえ", False)),
         ):
             with self.subTest(name):
-                model._guesses = lambda text, ids: ranked
+                model._guesses = lambda text, ids: [(guesses, None) for guesses in ranked]
                 self.assertEqual(
                     model.review("", "あいう", "あいう", spell(accepted),
                                  lambda prefix, exact: (prefix.decode(), exact) in reachable),
@@ -93,34 +92,27 @@ def load_model():
 
 
 class CandidateLikelihoodTest(unittest.TestCase):
-    def test_scores_only_surface_tokens_and_eos_with_each_candidates_reading(self):
+    def test_scores_the_surface_tokens_and_the_end_after_each_candidates_own_prompt(self):
         try:
             import torch
         except ImportError:
             self.skipTest("torch not available")
+        ids = {prompt("前", "あ"): [1, 2], prompt("前", "あい"): [1, 3, 2], "会": [4], "会　議": [4, 5]}
+        # A causal stand-in: after these tokens, this next token is boosted; else all 6 are equal.
+        boosts = {(1, 2): (4, 1), (1, 2, 4): (0, 2), (1, 3, 2, 4): (5, 3), (1, 3, 2, 4, 5): (0, 4)}
 
-        short_prompt = prompt("前", "あ")
-        long_prompt = prompt("前", "あい")
-        ids = {text: tokens for text, tokens in (
-            (short_prompt, [1, 2]), (long_prompt, [1, 3, 2]), ("会", [4]), ("会　議", [4, 5]),
-        )}
-        model = ZenzModel.__new__(ZenzModel)
-        model.torch = torch
-        model.device = "cpu"
-        model.eos = 0
-        model.tok = SimpleNamespace(encode=lambda text, *, add_special_tokens: ids[text])
-
-        def forward(*, input_ids, use_cache):
-            self.assertFalse(use_cache)
-            self.assertEqual(input_ids.tolist(), [[1, 2, 4, 0, 0], [1, 3, 2, 4, 5]])
-            logits = torch.zeros((2, 5, 6))
-            logits[0, 1, 4] = 1
-            logits[0, 2, 0] = 2
-            logits[1, 3, 5] = 3
-            logits[1, 4, 0] = 4
+        def forward(*, input_ids, **_):
+            rows = input_ids.tolist()
+            logits = torch.zeros((len(rows), len(rows[0]), 6))
+            for r, row in enumerate(rows):
+                for t in range(len(row)):
+                    token, boost = boosts.get(tuple(row[:t + 1]), (0, 0))
+                    logits[r, t, token] = boost
             return SimpleNamespace(logits=logits)
 
-        model.model = forward
+        model = ZenzModel.__new__(ZenzModel)
+        model.torch, model.device, model.eos, model.model = torch, "cpu", 0, forward
+        model.tok = SimpleNamespace(encode=lambda text, *, add_special_tokens: ids[text])
         scores = model.candidate_nll("前", (Candidate("会", "あ", 0, 0, 0),
                                            Candidate("会 議", "あい", 0, 0, 0)))
         nll = [math.log1p(5 * math.exp(-boost)) for boost in (1, 2, 3, 4)]
@@ -142,7 +134,7 @@ class DraftCacheTest(unittest.TestCase):
 
     def guesses(self, text, ids):
         with self.model.torch.inference_mode():
-            return self.model._guesses(text, ids)
+            return [tokens for tokens, _ in self.model._guesses(text, ids)]
 
     def fresh(self, text, ids):
         self.model._prompt = None

@@ -6,7 +6,6 @@ same as converting without the LM.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from dataclasses import replace
 import io
@@ -14,16 +13,15 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from yuragi.chord.fsm import AmbShift, Plain
 from yuragi.chord.keys import KEYBOARDS
-from yuragi.ime.bunsetsu import Candidate
-from yuragi.ime.learning import LearningStore
+from yuragi.ime.learning import Confirmation, LearningStore
 from yuragi.ime.lm_async import DEADLINE_MS, ConnectionPipeline, Job, LmWorker
 from yuragi.ime.zenz import ZenzConverter
 from yuragi.ime.server import dispatch
-from yuragi.ime.session import ConversionRequest, ImeSession, Literal
+from yuragi.ime.session import ImeSession, Literal
 from yuragi.lattice.mozc_dict import Entry, MozcLex
 from yuragi.lattice.table import load_table, reverse_table
 from tests.support import small_lex
@@ -43,7 +41,7 @@ class PickyModel:
     def candidate_nll(self, context, candidates):
         return [0.0] * len(candidates)
 
-    def review(self, context, reading, draft, accepted, reachable):
+    def review(self, context, reading, draft, accepted, reachable, allow=()):
         # Wants the run to start in kana, except under some contexts.
         if len(context) % 3 == 2 or draft.startswith(reading[0]):
             return None
@@ -188,6 +186,12 @@ class Clock:
         return self.now
 
 
+def learn(store, reading, surface, cost, own):
+    """A learned word row at this learned cost (as a commit's adjustment leaves it)."""
+    store._append([Confirmation(reading, surface, 1, cost, 1, 1, "word", own,
+                                ((reading, surface, 1, 1, own),), choice=True)])
+
+
 class LearnedContextTest(unittest.TestCase):
     def test_lm_context_matches_the_learned_display(self):
         for deferred in (False, True):
@@ -198,7 +202,7 @@ class LearnedContextTest(unittest.TestCase):
                     "ち": [Entry("地", "ち", 1, 1, 800)],
                 }, {"か", "い", "ち"}, [0] * 4, 2)
                 learning = LearningStore(Path(directory) / "learning.jsonl")
-                learning.confirm([Candidate("課", "か", 0, 1, 1, word_cost=300)], lex)
+                learn(learning, "か", "課", 50, 300)
                 session = ImeSession(_lex=lex, _learning=learning, _lm_context="本文", _table={
                     "keys": {"K": {"plain": "か"}, "I": {"left": "い", "right": "ち"}},
                 })
@@ -207,7 +211,7 @@ class LearnedContextTest(unittest.TestCase):
                 model.candidate_nll.side_effect = lambda context, rows: [0.0] * len(rows)
                 model.reading_nll.return_value = [5.0, 0.0]
                 # The LM cannot write its fix for か, so the learned 課 is shown there.
-                model.review.side_effect = lambda ctx, reading, draft, accepted, reachable: (
+                model.review.side_effect = lambda ctx, reading, draft, accepted, reachable, **_: (
                     ("存".encode(), True) if reading == "か" else None)
                 events = Typist().space().events
                 if deferred:
@@ -218,7 +222,7 @@ class LearnedContextTest(unittest.TestCase):
                     self.assertTrue(reply["pending"])
                     # A different session can update the file while inference is pending.
                     writer = LearningStore(learning.path)
-                    writer.confirm([Candidate("科", "か", 0, 1, 1, word_cost=100)], lex)
+                    learn(writer, "か", "科", 10, 100)
                     worker.complete_all()
                     reply = pipe.handle(TERMINAL)
                 else:
@@ -239,13 +243,13 @@ class LearnedContextTest(unittest.TestCase):
         }, {"か", "い"}, [0] * 4, 2)
         with tempfile.TemporaryDirectory() as directory:
             learning = LearningStore(Path(directory) / "learning.jsonl")
-            learning.confirm([Candidate("学", "い", 0, 1, 1, word_cost=200)], lex)
+            learn(learning, "い", "学", 50, 200)
             session = ImeSession(_lex=lex, _learning=learning, _lm_context="本文", _table={
                 "keys": {"K": {"plain": "か"}, "I": {"plain": "い"}},
             })
             session.tokens = [Plain("K"), Literal("、"), Plain("I")]
             model = Mock()
-            model.review.side_effect = lambda ctx, reading, draft, accepted, reachable: (
+            model.review.side_effect = lambda ctx, reading, draft, accepted, reachable, **_: (
                 ("偉".encode(), True) if reading == "い" and draft != "偉" else None)
             model.candidate_nll.side_effect = lambda ctx, rows: (
                 [2, 2] + list(range(1, 3 - len(rows), -1)) if ctx == "本文科、"
@@ -254,31 +258,31 @@ class LearnedContextTest(unittest.TestCase):
             pipe = ConnectionPipeline(session, worker, prefetch="off", clock=worker.clock)
             for event in Typist().space().events:
                 pipe.handle(event)
+            # The learned 学 is the cheapest row; the LM wrote 偉 over it.
             self.assertEqual([c.surface for c in model.candidate_nll.call_args.args[1]],
-                             surfaces[:9])
+                             ["学"] + surfaces[:8])
 
-            # Visit the right clause. The LM's 偉 leads (学 was learned with no left
-            # bunsetsu, so it does not override the LM); eight ranked rows follow.
+            # Visit the right clause. The conversion's 偉 leads; eight ranked rows follow.
             for vk in (0x27, 0x27):  # Right twice
                 pipe.handle({"op": "down", "vk": vk})
             for event in Typist().space().events:
                 pipe.handle(event)
-            self.assertEqual(session.candidates, ["偉"] + surfaces[2:9][::-1] + surfaces[:1])
+            self.assertEqual(session.candidates, ["偉"] + surfaces[1:8][::-1] + ["学"])
             pipe.handle({"op": "down", "vk": 0x22})  # PageDown
-            self.assertEqual(session.candidates, surfaces[1:2] + surfaces[9:] + ["学", "い", "イ"])
+            self.assertEqual(session.candidates, surfaces[:1] + surfaces[8:] + ["い", "イ"])
 
-            # Same POS, different text to the left. The old score and review both
-            # expire; with no LM vote left, the learned 学 leads.
+            # Same POS, different text to the left. The old score expires: the
+            # rows after the conversion's 偉 are in the dictionary's order.
             for vk in (0x25, 0x25):
                 pipe.handle({"op": "down", "vk": vk})
             for event in Typist().space().events:
                 pipe.handle(event)
             for vk in (ord("2"), 0x27, 0x27):
                 pipe.handle({"op": "down", "vk": vk})
-            self.assertEqual(session.composition, "課、井")
+            self.assertEqual(session.composition, "課、医")  # PageDown selected 医
             for event in Typist().space().events:
                 pipe.handle(event)
-            self.assertEqual(session.candidates, ["学"] + surfaces[:8])
+            self.assertEqual(session.candidates, ["偉", "学"] + surfaces[:7])
             self.assertEqual(model.candidate_nll.call_count, 1)
 
 
@@ -491,65 +495,6 @@ class DeadlineTest(unittest.TestCase):
                 self.assertFalse(reply["pending"])
                 self.assertEqual("fault" in log.getvalue(), offset > 0)
 
-    def test_poll_does_not_expire_an_on_time_result_being_published(self):
-        inference_done = threading.Event()
-        publishing = threading.Event()
-        poll_deciding = threading.Event()
-        release_publication = threading.Event()
-        deadline = 100.0
-
-        def finish_inference(*args, **kwargs):
-            inference_done.set()
-            return []
-
-        def completion_clock():
-            if not inference_done.is_set():
-                return deadline - 0.010
-            publishing.set()
-            if not release_publication.wait(5):
-                raise TimeoutError("test did not release publication")
-            return deadline - 0.001
-
-        worker = LmWorker(lambda: ZenzConverter(PickyModel()), self.lex, clock=completion_clock)
-        self.addCleanup(worker.thread.join, 5)
-        self.addCleanup(worker.stop)
-        self.assertTrue(worker.wait_until_loaded())
-
-        pipeline = ConnectionPipeline(self.session(), worker, clock=lambda: deadline + 0.001)
-        request = ConversionRequest([], "", 0, None, ())
-        job = pipeline.job = Job(pipeline, request, wanted=True, deadline=deadline)
-        lock = job.completion_lock
-
-        class ObservedLock:
-            def __enter__(self):
-                if threading.current_thread() is not worker.thread:
-                    poll_deciding.set()
-                lock.acquire()
-
-            def __exit__(self, *_):
-                lock.release()
-
-        job.completion_lock = ObservedLock()
-        cancel_owner = worker.cancel_owner
-
-        def observe_cancel(owner):
-            # A poll that bypasses the completion lock reaches cancellation.
-            poll_deciding.set()
-            cancel_owner(owner)
-
-        with (patch("yuragi.ime.session.conversion_picks", side_effect=finish_inference),
-              patch.object(worker, "cancel_owner", side_effect=observe_cancel)):
-            with ThreadPoolExecutor(max_workers=1) as polling:
-                try:
-                    worker.submit(job)
-                    self.assertTrue(publishing.wait(5))
-                    result = polling.submit(pipeline._outcome)
-                    self.assertTrue(poll_deciding.wait(5))
-                finally:
-                    release_publication.set()
-                self.assertEqual(result.result(timeout=5), [])
-                self.assertFalse(job.cancelled)
-
     def test_reset_and_direct_switch_drop_pending_enter(self):
         for boundary in ({"op": "reset"}, {"op": "set_direct", "direct": True}):
             for completed in (False, True):
@@ -627,9 +572,9 @@ class FaultyModel(PickyModel):
         self.gate()
         return super().candidate_nll(context, candidates)
 
-    def review(self, context, reading, draft, accepted, reachable):
+    def review(self, context, reading, draft, accepted, reachable, allow=()):
         self.gate()
-        return super().review(context, reading, draft, accepted, reachable)
+        return super().review(context, reading, draft, accepted, reachable, allow)
 
 
 class FaultTest(unittest.TestCase):

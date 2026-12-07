@@ -39,24 +39,6 @@ class JisKeyboardTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Chord.parse("NoSuchKey")
 
-    def test_shift_faces(self):
-        expect = {0x31: "！", 0x32: "”", 0x37: "’", 0x30: "", VK_YEN: "｜", VK_BACKSLASH: "＿",
-                  VK_AT: "｀", VK_SEMI: "＋", VK_COLON: "＊", VK_RBRACKET: "｝", VK_CARET: "～"}
-        for vk, face in expect.items():
-            self.assertEqual(JIS.literal_character(vk, True), face, hex(vk))
-        self.assertEqual(JIS.literal_character(ord("Q"), True), "Q")
-
-    def test_alnum_faces(self):
-        half = {VK_YEN: ("\\", "|"), VK_BACKSLASH: ("\\", "_"), VK_AT: ("@", "`"), VK_COLON: (":", "*"),
-                VK_RBRACKET: ("]", "}"), VK_SEMI: (";", "+"), 0x30: ("0", ""), 0x32: ("2", '"')}
-        for vk, (plain, shifted) in half.items():
-            self.assertEqual((JIS.alnum_character(vk, False), JIS.alnum_character(vk, True)),
-                             (plain, shifted), hex(vk))
-        self.assertEqual(JIS.alnum_character(VK_YEN, False, full=True), "￥")
-        self.assertEqual(JIS.alnum_character(VK_BACKSLASH, False, full=True), "＼")
-        self.assertEqual(JIS.alnum_character(VK_YEN, True, full=True), "｜")
-        self.assertEqual(JIS.alnum_character(0x30, True, full=True), "")
-
 class JisTypingTest(unittest.TestCase):
     def tap_all(self, k, *vks, mods=None):
         for vk in vks:
@@ -95,9 +77,10 @@ class JisTypingTest(unittest.TestCase):
 
     def test_shift_symbols_and_letters(self):
         k = jis_keys()
-        for vk in (VK_COLON, VK_BACKSLASH, VK_YEN, 0x32, ord("A")):
+        for vk in (VK_COLON, VK_BACKSLASH, VK_YEN, 0x32, 0x31, 0x37, VK_AT, VK_SEMI, VK_RBRACKET,
+                   VK_CARET, ord("A")):
             k.tap(vk, ["shift"])
-        self.assertEqual(self.text(k), "＊＿｜”A")
+        self.assertEqual(self.text(k), "＊＿｜”！’｀＋｝～A")
 
     def test_full_width_alnum_keeps_the_yen_key(self):
         k = jis_keys()
@@ -134,8 +117,10 @@ class JisTypingTest(unittest.TestCase):
     def test_alnum_continuation_after_a_shifted_letter(self):
         k = jis_keys()
         k.tap(ord("A"), ["shift"])
-        self.tap_all(k, VK_YEN, VK_COLON, VK_RBRACKET, VK_AT)
-        self.assertEqual(self.text(k), "A\\:]@")
+        self.tap_all(k, VK_YEN, VK_COLON, VK_RBRACKET, VK_AT, VK_BACKSLASH, VK_SEMI, 0x30, 0x32)
+        for vk in (VK_YEN, VK_BACKSLASH, VK_AT, VK_COLON, VK_RBRACKET, VK_SEMI, 0x32, 0x30):
+            k.tap(vk, ["shift"])  # Shift+0 has no face
+        self.assertEqual(self.text(k), "A\\:]@\\;02|_`*}+\"")
 
     def test_width_cycle_keeps_the_yen_key(self):
         # The ¥ key types ￥ in kana and \ in 英数; either way the other width is its own face.

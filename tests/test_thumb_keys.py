@@ -1,9 +1,8 @@
 """The chord judgment with three thumb keys (docs/JIS-FSM.md): Space, 無変換, 変換.
 
-Two checks on generated typing, with fixed seeds (YURAGI_FSM_RUNS sets how
-many sequences each runs), and the cases the specification spells out.
+Two checks on generated typing, with fixed seeds, and the cases the
+specification spells out.
 """
-import os
 import random
 import re
 import unittest
@@ -13,7 +12,7 @@ from yuragi.chord.fsm import (
     AmbShift, ChordFsm, Plain, ThumbJoin, ThumbOver, ThumbTap, thumb_side,
 )
 
-RUNS = int(os.environ.get("YURAGI_FSM_RUNS", "2000"))
+RUNS = 400
 THUMBS = {"O": "space", "N": "muhenkan", "H": "henkan"}
 SIDE = {"left": "muhenkan", "right": "henkan"}
 

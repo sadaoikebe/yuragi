@@ -33,6 +33,12 @@ class Word:
     literal: bool = False
     learned: bool = False
     sides: Sides = FREE
+    row: object = None  # the learned row (learning.Confirmation) of a learned arc
+
+    def piece(self) -> Piece:
+        e = self.entry
+        return Piece(e.surface, e.reading, e.lid, e.cost, self.start, self.end, e.rid,
+                     self.literal, self.learned, self.row)
 
     @property
     def rid(self) -> int:
@@ -77,8 +83,8 @@ def spans_from(tokens: list[dict], i: int, lex: MozcLex, learning, plan: Plan) -
             out.append(Word(i, i + 1, Entry(kana, kana, unknown, unknown, UNK_COST), True,
                             sides=sides))
     if learning is not None:
-        out.extend(Word(i, end, e, learned=True, sides=plan.read(i, end, e.reading))
-                   for end, e in learning.spans(tokens, i, lex, plan))
+        out.extend(Word(i, end, e, learned=True, sides=plan.read(i, end, e.reading), row=row)
+                   for end, e, row in learning.spans(tokens, i, lex, plan))
     return out
 
 
@@ -99,8 +105,8 @@ def decode_tokens(tokens: list[dict], lex: MozcLex, *, learning=None,
                   left_id: int = BOS_ID) -> DecodeResult:
     """Decode 1-best using RID pruning for accuracy without rescoring.
 
-    learning (a LearningView) adds the learned bunsetsu as arcs, at their own
-    cost. left_id is the POS to the left of the run (BOS_ID: a sentence/literal
+    learning (a LearningView) adds the learned rows as arcs, at their learned
+    cost (CONVERSION「学習」). left_id is the POS to the left of the run (BOS_ID: a sentence/literal
     boundary).
     """
     n = len(tokens)
@@ -174,12 +180,8 @@ def decode_tokens(tokens: list[dict], lex: MozcLex, *, learning=None,
 
     reading = "".join(w.entry.reading for w in path)
     surface = "".join(w.entry.surface for w in path)
-    pieces = [
-        Piece(w.entry.surface, w.entry.reading, w.entry.lid, w.entry.cost,
-              w.start, w.end, w.entry.rid, w.literal, w.learned)
-        for w in path
-    ]
-    return DecodeResult(reading=reading, surface=surface, score=best_score, pieces=pieces)
+    return DecodeResult(reading=reading, surface=surface, score=best_score,
+                        pieces=[w.piece() for w in path])
 
 
 @dataclass(slots=True)
@@ -235,10 +237,9 @@ def decode_prefix(tokens: list[dict], lex: MozcLex, prefix: bytes, *, exact: boo
         path.append(st.word)
         st = st.prev
     path.reverse()
-    pieces = [Piece(w.entry.surface, w.entry.reading, w.entry.lid, w.entry.cost,
-                    w.start, w.end, w.entry.rid, w.literal, w.learned) for w in path]
     return DecodeResult("".join(w.entry.reading for w in path),
-                        "".join(w.entry.surface for w in path), score, pieces)
+                        "".join(w.entry.surface for w in path), score,
+                        [w.piece() for w in path])
 
 
 def _prune_prefix(sts: list[_PrefixSt]) -> list[_PrefixSt]:
@@ -263,14 +264,15 @@ def nbest_tokens(
     *,
     left_id: int = BOS_ID,
     distinct: Literal["surface", "reading"] = "surface",
+    learning=None,
 ) -> tuple[list[DecodeResult], dict]:
     """Return the cheapest k distinct surfaces (or readings), in nondecreasing cost order.
 
     Exact forward Viterbi supplies the potential for backward A*. All eligible
     word arcs and RID states survive that pass; there is no beam, score window
     or pop cap.
-    As before, unknown/high-cost (>= UNK_COST) pieces are ineligible and
-    learning is not consulted. Literal arcs reset both sides to BOS/EOS.
+    Unknown/high-cost (>= UNK_COST) pieces are ineligible. learning (a
+    LearningView) adds the learned arcs; the evaluation passes none. Literal arcs reset both sides to BOS/EOS.
     Each surface (reading) retains its cheapest path; ties are
     deterministic but have no linguistic preference.
     Chords of one press alternate: forward states are (RID, open-press
@@ -308,7 +310,7 @@ def nbest_tokens(
         if not forward[i]:
             continue
         present = list(dict.fromkeys(side for _, side in forward[i]))
-        for w in spans_from(tokens, i, lex, None, plan):
+        for w in spans_from(tokens, i, lex, learning, plan):
             if w.unknown or w.entry.cost >= UNK_COST:
                 continue  # Apply the existing output policy before searching.
             lid = BOUNDARY_RID if w.literal else w.entry.lid
@@ -353,9 +355,7 @@ def nbest_tokens(
             pieces = []
             while path is not None:
                 w, path = path
-                e = w.entry
-                pieces.append(Piece(e.surface, e.reading, e.lid, e.cost,
-                                    w.start, w.end, e.rid, w.literal, w.learned))
+                pieces.append(w.piece())
             out.append(DecodeResult("".join(p.reading for p in pieces),
                                     "".join(p.surface for p in pieces), bound, pieces))
             continue

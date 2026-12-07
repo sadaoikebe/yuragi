@@ -101,7 +101,8 @@ class SymbolConversionTest(unittest.TestCase):
         s._select(0)
         self.assertEqual(s.segments[s.focus].selected.surface, "「」")
         dispatch(s, {"op": "down", "vk": VK_DELETE, "mods": ["ctrl"]})
-        self.assertEqual(s.segments[s.focus].selected, rows[1])  # the newly ranked first
+        selected = s.segments[s.focus].selected  # the newly ranked first
+        self.assertEqual((selected.surface, selected.kind), (rows[1].surface, rows[1].kind))
         self.assertFalse(LearningStore(self.path).has_pair("かっこ", "「」"))
         rows = self.rows(self.session("かっこ", learning=True), 200)
         self.assertEqual(rows[SYMBOL_OFFSET].surface, self.symbols["かっこ"][0])

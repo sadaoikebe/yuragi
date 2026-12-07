@@ -294,7 +294,7 @@ class RequestBarrierTest(EngineCase):
 class SlowModel:
     """Writes 卯 over the Viterbi 宇; each review sleeps (a slow model)."""
 
-    def __init__(self, sleep=0.1):
+    def __init__(self, sleep=0.03):
         self.sleep = sleep
 
     def reading_nll(self, context, readings):
@@ -303,7 +303,7 @@ class SlowModel:
     def candidate_nll(self, context, candidates):
         return [0.0] * len(candidates)
 
-    def review(self, context, reading, draft, accepted, reachable):
+    def review(self, context, reading, draft, accepted, reachable, allow=()):
         time.sleep(self.sleep)
         return None if draft.startswith("卯") else ("卯".encode(), False)
 

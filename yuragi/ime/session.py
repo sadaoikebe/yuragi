@@ -28,12 +28,12 @@ from yuragi.lattice.expand import is_literal_face
 from yuragi.lattice.mozc_dict import MozcLex, left_id_after, load_lex
 from yuragi.lattice.table import load_table
 from yuragi.text import katakana, to_full_width, to_half_width
-from .bunsetsu import (BOS_ID, PAGE_SIZE, Bunsetsu, Candidate, CandidateOrder, CandidateStream,
-                       Segment, arranged_candidates, candidate_note, candidates, dictionary_candidates,
-                       normal_bunsetsu, without_heads, word_piece)
+from .bunsetsu import (BOS_ID, PAGE_SIZE, Candidate, CandidateOrder, CandidateStream,
+                       Segment, arranged_candidates, candidate_note, candidates, content,
+                       dictionary_candidates, without_head)
 from .commands import CONVERTED, KANA, Command
 from .keymap import Keymap, default_keymap
-from .learning import LearningStore, LearningView
+from .learning import LearningStore, LearningView, Measure, Run
 from .zenz import CONTEXT_CHARS, KanaRun, ZenzConverter, conversion_picks, prompt
 from .numbers import is_digit, number_spellings
 from .personal import PersonalLexicon
@@ -59,8 +59,8 @@ class Literal:
             raise ValueError("invalid literal input unit")
 
 
-_HALF_KATAKANA: dict[str, str] = {}
-for _code in range(0xFF66, 0xFF9E):
+_HALF_KATAKANA: dict[str, str] = {"゛": "ﾞ", "゜": "ﾟ"}
+for _code in range(0xFF61, 0xFF9E):  # ｡｢｣､･ and the kana
     _half = chr(_code)
     _HALF_KATAKANA.setdefault(unicodedata.normalize("NFKC", _half), _half)
     for _mark in ("\uff9e", "\uff9f"):
@@ -75,6 +75,28 @@ KANA_SCRIPTS = ("hiragana", "katakana", "half_katakana")
 def half_katakana(hiragana: str) -> str:
     """F8: ひらがな → ﾊﾝｶｸｶﾀｶﾅ (a kana with no half-width form stays full-width)."""
     return "".join(_HALF_KATAKANA.get(c, c) for c in katakana(hiragana))
+
+
+def is_kana(c: str) -> bool:
+    """A kana letter, small ones included (not ー or ・)."""
+    return "ぁ" <= c <= "ゖ" or "ァ" <= c <= "ヺ"
+
+
+def to_half(text: str, kana: int | None = None) -> str:
+    """F8 (CONVERSION「半角への変換」): kana to half-width katakana, and full-width
+    alphanumerics and symbols to half width, up to just before the kana after
+    the first `kana` of them (None: all); the rest stays as it is."""
+    end = len(text)
+    if kana is not None:
+        seen = 0
+        for i, c in enumerate(text):
+            if is_kana(c):
+                if seen == kana:
+                    end = i
+                    break
+                seen += 1
+    head = "".join(_HALF_KATAKANA.get(c, c) for c in katakana(to_half_width(text[:end])))
+    return head + text[end:]
 
 
 def kana_script(reading: str, script: str) -> str:
@@ -154,8 +176,6 @@ class ConversionRequest:
     left_id: int
     learning: LearningView | None
     key: tuple
-    prev: Bunsetsu | None = None
-    repeat: bool = False
     personal_revision: int | None = None
 
     def decode(self, lex: MozcLex, converter: ZenzConverter | None = None,
@@ -164,7 +184,7 @@ class ConversionRequest:
                  if converter is not None else None)
         picks = conversion_picks(
             self.parts, lex, self.learning, self.lm_context, converter, cancelled=cancelled,
-            left_id=self.left_id, prev=self.prev, repeat=self.repeat, until=until)
+            left_id=self.left_id, until=until)
         if converter is None or not picks:
             return picks
         if converter.rank_candidates and not cancelled() and time.perf_counter() < until:
@@ -177,7 +197,6 @@ class ConversionRequest:
             [{"kind": "literal", "text": part}] if isinstance(part, str) else part)]
         segments = display_segments(self.parts, picks)
         left_text = self.lm_context
-        repeat = self.repeat and len(segments) == 1
         for index, segment in enumerate(segments):
             context = left_text
             left_text += segment.selected.surface
@@ -186,11 +205,9 @@ class ConversionRequest:
             if cancelled() or time.perf_counter() >= until:
                 break
             pins, left, right = candidate_inputs(lattice, segments, index, self.left_id, lex)
-            prev = previous_bunsetsu(segments, index, self.prev, lex)
-            heads = candidate_heads(segment, lex, self.learning, prev, repeat)
             tokens = restrict(lattice, segment.start, segment.end, pins)
             dictionary = dictionary_candidates(tokens, lex, left, right, learning=self.learning)
-            rows = tuple(islice(without_heads(dictionary, heads), PAGE_SIZE))
+            rows = tuple(islice(without_head(dictionary, candidate_head(segment)), PAGE_SIZE))
             if cancelled() or time.perf_counter() >= until:
                 break
             if len(rows) < 2:
@@ -208,7 +225,7 @@ class ConversionRequest:
             permutation = tuple(sorted(range(len(rows)), key=scores.__getitem__))
             if permutation != tuple(range(len(rows))):
                 scope = candidate_context(segment, pins, left, right, self.learning,
-                                          self.personal_revision, prev, repeat)
+                                          self.personal_revision)
                 segment.order = CandidateOrder(
                     (scope, prompt(context, segment.selected.reading)), rows, permutation)
 
@@ -282,41 +299,26 @@ def press_pins(lattice: list[dict], start: int, end: int,
     return pins
 
 
-def previous_bunsetsu(segments: list[Segment], index: int, prev: Bunsetsu | None, lex: MozcLex):
-    return normal_bunsetsu(segments[index - 1].selected, lex) if index > 0 else prev
-
-
-def candidate_base(segment: Segment) -> Candidate:
+def candidate_head(segment: Segment) -> Candidate | None:
+    """The first row of a clause's candidates: what the conversion gave it
+    (CONVERSION「並び」), while the clause keeps that reading."""
     source = segment.source
-    return source if source is not None and source.reading == segment.selected.reading else segment.selected
-
-
-def candidate_heads(segment: Segment, lex: MozcLex, learning: LearningView | None,
-                    prev: Bunsetsu | None, repeat: bool) -> tuple[Candidate | None, Candidate | None]:
-    evidence = segment.zenz
-    confirmed = evidence.candidate if evidence is not None and evidence.complete else None
-    learned = (learning.preferred(candidate_base(segment), lex, prev, repeat=repeat, evidence=evidence)
-               if learning is not None else None)
-    if learned is not None and confirmed is not None and learned.surface == confirmed.surface:
-        confirmed = None
-    return learned, confirmed
+    if source is not None and source.reading == segment.selected.reading:
+        return source
+    return None
 
 
 def candidate_context(segment: Segment, pins: dict, left: int, right: int,
-                      learning: LearningView | None, personal_revision: int | None,
-                      prev: Bunsetsu | None, repeat: bool) -> tuple:
+                      learning: LearningView | None, personal_revision: int | None) -> tuple:
     return (segment.start, segment.end, left, right, pins,
             learning.revision if learning is not None else None, personal_revision,
-            candidate_base(segment) if learning is not None else segment.selected.reading,
-            prev, repeat, segment.zenz)
+            candidate_head(segment), segment.selected.reading)
 
 
 @dataclass
 class CommitContext:
     tail: str
     right_id: int
-    bunsetsu: Bunsetsu | None
-    standalone: bool
     seq: int | None = None  # assigned when the reply carrying the commit is built
 
 
@@ -362,8 +364,8 @@ class ImeSession:
     _learning: LearningStore | None = None
     _learning_view: LearningView | None = None
     _display_key: tuple | None = None
-    _left_bunsetsu: Bunsetsu | None = None
-    _repeat: bool = False  # the preceding commit was one independent bunsetsu
+    # LM work after commits (CONVERSION「LM の余裕」): the engine's worker takes it.
+    allow_work: list[Measure] = field(default_factory=list)
     _partial: bool = False  # this input is the remainder of a partial commit
     # The LM (zenz), off unless a converter is given (server --lm-rescore).
     lm: ZenzConverter | None = None
@@ -409,6 +411,9 @@ class ImeSession:
     input_mode: str = "hiragana"
     _input_script: str | None = None  # current unconverted run styled with NonConvert
     _alnum_held: bool = False  # alnum_mode: 英数の続き until the input ends
+    # F8 pressed again (_to_half): the target and how many of its kana the last press took.
+    _half: tuple[tuple, int] | None = None
+    _half_last: tuple[tuple, int] | None = None
     max_tokens: int | None = None
 
     @property
@@ -457,8 +462,6 @@ class ImeSession:
         self._committed_context = self._lm_context = ""
         self._left_id = BOS_ID
         self._last_commit = None
-        self._left_bunsetsu = None
-        self._repeat = False
 
     @property
     def _idle(self) -> bool:
@@ -487,16 +490,12 @@ class ImeSession:
                         (text.endswith(last.tail) or last.tail.endswith(text))):
                     self._lm_context = self._committed_context if text is None else text
                     self._left_id = last.right_id
-                    self._left_bunsetsu = last.bunsetsu
-                    self._repeat = last.standalone
                     return
             disconnected = True
         if disconnected or text == "":
             self._clear_context()
         self._lm_context = self._committed_context if text is None else text
         self._left_id = BOS_ID
-        self._left_bunsetsu = None
-        self._repeat = False
 
     def bind_commit(self, seq: int | None) -> None:
         if self._last_commit is not None:
@@ -575,6 +574,8 @@ class ImeSession:
             return self._then(self.flush_timeout(now_ms),
                               lambda: self._ingest(self.fsm.on_up(kind, key, now_ms)))
 
+        # Another key between two F8 presses starts F8 over (_to_half).
+        self._half_last, self._half = self._half, None
         chord = self.keyboard.chord(vk, modifier_bits(mods, self._modifiers))
         if chord.typing:
             return self._after(self.flush_timeout(now_ms),
@@ -731,14 +732,11 @@ class ImeSession:
 
     def _conversion_input(self, parts: list) -> ConversionRequest:
         learning = self._learning.snapshot() if self._learning is not None else None
-        prev = self._left_bunsetsu
-        repeat = self._repeat and not self._partial
         personal_revision = self.personal.revision if self.personal is not None else None
         key = (repr(parts), self._lm_context, self._left_id,
-               learning.revision if learning is not None else None,
-               personal_revision, prev, repeat)
+               learning.revision if learning is not None else None, personal_revision)
         return ConversionRequest(parts, self._lm_context, self._left_id, learning, key,
-                                 prev, repeat, personal_revision)
+                                 personal_revision)
 
     def _show_conversion(self, request: ConversionRequest, *, picks: list[KanaRun] | None = None,
                          converter: ZenzConverter | None = None) -> None:
@@ -1023,7 +1021,8 @@ class ImeSession:
         self._input_script = None
 
     def _to_script(self, script: str) -> None:
-        """F6-F10: give the focused clause one fixed spelling (MS-IME's gestures).
+        """F6, F7, F9, F10: give the focused clause one fixed spelling (MS-IME's
+        gestures). F8 is _to_half.
 
         F6 hiragana, F7 katakana: the kana rows that close out every clause's
         candidate stream, one hiragana/katakana pair per reading the typed
@@ -1034,7 +1033,6 @@ class ImeSession:
         ambiguous, and the decoder's reading need not be the one meant
         (クアンバ: あ/じ and ば/み share keys, so F7 goes
         クジンバ → クジンミ → クアンミ → クアンバ).
-        F8 half-width katakana of the selected kana reading (else the first).
         F9/F10 the typed keys as full-/half-width alphanumerics (the kana-input
         convention: what the keys would have typed with the IME off); pressed
         again they cycle lower → UPPER → Capitalized. Not learned.
@@ -1067,8 +1065,58 @@ class ImeSession:
                 self._set_selection(index, replace(segment.selected, surface=surface))
         self.focus = focus
 
+    def _to_half(self) -> None:
+        """F8, Ctrl+O: to half width, as MS-IME (CONVERSION「半角への変換」).
+
+        The target is the whole input before a conversion (one clause after it),
+        else the focused clause's reading. Pressed again, it takes one kana fewer
+        from the end, and after the last one the whole target again. Not learned.
+        """
+        if not self.tokens:
+            return
+        if self.predicting:
+            self._cancel_conversion()  # the kana spelling of what was typed
+        if self.converted:
+            if self.focus < 0:
+                return
+            segment = self.segments[self.focus]
+            original = segment.selected.reading
+            start, end = segment.start, segment.end
+        else:
+            original = "".join("".join(self._script_units(s, "hiragana")) for s in self.segments)
+            start, end = 0, len(self.tokens)
+        total = sum(map(is_kana, original))
+        target = (start, end, original)
+        last = self._half_last
+        kana = total
+        if last is not None and last[0] == target and last[1] > 1:
+            kana = last[1] - 1
+        surface = to_half(original, kana)
+        if not self.converted:
+            if surface == original:
+                return  # nothing to make half-width: the input stays, 英数の続き goes on
+            literal = any(isinstance(t, Literal) for t in self.tokens)
+            self.segments = [Segment(0, end, Candidate(original, original, 0, BOS_ID, BOS_ID,
+                                                       "half"), literal=literal)]
+            self.segments[0].mark_shown()
+            self.converted = True
+            self._input_script = None
+            self._clear_suggestion()
+            self.focus = 0
+        self._half = (target, kana)
+        self._clear_cands()
+        self.editing = False
+        self._cursor = None
+        segment = self.segments[self.focus]
+        segment.fixed, segment.raw, segment.index = True, False, -1
+        selected = segment.selected
+        # A digit or symbol run keeps its kind: it has its own rows.
+        kind = selected.kind if segment.literal and selected.kind in ("number", "literal") else "half"
+        self._set_selection(self.focus, Candidate(surface, original, selected.score,
+                                                  selected.lid, selected.rid, kind))
+
     def _respell(self, script: str, *, show: bool) -> None:
-        """F6-F10 on the focused clause (_to_script)."""
+        """F6, F7, F9, F10 on the focused clause (_to_script)."""
         if self.focus < 0:
             return
         segment = self.segments[self.focus]
@@ -1095,16 +1143,12 @@ class ImeSession:
             return
         hira = (segment.selected if segment.selected.kind == "kana"
                 else stream.cache[rows[0]])
-        if script == "half_katakana":
-            surface, kind = half_katakana(hira.reading), "kana"
-        else:
-            keys = [self.keyboard.key_alnum(t["key"]) for t in self._lattice()[segment.start:segment.end]
-                    if t.get("key")]
-            surface = alnum_spelling(keys, segment.selected.surface
-                                     if segment.selected.kind == "alnum" else None,
-                                     full=script == "full_alnum")
-            kind = "alnum"
-        chosen = Candidate(surface, hira.reading, hira.score, hira.lid, hira.rid, kind)
+        keys = [self.keyboard.key_alnum(t["key"]) for t in self._lattice()[segment.start:segment.end]
+                if t.get("key")]
+        surface = alnum_spelling(keys, segment.selected.surface
+                                 if segment.selected.kind == "alnum" else None,
+                                 full=script == "full_alnum")
+        chosen = Candidate(surface, hira.reading, hira.score, hira.lid, hira.rid, "alnum")
         self._set_selection(self.focus, chosen)
         segment.fixed = True
         segment.raw = False
@@ -1150,7 +1194,8 @@ class ImeSession:
             return
         pairs = [(c.reading, c.surface)]
         if c.kind == "dictionary":
-            pairs.extend((p.reading, p.surface) for p in c.words if word_piece(p, self._lex))
+            pairs.extend((p.reading, p.surface) for p in c.words
+                         if not p.literal and content(self._lex.base_pos(p.lid)))
         if not self._learning.suppress_pairs(pairs):
             return
         if segment.context == PREDICTION:
@@ -1160,6 +1205,7 @@ class ImeSession:
             return
         self._learning_view = self._learning.snapshot()
         segment.fixed = False
+        segment.source = None  # what was shown is not the head any more
         self._prepare_cands(self.focus, reselect=True)
         segment.mark_shown()
         self._open_cands()
@@ -1327,9 +1373,7 @@ class ImeSession:
         segment = self.segments[index]
         pins, left, _ = candidate_inputs(lattice, self.segments, index, self._left_id, self._lex)
         parts = self._parts(restrict(lattice, segment.start, segment.end, pins))
-        prev = previous_bunsetsu(self.segments, index, self._left_bunsetsu, self._lex)
-        picks = conversion_picks(parts, self._lex, self._learning_view, "", None,
-                                 left_id=left, prev=prev)
+        picks = conversion_picks(parts, self._lex, self._learning_view, "", None, left_id=left)
         return display_segments(parts, picks)
 
     def _convert_edited_segment(self) -> None:
@@ -1345,7 +1389,6 @@ class ImeSession:
             self.segments[index:index + 1] = parts
         else:
             self._convert_raw(index, lattice)
-            self._apply_segment_learning(index)
         self.editing = False
         self._cursor = None
         self._update_composition()
@@ -1423,11 +1466,8 @@ class ImeSession:
         lattice = self._lattice()
         pins, left, right = candidate_inputs(lattice, self.segments, index, self._left_id, self._lex)
         learning = self._learning_view
-        prev = previous_bunsetsu(self.segments, index, self._left_bunsetsu, self._lex)
-        repeat = self._repeat and not self._partial and len(self.segments) == 1
         personal_revision = self.personal.revision if self.personal is not None else None
-        scope = candidate_context(segment, pins, left, right, learning, personal_revision,
-                                  prev, repeat)
+        scope = candidate_context(segment, pins, left, right, learning, personal_revision)
         order = segment.order
         if order is not None:
             left_text = self._lm_context + "".join(s.selected.surface for s in self.segments[:index])
@@ -1438,9 +1478,8 @@ class ImeSession:
             rows = candidates(
                 restrict(lattice, segment.start, segment.end, pins), self._lex, left, right,
                 learning=learning, now=self.clock())
-            heads = candidate_heads(segment, self._lex, learning, prev, repeat)
             segment.choices = CandidateStream(arranged_candidates(
-                rows, heads, order, self._symbols, learning))
+                rows, candidate_head(segment), order, self._symbols, learning))
             segment.context = context
             if not reselect:
                 segment.index = segment.choices.find(segment.selected)
@@ -1454,14 +1493,7 @@ class ImeSession:
         self._update_composition()
 
     def _update_composition(self) -> None:
-        text = ""
-        for segment in self.segments:
-            evidence = segment.zenz
-            if evidence is not None and (evidence.candidate.reading != segment.selected.reading
-                                         or evidence.left != text):
-                segment.zenz = None
-            text += segment.selected.surface
-        self.composition = text
+        self.composition = "".join(segment.selected.surface for segment in self.segments)
 
     def _resize(self, delta: int, *, convert: bool = False) -> None:
         """Override one automatic boundary, keeping all other intervals intact."""
@@ -1515,34 +1547,26 @@ class ImeSession:
         segment.fixed = False
         segment.choices = segment.context = None
         segment.index = 0
-        segment.zenz = segment.order = segment.source = segment.shown = None
+        segment.order = segment.source = segment.shown = None
 
     def _convert_raw(self, index: int, lattice: list[dict]) -> None:
         segment = self.segments[index]
         pins, left, right = candidate_inputs(lattice, self.segments, index, self._left_id, self._lex)
-        segment.selected = next(candidates(
+        learning = self._learning_view
+        selected = next(candidates(
             restrict(lattice, segment.start, segment.end, pins), self._lex, left, right,
-            learning=self._learning_view))
-        segment.source = segment.selected
+            learning=learning))
+        if learning is not None:
+            selected = learning.kana(selected, self._lex)
+        segment.selected = segment.source = selected
         segment.raw = False
 
-    def _apply_segment_learning(self, index: int) -> None:
-        segment = self.segments[index]
-        repeat = self._repeat and not self._partial and len(self.segments) == 1
-        prev = previous_bunsetsu(self.segments, index, self._left_bunsetsu, self._lex)
-        learned, _ = candidate_heads(segment, self._lex, self._learning_view, prev, repeat)
-        if learned is not None:
-            segment.selected = learned
-
     def _end_resize(self) -> None:
-        # The base conversion uses the right POS. Learning uses the left
-        # selection, which can itself be a learned spelling.
+        # Right to left: each conversion uses the POS of its right neighbor.
         raw = [i for i, segment in enumerate(self.segments) if segment.raw and not segment.literal]
         lattice = self._lattice()
         for i in reversed(raw):
             self._convert_raw(i, lattice)
-        for i in raw:
-            self._apply_segment_learning(i)
         self._update_composition()
 
     def _clear_cands(self) -> None:
@@ -1883,24 +1907,76 @@ class ImeSession:
         if self.personal is not None and self._lex is not None:
             self.personal.sync(self._lex)
 
-    def _confirm(self, segments: list[Segment], *, standalone: bool) -> None:
-        if self._learning is not None and self._lex is not None:
-            # Only the user's own choices: a commit of what the engine showed
-            # changes nothing later (CONVERSION「学習」).
-            self._learning.confirm(
-                [s.selected for s in segments], self._lex,
-                prev=self._left_bunsetsu, repeat=self._repeat and standalone,
-                chosen=[not s.raw and s.chosen() for s in segments],
-                shown=[s.shown for s in segments])
+    def _confirm(self, segments: list[Segment]) -> None:
+        """Learn from committing segments, the head of self.segments.
+
+        Only the user's own choices: a commit of what the engine showed
+        changes nothing later (CONVERSION「学習」)."""
+        if self._learning is None or self._lex is None:
+            return
+        chosen = [not s.raw and s.chosen() for s in segments]
+        if not any(chosen):
+            return
+        runs, run_of = self._committed_runs(segments)
+        measures = self._learning.confirm(
+            [s.selected for s in segments], self._lex, chosen=chosen,
+            shown=[s.shown for s in segments], runs=runs, run_of=run_of)
+        if measures:
+            self._measure(measures)
+
+    def _committed_runs(self, segments: list[Segment]) -> tuple[list[Run], list[int | None]]:
+        """The kana runs of committing segments: their tokens, as the conversion
+        read them, the POS to their left, the committed text and the LM's left context."""
+        lattice = self._lattice()
+        later = self.segments[len(segments):]
+        runs: list[Run] = []
+        run_of: list[int | None] = []
+        span: list[Segment] = []
+        left = self._left_id
+        text = ""
+
+        def close() -> None:
+            nonlocal span
+            if span:
+                start, end = span[0].start, span[-1].end
+                tokens = restrict(lattice, start, end, press_pins(lattice, start, end, later))
+                surface = "".join(s.selected.surface for s in span)
+                runs.append(Run(tokens, run_left, surface,
+                                self._lm_context + text[:len(text) - len(surface)]))
+                span = []
+
+        run_left = left
+        for segment in segments:
+            if segment.literal or segment.raw:
+                close()
+                run_of.append(None)
+                left = (left_id_after(segment.selected.reading, self._lex) if segment.literal
+                        else BOS_ID)
+            else:
+                if not span:
+                    run_left = left
+                span.append(segment)
+                run_of.append(len(runs))
+                left = segment.selected.rid
+            text += segment.selected.surface
+        close()
+        return runs, run_of
+
+    def _measure(self, measures: list[Measure]) -> None:
+        """The LM allowance of the learned arcs a commit used: on the engine's
+        worker (allow_work), or now with a synchronous LM; without an LM, none."""
+        if self.lm_deferred:
+            self.allow_work.extend(measures)
+        elif self.lm is not None:
+            for m in measures:
+                apply_measure(self._learning, self.lm.measure(m.context, m.reading, m.surface, m.arcs))
 
     def _commit(self, *, reset_input: bool = True, suffix: str = "") -> str:
         text = self.composition
         if text:
-            standalone = len(self.segments) == 1 and not self._partial
-            self._confirm(self.segments, standalone=standalone)
+            self._confirm(self.segments)
             last = self.segments[-1]
-            self._note_commit(text + suffix, None if suffix or last.raw else last,
-                              standalone=standalone and not suffix)
+            self._note_commit(text + suffix, None if suffix or last.raw else last)
         if reset_input:
             self._reset_input()
         else:
@@ -1911,7 +1987,7 @@ class ImeSession:
         text = self.composition[:-1]
         if text:
             # The last clause loses a character: what it showed is not a choice.
-            self._confirm(self.segments[:-1], standalone=False)
+            self._confirm(self.segments[:-1])
             self._note_commit(text)
         self._reset_input()
         return text
@@ -1950,7 +2026,7 @@ class ImeSession:
         end = head.end
         text = head.selected.surface
         if not head.raw:
-            self._confirm([head], standalone=False)
+            self._confirm([head])
         self._note_commit(text, None if head.raw else head)
         self._partial = True
         self._display_key = None
@@ -1971,10 +2047,6 @@ class ImeSession:
         for segment in self.segments:
             segment.start -= end
             segment.end -= end
-            evidence = segment.zenz
-            if evidence is not None:
-                segment.zenz = (replace(evidence, left=evidence.left[len(text):])
-                                if evidence.left.startswith(text) else None)
         self._word_starts = {b - end for b in self._word_starts if b >= end}
         self.composition = "".join(s.selected.surface for s in self.segments)
         self.focus = _first_stop(self.segments)
@@ -2015,8 +2087,7 @@ class ImeSession:
         self._refresh()
         return text
 
-    def _note_commit(self, text: str, last: Segment | None = None, *,
-                     standalone: bool = False) -> None:
+    def _note_commit(self, text: str, last: Segment | None = None) -> None:
         """Advance the current input and remember what this connection committed."""
         self.commit_caret_back = 0
         right_id = BOS_ID
@@ -2028,11 +2099,14 @@ class ImeSession:
         self._committed_context = _append_context(self._committed_context, text)
         self._lm_context = _append_context(self._lm_context, text)
         self._left_id = right_id
-        self._left_bunsetsu = (normal_bunsetsu(last.selected, self._lex)
-                               if last is not None and self._lex is not None else None)
-        self._repeat = standalone and self._left_bunsetsu is not None
-        self._last_commit = CommitContext(text[-CONTEXT_CHARS:], right_id,
-                                          self._left_bunsetsu, self._repeat)
+        self._last_commit = CommitContext(text[-CONTEXT_CHARS:], right_id)
+
+
+def apply_measure(store: LearningStore | None, need: dict) -> None:
+    """Write the allowances a measurement found (ZenzConverter.measure)."""
+    if store is not None:
+        for key, nats in need.items():
+            store.allow(key, nats)
 
 
 def _first_stop(segments: list[Segment]) -> int:

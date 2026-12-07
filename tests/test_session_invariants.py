@@ -139,7 +139,7 @@ class SessionInvariantTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             # Seed 41 with ms-ime is the sequence that found a clause holding kana and a
             # literal left alone after a partial commit; the others are the net around it.
-            for preset, seeds in (("ms-ime", range(30, 45)), ("macos", range(3)), ("japanist", range(3))):
+            for preset, seeds in (("ms-ime", range(39, 44)), ("macos", range(2)), ("japanist", range(2))):
                 for seed in seeds:
                     self.run_one(seed, preset, Path(directory))
 

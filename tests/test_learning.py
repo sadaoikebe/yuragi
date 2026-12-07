@@ -1,4 +1,4 @@
-"""Learning: confirmed choices, contextual ranking and suppression."""
+"""Learning: confirmed choices as lattice arcs, their costs, and suppression."""
 
 from __future__ import annotations
 
@@ -97,21 +97,22 @@ class LearningTest(unittest.TestCase):
         for last, surface in zip(picks, picks[1:]):
             self.assertEqual(self.choose(s, "こうせい", "こうせい", surface), last)
 
-    def test_left_bunsetsu_takes_priority_over_recency(self):
+    def test_a_pair_row_works_where_its_left_clause_comes_again(self):
         s = self.session()
         self.choose(s, "きのうはきかん", "きかん", "旗艦")
-        self.assertEqual(self.choose(s, "きょうもきかん", "きかん", "帰還"), "旗艦")
+        # The pair took part of the lowering: alone, the word does not win yet.
+        self.assertEqual(self.shown(s, "きょうもきかん", "きかん").selected.surface, "帰還")
+        s.reset()
         segment = self.shown(s, "きのうはきかん", "きかん")
         self.assertEqual(segment.selected.surface, "旗艦")
         self.assertEqual(segment.choices.cache[0].surface, "旗艦")
-        self.assertIn(b'"prev"', self.path.read_bytes())
 
     def test_penalized_numeral_can_be_chosen_and_learned(self):
         for reading, first, surface in (("いち", "市", "1"), ("ようか", "養家", "8日")):
             with self.subTest(reading=reading):
                 s = self.session()
                 self.assertEqual(self.choose(s, reading, reading, surface), first)
-                row = LearningStore(self.path).snapshot().head(reading)
+                row = next(r for r in LearningStore(self.path).records() if r.reading == reading)
                 self.assertEqual(row.surface, surface)
                 self.assertLess(max(row.lid, row.rid), self.lex.pos_size)
                 reopened = self.session()
@@ -204,12 +205,17 @@ class LearningTest(unittest.TestCase):
         self.assertEqual(self.convert(s, "こうせい").selected.surface, chosen)
 
     def test_rows_of_the_wrong_shape_are_skipped_and_the_rest_is_used(self):
-        good = ('{"reading":"こうせい","surface":"公正","timestamp":1,"cost":2000,'
+        good = ('{"reading":"こうせい","surface":"公正","timestamp":1,"cost":500,"own":2000,'
+                '"kind":"word","parts":[["こうせい","公正",1851,1851,2000]],'
                 '"lid":1851,"rid":1851,"choice":true}')
-        bad = [good.replace('"こうせい"', '5'), good.replace('"こうせい"', '["a"]'),
-               good.replace('"公正"', 'null'), good.replace('"公正"', '""'),
-               good.replace('"cost":2000', '"cost":"2000"'), good.replace('"lid":1851', '"lid":null'),
+        bad = [good.replace('"こうせい",', '5,', 1), good.replace('"こうせい",', '["a"],', 1),
+               good.replace('"公正",', 'null,', 1), good.replace('"公正",', '"",', 1),
+               good.replace('"cost":500', '"cost":"500"'), good.replace('"lid":1851', '"lid":null'),
+               good.replace('"own":2000', '"own":null'), good.replace('"kind":"word"', '"kind":"x"'),
                good.replace('"timestamp":1', '"timestamp":"x"'), '[1]',
+               # parts that do not spell the row; a pair with no head
+               good.replace('["こうせい","公正"', '["こう","公正"'),
+               good.replace('"kind":"word"', '"kind":"pair"'),
                '{"type":"suppress","reading":"きかん","surface":7,"timestamp":1}']
         # A BOM, as an editor or Windows PowerShell writes it, does not hide the first row.
         self.path.write_text("\ufeff" + "\n".join([good, *bad]) + "\n", encoding="utf-8")
@@ -217,6 +223,17 @@ class LearningTest(unittest.TestCase):
         self.assertEqual(s._learning.skipped, len(bad))
         self.assertEqual(self.convert(s, "こうせい").selected.surface, "公正")
         self.assertEqual(learning_admin.pairs(s._learning)[0].surface, "公正")
+
+    def test_an_older_row_is_still_read(self):
+        # No kind, no own, and prev, which is not read any more.
+        self.path.write_text('{"reading":"きしゃ","surface":"汽車","timestamp":1,"cost":2000,'
+                             '"lid":1851,"rid":1851,"choice":true,"word":true,"prev":"x"}\n'
+                             '{"reading":"こうせい","surface":"厚生","timestamp":1,"cost":3000,'
+                             '"lid":1851,"rid":1851,"choice":true}\n', encoding="utf-8")
+        store = LearningStore(self.path)
+        self.assertEqual(store.skipped, 0)
+        self.assertEqual({(p.reading, p.surface) for p in learning_admin.pairs(store)},
+                         {("こうせい", "厚生"), ("きしゃ", "汽車")})
 
     def test_a_word_row_with_an_id_the_dictionary_lacks_is_not_used(self):
         self.path.write_text('{"reading":"きしゃ","surface":"汽車","timestamp":1,"cost":2000,'

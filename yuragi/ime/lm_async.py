@@ -13,6 +13,11 @@ cut but a fault detector, set above every normal conversion; a
 conversion that reaches it (a stuck or broken LM) is logged and takes the
 Viterbi 1-best so that typing goes on.
 
+After a commit that learned, the LM measures the allowance of the learned
+arcs it used (CONVERSION「LM の余裕」) as a chore: it runs when no conversion
+waits, and the connection writes the result at its next message. A commit
+does not wait for it, and a chore that cannot run is dropped.
+
 LM_FAULTS conversions in a row that raised or reached the deadline end the
 LM's use in this engine (a stuck worker, a GPU that went away): conversions no
 longer wait for it. Nothing loads the LM again by itself: loading is heavy, and
@@ -30,7 +35,7 @@ import time
 
 from .server import apply_op, set_reply_commit, snapshot, suggestion_reply
 from .keymap import Keymap
-from .session import ConversionRequest, ImeSession
+from .session import ConversionRequest, ImeSession, apply_measure
 from .zenz import KanaRun
 
 # The least deadline (a fast LM, e.g. on a GPU: median about 30 ms). Reviews
@@ -62,6 +67,8 @@ class Job:
     done: threading.Event = field(default_factory=threading.Event)
     picks: list[KanaRun] | None = None
     error: bool = False
+    measures: list | None = None  # a chore: learning.Measure items, no conversion
+    need: list | None = None  # the chore's results (ZenzConverter.measure of each)
 
 
 class LmWorker:
@@ -84,6 +91,7 @@ class LmWorker:
         self._cond = threading.Condition()
         self._wanted: deque[Job] = deque()  # first come, first served
         self._slots: dict[int, Job] = {}  # id(owner) -> queued prefetch
+        self._chores: deque[Job] = deque()  # when nothing else is ready
         self._running: Job | None = None
         self._stopped = False
         self.faults = 0  # in a row: jobs that raised or were not done by the deadline
@@ -97,7 +105,7 @@ class LmWorker:
 
     def busy(self) -> bool:
         with self._cond:
-            return bool(self._wanted or self._slots or self._running is not None)
+            return bool(self._wanted or self._slots or self._chores or self._running is not None)
 
     def wait_until_loaded(self) -> bool:
         with self._cond:
@@ -119,6 +127,15 @@ class LmWorker:
                         and not running.wanted):
                     running.cancelled = True  # stops at the next kana-run boundary
                 self._slots[slot] = job
+            self._cond.notify()
+
+    def submit_chore(self, job: Job) -> None:
+        with self._cond:
+            if self.state != "ready" or self._stopped:
+                self._drop(job)
+                return
+            job.submitted_at = self.clock()
+            self._chores.append(job)
             self._cond.notify()
 
     def promote(self, job: Job, deadline: float) -> None:
@@ -179,6 +196,9 @@ class LmWorker:
             for job in list(self._slots.values()):
                 self._drop(job)
             self._slots.clear()
+            for job in self._chores:
+                self._drop(job)
+            self._chores.clear()
             self._cond.notify()
 
     # -- worker thread ------------------------------------------------------
@@ -225,6 +245,8 @@ class LmWorker:
                     ready = [s for s, j in self._slots.items() if j.not_before <= now]
                     if ready:
                         job = self._slots.pop(min(ready, key=lambda s: self._slots[s].not_before))
+                    elif self._chores:
+                        job = self._chores.popleft()
                     else:
                         waits = [j.not_before - now for j in self._slots.values()]
                         self._cond.wait(min(waits) if waits else None)
@@ -237,7 +259,22 @@ class LmWorker:
                 self._running = job
                 return job
 
+    def _chore(self, job: Job) -> None:
+        try:
+            job.need = [self.template.measure(m.context, m.reading, m.surface, m.arcs)
+                        for m in job.measures]
+        except Exception as exc:
+            job.error = True
+            print(f"LM chore failed ({type(exc).__name__})", file=sys.stderr, flush=True)
+        with self._cond:
+            self._running = None
+            job.completed_at = self.clock()
+            job.done.set()
+
     def _execute(self, job: Job) -> None:
+        if job.measures is not None:
+            self._chore(job)
+            return
         converter = replace(self.template, last={})
         try:
             job.picks = job.request.decode(
@@ -295,6 +332,7 @@ class ConnectionPipeline:
         self.job: Job | None = None  # the awaited conversion's job
         self.spec: Job | None = None  # the last prefetch
         self.spec_key: tuple | None = None
+        self.chores: list[Job] = []  # allowance measurements not yet written
 
     def handle(self, msg: dict) -> dict:
         op = msg.get("op")
@@ -316,6 +354,18 @@ class ConnectionPipeline:
             return self._drain(msg)
         finally:
             self.sess.keymap = keymap
+
+    def _chores(self) -> None:
+        """Write finished measurements; send the session's new ones to the worker."""
+        for job in [j for j in self.chores if j.done.is_set()]:
+            self.chores.remove(job)
+            for need in job.need or ():
+                apply_measure(self.sess._learning, need)
+        work, self.sess.allow_work = self.sess.allow_work, []
+        if work and self.worker.available():
+            job = Job(self, None, measures=work)
+            self.chores.append(job)
+            self.worker.submit_chore(job)
 
     def _drain(self, msg: dict) -> dict:
         current_keymap = self.sess.keymap
@@ -368,6 +418,7 @@ class ConnectionPipeline:
                 self.await_keymap = self.sess.keymap
                 self._submit_convert()
         self.sess.keymap = current_keymap
+        self._chores()
         self._prefetch()
         deferred = op == "down" and eat is None
         if deferred:

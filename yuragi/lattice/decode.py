@@ -16,7 +16,11 @@ class Piece:
     end: int = 0
     rid: int = 0
     literal: bool = False
+    # A piece of a learned span or pair row: it stays in its row's clause (bunsetsu.segments_from).
     learned: bool = False
+    # The learned row (learning.Confirmation) whose arc gave this piece, if any.
+    row: object = None
+    lead: bool = False  # the first piece of a learned clause: a clause boundary
 
 
 @dataclass

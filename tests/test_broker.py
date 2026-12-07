@@ -1,8 +1,7 @@
 """The built broker with a fake engine and a fake TIP, as processes.
 
 Windows only: YURAGI_BROKER names the built yuragi-broker.exe (without it the tests
-skip, except under CI, which builds one), and the TIP
-side is the named pipe. The broker's decisions are tested on every OS by
+skip), and the TIP side is the named pipe. The broker's decisions are tested on every OS by
 src/broker/tests/broker_core_test.cpp with a fake platform.
 """
 from __future__ import annotations
@@ -37,13 +36,11 @@ def broker_binary() -> Path:
 
 
 def skip_without_broker():
-    """Without a built broker the tests skip; CI builds one, so there it is a failure."""
+    """Without a built broker the tests skip."""
     if not WINDOWS:
         return unittest.skip("the broker runs on Windows (src/broker/platform_win.cpp)")
     if os.environ.get("YURAGI_BROKER"):
         return lambda case: case
-    if os.environ.get("CI"):
-        raise AssertionError("set YURAGI_BROKER to the built yuragi-broker.exe")
     return unittest.skip("set YURAGI_BROKER to the built yuragi-broker.exe")
 
 

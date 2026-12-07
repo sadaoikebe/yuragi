@@ -24,11 +24,13 @@ ZenzCandidateEvaluator):
    stop once the conversion's review budget (shared by its kana runs) has
    passed, or when the job is cancelled, and the latest draft stands. `steps`
    can cap the reviews per run.
+   Inside a learned arc, the draft's token stands while the model's token
+   leads it by less than the arc's allowance (CONVERSION「LM の余裕」).
 Consecutive reviews reuse the KV cache of the prompt and of the token prefix
 the new draft shares with the previous one.
-The dictionary keeps the draft to paths for the chosen reading. Confirmed
-bunsetsu can be promoted in the candidate list, and the converter can use
-the remaining budget to score alternate dictionary surfaces.
+The dictionary keeps the draft to paths for the chosen reading, and the
+learned arcs take part as in every search. The converter can use the remaining
+budget to score alternate dictionary surfaces.
 
 Prompt (zenz-v2; Zenzai's ZenzPromptBuilder .v2, Docs/zenzai.md):
   U+EE00 <reading in katakana> [U+EE02 <left context, last 40 chars>] U+EE01
@@ -51,7 +53,7 @@ from yuragi.lattice.decode import DecodeResult
 from yuragi.lattice.mozc_dict import BOS_ID, MozcLex, left_id_after
 from yuragi.lattice.token_viterbi import decode_prefix, decode_tokens, nbest_tokens
 
-from .bunsetsu import Bunsetsu, Candidate, Segment, ZenzEvidence, normal_bunsetsu, segments_from
+from .bunsetsu import Candidate, Segment, open_pieces, segments_from
 
 DEFAULT_MODEL = "Miwa-Keita/zenz-v2.5-medium"
 DEFAULT_ALPHA = 1.0
@@ -104,11 +106,13 @@ def prompt(context: str, reading: str) -> str:
 
 class Reviewer(Protocol):
     def review(self, context: str, reading: str, draft: str, accepted: bytes,
-               reachable) -> tuple[bytes, bool] | None: ...
+               reachable, allow=()) -> tuple[bytes, bool] | None: ...
 
     def reading_nll(self, context: str, readings: list[str]) -> list[float]: ...
 
     def candidate_nll(self, context: str, candidates: tuple[Candidate, ...]) -> list[float]: ...
+
+    def gaps(self, context: str, reading: str, surface: str) -> list[tuple[int, float]]: ...
 
 
 def cuda_devices() -> tuple[str, ...]:
@@ -148,11 +152,11 @@ class ZenzModel:
         self.eos = self.tok.eos_token_id
         self.bytes = {i: bytes(self.tok.byte_decoder[c] for c in token)
                       for token, i in self.tok.get_vocab().items()}
-        # text, KV cache, the model's GUESSES best next tokens, token count
-        self._prompt: tuple[str, object, list[int], int] | None = None
+        # text, KV cache, the model's GUESSES best next tokens and its logits, token count
+        self._prompt: tuple[str, object, tuple[list[int], object], int] | None = None
         # The last reviewed draft's token ids and guesses under the current
         # prompt; the KV cache then holds the prompt and ids[:-1].
-        self._draft: tuple[list[int], list[list[int]]] | None = None
+        self._draft: tuple[list[int], list[tuple[list[int], object]]] | None = None
         self._readings: dict[bytes, float] = {}
 
     def forget(self) -> None:
@@ -169,8 +173,9 @@ class ZenzModel:
         if self._prompt is None or self._prompt[0] != text:
             ids = self.tok.encode(text, add_special_tokens=False)
             out = self.model(input_ids=self._ids([ids]), use_cache=True)
+            row = out.logits[0, -1]
             self._prompt = (text, out.past_key_values,
-                            out.logits[0, -1].topk(GUESSES).indices.tolist(), len(ids))
+                            (row.topk(GUESSES).indices.tolist(), row), len(ids))
             self._draft = None
         return self._prompt[1:]
 
@@ -199,26 +204,44 @@ class ZenzModel:
         return result
 
     def review(self, context: str, reading: str, draft: str, accepted: bytes,
-               reachable=lambda prefix, exact: True) -> tuple[bytes, bool] | None:
+               reachable=lambda prefix, exact: True, allow=()) -> tuple[bytes, bool] | None:
         """Zenzai's candidate evaluation: None if the draft passes, else
         (prefix constraint, exact), the first one reachable(prefix, exact).
         Differences inside the accepted constraint (the draft may tokenize it
-        differently from the model) do not count."""
+        differently from the model) do not count. allow: (start, end, nats)
+        byte ranges of the draft's learned arcs: a draft token starting in one
+        stands while the model's token leads it by less than nats."""
         ids = self.tok.encode(normalize(draft), add_special_tokens=False)
         text = prompt(context, reading)
         with self.torch.inference_mode():
             ranked = self._guesses(text, ids)
-        done = b""
-        for token, guesses in zip(ids, ranked):
-            if len(done) >= len(accepted):
-                for guess in guesses:
-                    if guess == token:
-                        break
-                    fix = (done, True) if guess == self.eos else (done + self.bytes[guess], False)
-                    if reachable(*fix):
-                        return fix
-            done += self.bytes[token]
+            done = b""
+            for token, (guesses, row) in zip(ids, ranked):
+                if len(done) >= len(accepted):
+                    nats = next((m for a, b, m in allow if a <= len(done) < b), 0)
+                    own = float(row[token]) if nats else 0.0
+                    for guess in guesses:
+                        if guess == token or (nats and float(row[guess]) - own < nats):
+                            break
+                        fix = (done, True) if guess == self.eos else (done + self.bytes[guess], False)
+                        if reachable(*fix):
+                            return fix
+                done += self.bytes[token]
         return None
+
+    def gaps(self, context: str, reading: str, surface: str) -> list[tuple[int, float]]:
+        """For each token of surface after its prompt: its byte offset, and how
+        far its logit trails the model's best (CONVERSION「LM の余裕」)."""
+        ids = self.tok.encode(normalize(surface), add_special_tokens=False)
+        head = self.tok.encode(prompt(context, reading), add_special_tokens=False)
+        with self.torch.inference_mode():
+            logits = self.model(input_ids=self._ids([head + ids[:-1]]),
+                                use_cache=False).logits[0, len(head) - 1:].float()
+            out, at = [], 0
+            for token, row in zip(ids, logits):
+                out.append((at, float(row.max() - row[token])))
+                at += len(self.bytes[token])
+        return out
 
     def candidate_nll(self, context: str, candidates: tuple[Candidate, ...]) -> list[float]:
         """Score the continuation, including its EOS, under each reading's prompt."""
@@ -241,9 +264,9 @@ class ZenzModel:
                 scores.append((predicted.logsumexp(-1) - targets).sum())
             return self.torch.stack(scores).tolist()
 
-    def _guesses(self, text: str, ids: list[int]) -> list[list[int]]:
+    def _guesses(self, text: str, ids: list[int]) -> list[tuple[list[int], object]]:
         """The model's GUESSES best next tokens at each position of ids after
-        the prompt text.
+        the prompt text, with that position's logits.
 
         The guess at position i depends on ids[:i] only, so the guesses and KV
         of the prefix shared with the previous draft are kept."""
@@ -263,7 +286,7 @@ class ZenzModel:
         if keep < len(ids) - 1:
             logits = self.model(input_ids=self._ids([ids[keep:-1]]), past_key_values=past,
                                 use_cache=True).logits[0]
-            guesses = guesses + logits.topk(GUESSES, -1).indices.tolist()
+            guesses = guesses + list(zip(logits.topk(GUESSES, -1).indices.tolist(), logits))
         self._draft = ids, guesses
         return guesses
 
@@ -281,10 +304,11 @@ class ZenzConverter:
     calibration_ms: float | None = None  # calibrate(); sets the engine's LM deadline
 
     def reading(self, context: str, best: DecodeResult, tokens: list[dict], lex: MozcLex,
-                left_id: int) -> DecodeResult:
+                left_id: int, learning=None) -> DecodeResult:
         """Compare the cheapest path of each of the k cheapest readings, after the
         dictionary 1-best (which comes first among paths of its reading)."""
-        nb, _ = nbest_tokens(tokens, lex, k=self.k, left_id=left_id, distinct="reading")
+        nb, _ = nbest_tokens(tokens, lex, k=self.k, left_id=left_id, distinct="reading",
+                             learning=learning)
         paths: dict[str, DecodeResult] = {}
         for d in [best] + nb:
             paths.setdefault(d.reading, d)
@@ -298,7 +322,7 @@ class ZenzConverter:
 
     def rescore(self, context: str, best: DecodeResult, tokens: list[dict], lex: MozcLex,
                 left_id: int = BOS_ID, learning=None, *, until: float | None = None,
-                cancelled=lambda: False) -> tuple[DecodeResult, int]:
+                cancelled=lambda: False) -> DecodeResult:
         """Review until the draft passes. Reviews after the first stop at
         `until` (perf_counter seconds; default: the budget from now) or on
         cancellation."""
@@ -306,8 +330,8 @@ class ZenzConverter:
         if until is None:
             until = t0 + self.review_budget_ms / 1000
         if cancelled():
-            return best, 0
-        draft = self.reading(context, best, tokens, lex, left_id)
+            return best
+        draft = self.reading(context, best, tokens, lex, left_id, learning)
         t1 = time.perf_counter()
         # zenz writes for this reading; its constraints must not move it.
         fixed = [{"kind": "plain", "kana": kana} for kana in draft.reading]
@@ -319,30 +343,49 @@ class ZenzConverter:
                                                      learning=learning, left_id=left_id)
             return found[prefix, exact] is not None
 
-        accepted, reviews, supported, cut = b"", 0, 0, 0
+        accepted, reviews, cut = b"", 0, 0
         while self.steps is None or reviews < self.steps:
             if cancelled() or (reviews and time.perf_counter() > until):
                 cut = 1
                 break
             reviews += 1
-            fix = self.model.review(context, draft.reading, draft.surface, accepted, reachable)
-            if fix is None:
-                supported = len(spell(draft.surface))
-                break
-            if not reachable(*fix):
+            allow = tuple((start, end, row.allowance())
+                          for start, end, row in learned_ranges(draft.pieces))
+            fix = self.model.review(context, draft.reading, draft.surface, accepted, reachable,
+                                    allow=allow)
+            if fix is None or not reachable(*fix):
                 break
             accepted = fix[0]
             draft = found[fix]
-            supported = len(accepted)
         t2 = time.perf_counter()
         for key, value in (("reading_ms", (t1 - t0) * 1000), ("zenz_ms", (t2 - t1) * 1000),
                            ("runs", 1), ("reviews", reviews), ("cut", cut),
                            ("changed", draft.surface != best.surface)):
             self.last[key] = self.last.get(key, 0) + value
-        return draft, supported
+        return draft
+
+    def measure(self, context: str, reading: str, surface: str, arcs) -> dict:
+        """The allowance each learned arc of a committed run needs (nats, by
+        row key): the most any token starting in it trails the model's best."""
+        found = self.model.gaps(context, reading, surface)
+        need: dict = {}
+        for start, end, key in arcs:
+            worst = max((g for at, g in found if start <= at < end), default=0.0)
+            need[key] = max(need.get(key, 0.0), worst)
+        return need
 
     def warm_up(self) -> None:
         self.model.review("", "あ", "あ", b"")
+
+
+def learned_ranges(pieces):
+    """(start, end, row) of a path's learned arcs: byte ranges of its spelling."""
+    at = 0
+    for p in pieces:
+        size = len(spell(p.surface))
+        if p.row is not None:
+            yield at, at + size, p.row
+        at += size
 
 
 def calibrate(converter: ZenzConverter, lex: MozcLex, reverse: dict[str, dict]) -> float:
@@ -373,11 +416,12 @@ class KanaRun:
 
 def conversion_picks(parts, lex: MozcLex, learning, lm_context: str,
                      converter: ZenzConverter | None, cancelled=lambda: False, *,
-                     left_id: int = BOS_ID, prev: Bunsetsu | None = None,
-                     repeat: bool = False, until: float | None = None) -> list[KanaRun] | None:
+                     left_id: int = BOS_ID, until: float | None = None) -> list[KanaRun] | None:
     """Decode and choose the displayed segments once, including for the LM prompt.
 
     Each run has absolute token offsets. None means the worker was cancelled.
+    The learned arcs are opened into their words before the clauses are cut;
+    words put back into kana (LearningView.kana) are shown in kana.
     """
     picks: list[KanaRun] = []
     text = ""
@@ -388,42 +432,23 @@ def conversion_picks(parts, lex: MozcLex, learning, lm_context: str,
         if isinstance(part, str):
             text += part
             left_id = left_id_after(part, lex)
-            prev = None
             offset += 1
             continue
         if cancelled():
             return None
         dec = decode_tokens(part, lex, learning=learning, left_id=left_id)
-        supported = 0
         if converter is not None:
-            dec, supported = converter.rescore(lm_context + text, dec, part, lex,
-                                               left_id, learning, until=until,
-                                               cancelled=cancelled)
+            dec = converter.rescore(lm_context + text, dec, part, lex, left_id, learning,
+                                    until=until, cancelled=cancelled)
             if cancelled():
                 return None
-        segments = segments_from(dec.pieces, offset, lex)
-        reviewed = text
-        end = 0
-        standalone = repeat and len(parts) == len(segments) == 1
+        pieces = open_pieces(dec.pieces)
+        segments = segments_from(pieces, offset, lex)
         for segment in segments:
-            original = segment.selected
-            segment.source = original
-            if supported:
-                start = end
-                reviewed_words = 0
-                for word in original.words:
-                    end += len(spell(word.surface))
-                    reviewed_words += end <= supported
-                if start < supported and text == reviewed:
-                    segment.zenz = ZenzEvidence(reviewed, original, reviewed_words, end <= supported)
             if learning is not None:
-                preferred = learning.preferred(original, lex, prev, repeat=standalone,
-                                               evidence=segment.zenz)
-                if preferred is not None:
-                    segment.selected = preferred
-                prev = normal_bunsetsu(segment.selected, lex)
-            reviewed += original.surface
+                segment.selected = learning.kana(segment.selected, lex)
+            segment.source = segment.selected
             text += segment.selected.surface
-        picks.append(KanaRun(segments, {offset + p.start for p in dec.pieces if not p.literal}))
+        picks.append(KanaRun(segments, {offset + p.start for p in pieces if not p.literal}))
         offset += len(part)
     return picks

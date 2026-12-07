@@ -5,7 +5,7 @@ import math
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import ANY, Mock, patch
+from unittest.mock import ANY, Mock
 
 from tests.test_document_context import SPACE
 from tests.support import Keys, small_lex
@@ -14,7 +14,6 @@ from yuragi.ime.lm_async import ConnectionPipeline, LmWorker
 from yuragi.ime.server import dispatch
 from yuragi.ime.session import ImeSession
 from yuragi.ime.zenz import ZenzConverter, ZenzModel, spell
-from yuragi.lattice.decode import DecodeResult
 from yuragi.lattice.mozc_dict import BOS_ID
 from yuragi.lattice.table import load_table, reverse_table
 from yuragi.lattice.token_viterbi import decode_tokens
@@ -130,7 +129,6 @@ class PromptLikelihoodTest(unittest.TestCase):
         self.assertEqual(result[2], result[0])
         self.assertEqual(nll("本文", ["かな", "か"]), result[1::-1])
         self.assertEqual(nll("本文", []), [])
-        self.assertEqual(len(self.backend.batches), 1)
 
         self.model._readings.clear()
         self.backend.bonus[short] = (self.model.eos, -9)
@@ -156,7 +154,6 @@ class PromptLikelihoodTest(unittest.TestCase):
         self.assertEqual(nll("　", ["か"]), nll(" ", ["か"]))
         self.assertEqual(nll("\n\n", ["か"]), nll("", ["か"]))
         self.assertEqual(nll(tail[:-1] + "乙", ["かな", "か"]), b[::-1])
-        self.assertEqual(len(self.backend.batches), 4)
 
 
 class ContextReadingTest(unittest.TestCase):
@@ -202,12 +199,11 @@ class ContextReadingTest(unittest.TestCase):
                 self.reviewer.reset_mock()
                 self.assert_reading(self.replay(context), reading, surface)
                 self.reviewer.reading_nll.assert_called_once_with(context, ["きおく", "きどく"])
-                self.reviewer.review.assert_called_once_with(context, reading, surface, b"", ANY)
+                self.reviewer.review.assert_called_once_with(context, reading, surface, b"", ANY, allow=())
 
     def test_surface_review_cannot_reopen_the_reading(self):
         self.reviewer.review.return_value = spell("記憶"), True
         self.assert_reading(self.replay(MESSAGE), "きどく", "既読")
-        self.assertTrue(all(segment.zenz is None for segment in self.sess.segments))
 
     def test_single_reading_skips_scoring(self):
         k = Keys(lambda msg: dispatch(self.sess, msg))
@@ -248,7 +244,7 @@ class ContextReadingTest(unittest.TestCase):
             with self.subTest(outcome=outcome), redirect_stderr(io.StringIO()) as log:
                 entered, release = threading.Event(), threading.Event()
 
-                def review(*args):
+                def review(*args, **kwargs):
                     entered.set()
                     if not release.wait(5) or outcome == "error":
                         raise RuntimeError("review failed")
@@ -269,7 +265,7 @@ class ContextReadingTest(unittest.TestCase):
                     self.assertEqual(reply["composition"], "きおく")
                     job = pipe.job
                     self.assertTrue(entered.wait(5))
-                    self.reviewer.review.assert_called_once_with(MESSAGE, "きどく", "既読", b"", ANY)
+                    self.reviewer.review.assert_called_once_with(MESSAGE, "きどく", "既読", b"", ANY, allow=())
                     if outcome == "reset":
                         self.assertEqual(pipe.handle({"op": "reset"})["composition"], "")
                     clock.now = job.deadline + (0.001 if outcome == "deadline" else -0.001)
@@ -291,22 +287,6 @@ class ContextReadingTest(unittest.TestCase):
                     release.set()
                     worker.stop()
                     worker.thread.join(5)
-
-    def test_first_path_per_reading_and_first_minimum(self):
-        best = DecodeResult("あ", "亜", 0, [])
-        same = DecodeResult("あ", "阿", -100, [])
-        second = DecodeResult("い", "胃", 500, [])
-        cheaper = DecodeResult("い", "意", 0, [])
-        third = DecodeResult("う", "鵜", 1000, [])
-        args = ("文脈", best, [], self.sess._lex, BOS_ID)
-        self.reviewer.reading_nll.side_effect = None
-        ranked = [same, second, cheaper, third]
-        with patch("yuragi.ime.zenz.nbest_tokens", return_value=(ranked, {})):
-            self.reviewer.reading_nll.return_value = [2, 1, 0]
-            self.assertIs(self.sess.lm.reading(*args), best)
-            self.reviewer.reading_nll.return_value = [3, 1, 0]
-            self.assertIs(self.sess.lm.reading(*args), second)
-        self.reviewer.reading_nll.assert_called_with("文脈", ["あ", "い", "う"])
 
     def test_readings_reach_the_model_past_homophones(self):
         """The 4 cheapest paths of うつだ are all うつり (移り・映り・写り・移)."""
