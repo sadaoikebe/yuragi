@@ -12,7 +12,7 @@ InputMethodKit の入力プログラム（`Yuragi.app`）。方針は [docs/MACO
 | `Launch.swift` | `engine.json` から Python のプロセスを作る。エンジン（`args`）と、設定ウィンドウの処理（`admin_args`）。入力プログラムと設定ウィンドウの両方が使う |
 | `settings/` | 設定ウィンドウ（SwiftUI）。バンドルの中の別のアプリ（`Contents/Helpers/Yuragi Settings.app`）になる。`App.swift`（窓とサイドバー）、`Panes.swift`（一般・単語登録・学習・状態）、`KeyPane.swift`（キー）、`Model.swift`（表示するもの）、`Service.swift`（処理を頼む相手 `yuragi/ime/admin_service.py` との 1 行 1 JSON） |
 | `Peers.swift` | 設定ウィンドウとの通信口。この利用者だけが開ける Unix ソケット（`~/Library/Application Support/yuragi-ime/broker.sock`）。相手は `yuragi/ime/broker_client.py` |
-| `KeyTap.swift` | イベントの監視。専用のスレッドで押下の実際の時刻・キーボードの種類・解放を採り、起きた順に、メインスレッドからエンジンへ渡す。JIS のキーボードの英数・かな（親指キー）は、OS に渡さずに取る。OS の英字の配列を選んでいる間は、かな入力に入るキーを取って、かな キーを作る（MACOS.md §5.2） |
+| `KeyTap.swift` | イベントの監視。専用のスレッドで押下の実際の時刻・キーボードの種類・解放を採り、起きた順に、メインスレッドからエンジンへ渡す。JIS のキーボードの英数・かな（親指キー）は、OS に渡さずに取る。OS の英字の配列を選んでいる間は、かな入力に入るキーを取って、かな キーを作る（MACOS.md §5.2）。キーを送るコマンド（`send_*`）のキーは、入力が無いときと英字モードのときに取って、コマンドのキーを作る（MACOS.md §6.4） |
 | `KeyOrder.swift` | 監視が見たキーの順序の判断（解放と、監視が取った押下をいつエンジンへ送れるか、押下の実際の時刻とキーボード）。OS の部品を使わない。試験は `tests/KeyOrderTests.swift` |
 | `Keys.swift` | macOS のキーコードから、エンジンが使う Win32 の仮想キーへの表（US と JIS）と、キーボードの種類から名前（`ansi101`・`jis106`）への判定。試験は `tests/KeysTests.swift`（OS の英字の配列と `data/keyboards/` の刻印に照らす） |
 | `SentKeys.swift` | キーをアプリと OS に送る（`send_*`、エンジンが後から通すと決めたキー、監視が取ったがエンジンが食べなかった親指キー）。キーのイベントを作る。「アクセシビリティ」の許可が要る |
@@ -54,6 +54,7 @@ src/mac/dev-uninstall.sh      # 消す。利用者のデータ（~/.yuragi-ime�
 | 見張りが入力欄へ送る行は、見張りの呼び出しが戻ってから配る（`Engine.call`） | 配った先が次の要求を出すと、見張りの処理の途中に入り直す |
 | エンジンの終了は、標準出力を読み切り、プロセスが終わってから見張りに伝える | 終了コードが要る。古いエンジンの行が新しいエンジンの行に混ざらない |
 | 食べたキーで何も表示しないときは、文書の長さが 0 のアプリに限り、ゼロ幅の空白を変換中の文字として置く | Chromium 系は、変換中の文字も挿入も無いと、キーの文字を自分で入れる（MACOS.md §6.4） |
+| `send_*` のキーは、入力欄で食べるのではなく、イベントの監視で取る（`KeyTap.sends`）。入力欄で食べるのは、監視が取れなかったときだけ | Chromium 系のページには、入力欄で食べたキーも押されたことが伝わり、ページのエディタがそのキーの自分の働きを動かす（MACOS.md §6.4） |
 | 記録とエンジンの出力の読み書きは、失敗を返す呼び出し（`write(contentsOf:)`、`read(2)`）で行う | `FileHandle` の古い呼び出し（`write(_:)`、`availableData`、`seekToEndOfFile`）は、失敗すると Swift で捕まえられない例外を投げ、入力プログラムが落ちる（ディスクが一杯のとき） |
 | 解放は、それより前の押下が `handle` に届くまでエンジンに送らない（`KeyOrder.swift`） | イベントの監視は押下を InputMethodKit より先に見る。解放を先に送ると、エンジンに届く順序が実際と変わる |
 | 返事の反映（`Controller.receive`）は、コントローラの状態を全部書き換えてから、アプリを呼ぶ（`insertText`、`setMarkedText`、文字の位置の問い合わせ）。呼ぶたびに、その間に新しい反映があったかを見て、あれば残りをやめる | アプリを呼んでいる間に、OS が次の打鍵の `handle` を呼ぶ。その `handle` と返事は、書き換えた後の状態を見る。古い反映が新しい表示を上書きしない |

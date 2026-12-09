@@ -25,12 +25,12 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     }
 
     private var sid = 0
-    private var phase = YRPhase.empty
+    private var phase = YRPhase.empty { didSet { tellTap() } }
     private var idle = true  // the engine holds no key whose chord is still being judged
     private var shown = ""  // the marked text on screen
     private var placeholder = false  // shown is only `waitingMark`
     private var commits = 0  // the replies that committed text: handle() tells that one did since it began
-    private var waiting: [Int] = []  // requests without a reply yet, oldest first
+    private var waiting: [Int] = [] { didSet { tellTap() } }  // requests without a reply yet, oldest first
     // handle() is entered again while the application is being called (a reply is being shown, or
     // an outer handle() waits): each one's down and its answer are kept by request number.
     private var asked: Set<Int> = []  // the downs handle() is waiting for
@@ -41,7 +41,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     private var applied = 0  // the changes of what is shown: a newer one ends the calls of an older one
     private var ignoreBefore = 0  // replies to requests older than this change nothing (a reset followed)
     private var roman = false
-    private var timer: DispatchSourceTimer?
+    private var timer: DispatchSourceTimer? { didSet { tellTap() } }
     private var suggestTimer: DispatchSourceTimer?
     private var lastSent = 0  // the newest request: a suggestion answered after it is stale
     private var focusStart = 0  // UTF-16 offset of the focused clause in the marked text
@@ -109,17 +109,26 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         }
         // No reply in time: the table said the engine takes this key, so it is eaten.
         let eat = answer?.eat ?? true
-        // Only where it is needed: Chromium reports a document length of 0 (MACOS.md §6.4).
-        // Asking the length calls the application: what is shown is looked at again after it.
-        if eat && !hadText && shown.isEmpty && commits == commitsBefore, let field = field, field.length() == 0,
-           shown.isEmpty {
-            shown = waitingMark
-            placeholder = true
-            applied += 1
-            field.setMarkedText(waitingMark, selectionRange: NSRange(location: 1, length: 0),
-                                replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
-        }
+        if eat && !hadText && commits == commitsBefore, let field = field { mark(field) }
         return eat
+    }
+
+    /// The waiting mark for an eaten key that shows nothing, only where it is needed: Chromium
+    /// reports a document length of 0 (MACOS.md §6.4). Asking the length calls the application:
+    /// what is shown is looked at again after it.
+    private func mark(_ field: IMKTextInput) {
+        guard shown.isEmpty, field.length() == 0, shown.isEmpty else { return }
+        shown = waitingMark
+        placeholder = true
+        applied += 1
+        field.setMarkedText(waitingMark, selectionRange: NSRange(location: 1, length: 0),
+                            replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+    }
+
+    /// The event tap is told whether this field has no input and awaits nothing: then the tap
+    /// sends the key of a send_* command itself, in place of the pressed one (KeyTap.sends).
+    private func tellTap() {
+        KeyTap.shared.settled(self, phase == .empty && waiting.isEmpty && timer == nil)
     }
 
     /// Waits for the reply to a down that was sent: nil when none came within the key budget.
@@ -172,26 +181,14 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
                                      phase: roman ? .direct : phase)
         if command.isEmpty { return false }
         if Log.debug { Log.write("global \(command) for \(key.code)") }
+        // A send_* key the event tap did not send itself (KeyTap.sends). The pressed key is eaten
+        // and changes nothing: it gets the waiting mark, as in decide().
         let sent = YRKeyTable.sentVk(command)
-        if sent == 0 { return run(command, field) }
-        guard Keys.canSend(sent) else { return false }
-        // An application that runs its own command for an eaten key that changed nothing gets the
-        // waiting mark, as in handle(). The mark goes, and the key is sent, once this key is answered.
-        if shown.isEmpty, field.length() == 0, shown.isEmpty {
-            shown = waitingMark
-            placeholder = true
-            applied += 1
-            field.setMarkedText(waitingMark, selectionRange: NSRange(location: 1, length: 0),
-                                replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+        if sent != 0 {
+            guard Keys.canSend(sent) else { return false }
+            mark(field)
         }
-        DispatchQueue.main.async {
-            if self.placeholder, let field = self.field {
-                self.applied += 1
-                self.commitShown(field)
-            }
-            Keys.send(sent)
-        }
-        return true
+        return run(command, field)
     }
 
     /// DESIGN「通信」: the text left of the caret when an input starts, and the commit it follows.
@@ -313,7 +310,8 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
                                 replacementRange: nowhere)
         }
         if mine == applied { showCandidates(m, field, mine) }
-        if !m.global.isEmpty { run(m.global, field) }
+        // KEYBIND §7.2: the key of a reply whose command ran is eaten.
+        if !m.global.isEmpty, run(m.global, field), asked.contains(seq) { answers[seq]?.eat = true }
         for key in m.resolvedKeys {
             guard let down = undecided.removeValue(forKey: Int(key.seq)) else { continue }
             if !key.global.isEmpty { run(key.global, field) } else if !key.eat { Keys.send(code: down.code, down.flags) }
@@ -347,9 +345,16 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         case "open_word_register": Engine.shared.openSettings(pane: "words")
         default:
             let vk = YRKeyTable.sentVk(command)
-            if vk != 0 { return Keys.send(vk) }
-            Log.write("command \(command) not handled yet")
-            return false
+            if vk == 0 { Log.write("command \(command) not handled yet") }
+            guard Keys.canSend(vk) else { return false }
+            // Once the pressed key is answered: the waiting mark it got goes, then the key is sent.
+            DispatchQueue.main.async {
+                if self.placeholder, let field = self.field {
+                    self.applied += 1
+                    self.commitShown(field)
+                }
+                Keys.send(vk)
+            }
         }
         return true
     }
@@ -520,6 +525,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         Engine.shared.start()
         KeyTap.shared.start(ask: true)
         KeyTap.shared.listen(self, active: true, kana: !roman)
+        tellTap()
         super.activateServer(sender)
     }
 

@@ -10,6 +10,8 @@
 // The order the engine gets them in is KeyOrder's; this file owns the tap, its thread and the timer.
 // While a Roman keyboard layout of the OS (ABC) is selected, a key whose 「常時」 command turns the
 // kana input on is taken here, and the かな key is made in its place (MACOS.md §5.2).
+// A key with a send_* command is taken here while the active field has no input, and the command's
+// key is made in its place (MACOS.md §6.4).
 //
 // The tap has a thread of its own: the main thread stops while handle() waits for the engine and
 // while the application is called, and a key pressed then must still be seen here before handle()
@@ -35,6 +37,8 @@ final class KeyTap {
     private var table: YRKeyTable?  // the engine's key table
     private var layout = false  // a keyboard layout of the OS is selected, not an input method
     private var woke: Set<UInt16> = []  // the keys that turned the kana input on, until their up
+    private var quiet = false  // the active field, in its kana mode, has no input and awaits nothing
+    private var replaced: [UInt16: UInt32] = [:]  // the keys sent in place of the pressed ones, until their up
     private var settingsInFront = false  // the settings window is the frontmost application
 
     /// Keys are tracked only while an input field has this input method in its kana mode. The
@@ -44,6 +48,7 @@ final class KeyTap {
         state.lock()
         defer { state.unlock() }
         if active {
+            if owner !== field { quiet = false }  // the new field tells its own (settled)
             owner = field
         } else if owner == nil || owner === field {
             owner = nil
@@ -52,6 +57,13 @@ final class KeyTap {
         }
         tracked = active && kana
         if !tracked { order.clear() }
+    }
+
+    /// The active field has no input and awaits no reply, or not (Controller.tellTap).
+    func settled(_ field: KeyReceiver, _ quiet: Bool) {
+        state.lock()
+        if owner === field { self.quiet = quiet }
+        state.unlock()
     }
 
     var running: Bool { port != nil }
@@ -88,6 +100,21 @@ final class KeyTap {
                                      alt: flags.contains(.maskAlternate), win: flags.contains(.maskCommand),
                                      phase: .direct)
         return ["ime_on", "ime_toggle", "mode_hiragana", "mode_katakana", "mode_full_alnum"].contains(command)
+    }
+
+    /// With `state` held, on the tap's thread: the key to send in place of this down. The down
+    /// has a send_* command (KEYBIND §7.5) that the input program runs itself: the active field
+    /// is in the Roman mode, or has no input, awaits nothing, and every key before this one has
+    /// reached it. Otherwise the key goes to handle(), which asks the engine.
+    private func sends(_ code: UInt16, _ keyboard: Int, _ flags: CGEventFlags) -> UInt32? {
+        let name = Keys.keyboard(keyboard)
+        guard owner != nil, !IsSecureEventInputEnabled(), !tracked || (quiet && order.settled && outgoing.isEmpty),
+              let vk = Keys.vk(code, on: name), let table = table?.forKeyboard(name) else { return nil }
+        let command = table.globalVk(vk, shift: flags.contains(.maskShift), ctrl: flags.contains(.maskControl),
+                                     alt: flags.contains(.maskAlternate), win: flags.contains(.maskCommand),
+                                     phase: tracked ? .empty : .direct)
+        let sent = YRKeyTable.sentVk(command)
+        return Keys.canSend(sent) ? sent : nil
     }
 
     /// From the tap's thread: the かな key is made for the OS, which changes to the Japanese input
@@ -179,6 +206,21 @@ final class KeyTap {
             state.unlock()
             if first { wake(code) }
             return false
+        }
+        // A key with a send_* command is kept from everyone, with its repeats and its up, and the
+        // command's key is made in its place: the application never gets the pressed key. A page
+        // in a browser is told of every key its application gets, also of the ones eaten in
+        // handle(), and may run a command of its own for it (MACOS.md §6.4).
+        if !made {
+            let again = down && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            let sent = down && !again ? sends(code, keyboard, event.flags) : replaced[code]
+            replaced[code] = down ? sent : nil
+            if let sent = sent {
+                state.unlock()
+                if down { Keys.send(sent) }
+                if Log.debug { Log.write("tap \(down ? "down" : "up") \(code) t \(t) keyboard \(keyboard) replaced") }
+                return false
+            }
         }
         guard tracked || made else {
             state.unlock()

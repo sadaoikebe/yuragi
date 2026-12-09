@@ -97,6 +97,9 @@ struct KeyOrder {
         return (keys, queue.contains(where: onItsWay))
     }
 
+    /// Nothing the tap saw waits here, but keys made by this input program.
+    var settled: Bool { !queue.contains { !$0.made } }
+
     /// A down that has not reached handle().
     private func onItsWay(_ entry: Entry) -> Bool {
         entry.down && !entry.arrived && !entry.settled
