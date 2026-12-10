@@ -270,6 +270,7 @@ class Engine:
         settings = server.argument_parser().parse_args([])
         settings.learning_file = args.data_dir / "learning.jsonl"
         settings.personal_file = args.data_dir / "personal_lexicon.jsonl"
+        settings.kana_file = args.data_dir / "kana.json"
         settings.lm_model = args.lm_model
         settings.lm_cpu_model = args.lm_cpu_model
         settings.lm_timing = args.lm_timing

@@ -58,7 +58,7 @@
     staging\                                更新の作業場。成功したら versions へ移す
 
 %USERPROFILE%\.yuragi-ime\                 利用者のデータ。更新でもアンインストールでも触らない
-    config.json  tip.json  keymap.json
+    config.json  tip.json  keymap.json  kana.json
     learning.jsonl  learning.jsonl.lock  personal_lexicon.jsonl
     logs\broker.log  logs\engine.log  logs\notices.log（それぞれ前の世代 *.prev.log）
 
@@ -267,6 +267,7 @@ TIP → ブローカー（プロトコル 1）:
 | ファイル | 壊れていたら | 利用者への知らせ |
 |---|---|---|
 | `config.json`（構文） | すべて既定値 | なし（ログに 1 行） |
+| `kana.json`（構文、形。CONVERSION §10） | 使わない（同梱のかなの表のまま） | なし（ログに 1 行） |
 | `personal_lexicon.jsonl` の壊れた行 | その行だけ飛ばす | 設定ウィンドウに件数 |
 | `learning.jsonl` の壊れた行 | その行だけ飛ばす | 設定ウィンドウに件数 |
 | 辞書キャッシュが読めない | 辞書を読み直し、キャッシュの作り直しを試みる。その間は準備中 | 準備中の表示 |

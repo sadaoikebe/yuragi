@@ -302,8 +302,35 @@ def load_layouts(args, keyboard: Keyboard) -> dict[str | None, Layout]:
     started (docs/JIS.md §2).
     """
     keyboards = {None: keyboard, **key_keyboards(args.keyboard)}
-    return {name: Layout(keyboard, load_table(keyboard.kana), space_sides(keyboard, args.space_thumb))
-            for name, keyboard in keyboards.items()}
+    faces = own_faces(args.kana_file)
+    layouts = {}
+    for name, keyboard in keyboards.items():
+        table = load_table(keyboard.kana)
+        for key in table["keys"].keys() & faces.keys():
+            table["keys"][key].update(faces[key])
+        layouts[name] = Layout(keyboard, table, space_sides(keyboard, args.space_thumb))
+    return layouts
+
+
+def own_faces(path: Path) -> dict:
+    """The faces the user changed (docs/CONVERSION.md §10): kana.json in the data directory, the
+    kana table's "keys" with only the faces to change. No file means none; a file that cannot
+    be used means none too, and the log says why."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))  # a BOM is fine
+        keys = raw.get("keys") if isinstance(raw, dict) else None
+        if not (isinstance(keys, dict) and all(
+                isinstance(faces, dict)
+                and all(text is None or isinstance(text, str) for text in faces.values())
+                for faces in keys.values())):
+            raise ValueError('it does not hold "keys" with faces')
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:  # UnicodeDecodeError is a ValueError
+        print(f"{path}: not used ({exc})", file=sys.stderr)
+        return {}
+    print(f"{path}: the faces of {len(keys)} key(s)", file=sys.stderr)
+    return keys
 
 
 def new_fsm(args) -> ChordFsm:
