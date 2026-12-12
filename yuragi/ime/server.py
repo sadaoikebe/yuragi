@@ -143,6 +143,8 @@ def snapshot(sess: ImeSession, op, *, eat: bool | None = None,
         "predicting": sess.predicting,
         "pending": False,
     }
+    if ranges := sess.ambiguous_ranges():
+        reply["ambiguous_ranges"] = ranges
     if any(sess.candidate_notes):
         reply["candidate_notes"] = sess.candidate_notes
     reply.update(suggestion_fields(sess))

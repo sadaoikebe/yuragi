@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import unittest
 
+from yuragi.chord.fsm import AmbShift, Plain
 from yuragi.ime import server
-from yuragi.ime.session import ImeSession
+from yuragi.ime.session import ImeSession, Literal
 from yuragi.lattice.mozc_dict import Entry, MozcLex
 from yuragi.lattice.table import load_table
 from tests import support  # noqa: F401 (Mozc の品詞名)
@@ -17,6 +18,30 @@ class ServerTest(unittest.TestCase):
 
     def send(self, op, **kwargs):
         return server.dispatch(self.session, {"op": op, **kwargs})
+
+    def test_ambiguous_ranges(self):
+        s = self.session
+        s._ingest([Plain("m"), AmbShift("m", struck=("henkan",))])
+        self.assertNotIn("ambiguous_ranges", server.snapshot(s, "up"))
+        s._ingest([AmbShift("m"), AmbShift("m"), Literal("、"), AmbShift("m")])
+        self.assertEqual(server.snapshot(s, "up")["ambiguous_ranges"], [
+            {"display_start": 2, "display_end": 4}, {"display_start": 5, "display_end": 6}])
+        s._convert()
+        self.assertNotIn("ambiguous_ranges", server.snapshot(s, "up"))
+
+    def test_ambiguity_follows_thumb_alternation(self):
+        s = self.session
+        s._ingest([AmbShift("m", 1, 1)])
+        self.assertEqual(s.ambiguous_ranges(), [{"display_start": 0, "display_end": 1}])
+        s._ingest([AmbShift("m", 1, 2, struck=("henkan",))])
+        self.assertEqual(s.ambiguous_ranges(), [])
+
+    def test_ambiguity_uses_display_offsets(self):
+        s = self.session
+        s.input_mode = "half_katakana"
+        s._ingest([AmbShift("m", struck=("muhenkan",)), AmbShift("m")])
+        self.assertTrue(s.composition.startswith("ｿﾞ"))
+        self.assertEqual(s.ambiguous_ranges(), [{"display_start": 2, "display_end": len(s.composition)}])
 
     def test_direct_dispatch_and_reset(self):
         send = self.send

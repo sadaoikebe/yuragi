@@ -1706,6 +1706,30 @@ class ImeSession:
         if stream.ensure(start):
             self._select(start)
 
+    def ambiguous_ranges(self) -> list[dict]:
+        """Unconverted kana with two possible readings after thumb alternation."""
+        script = self._input_script or self.input_mode
+        if self.converted or script not in KANA_SCRIPTS or not any(
+                isinstance(t, AmbShift) for t in self.tokens):
+            return []
+        branches = Plan(self._lattice()).branches
+        ranges = []
+        offset = 0
+        for segment in self.segments:
+            if segment.literal:
+                offset += len(segment.selected.surface)
+                continue
+            for i, unit in enumerate(self._script_units(segment, script), segment.start):
+                choices = branches[i]
+                end = offset + len(unit)
+                if len(choices) == 2 and choices[0][0] != choices[1][0]:
+                    if ranges and ranges[-1]["display_end"] == offset:
+                        ranges[-1]["display_end"] = end
+                    else:
+                        ranges.append({"display_start": offset, "display_end": end})
+                offset = end
+        return ranges
+
     def segment_snapshot(self) -> list[dict]:
         offset = 0
         out = []

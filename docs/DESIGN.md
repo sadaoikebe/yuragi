@@ -162,6 +162,7 @@ TIP → ブローカー（プロトコル 1）:
 | `fsm` / `n_tokens` / `timer` | 同時打鍵の判定の状態 / トークン数 / 次に `timeout` を送る時刻（無ければ null） |
 | `suggest_at` | 自動予測を問い合わせる時刻。期限があるときだけ返す |
 | `segments` | 各文節・リテラルの `start/end`（トークン位置）、`surface/reading`、`literal/fixed`、`display_start/display_end`（表示のコードポイント位置。TIP が UTF-16 の位置に直す）。半開区間 |
+| `ambiguous_ranges` | 変換前のかなのうち、親指キーと交互打鍵の制約を適用しても左右で異なる読みが残る範囲。`display_start/display_end` は `segments` と同じ表示上の半開区間。隣接する範囲はまとめ、該当なしならフィールドを省略。LM の確信度には依存しない |
 | `focus` | 注目文節の `segments` 内の位置。無ければ -1。`editing` ではその文節に入力中の下線を引く |
 | `caret` | 入力中（変換する前）と `editing` のキャレットの位置。表示全体の先頭からのコードポイント数（TIP が UTF-16 の位置に直す）。無ければ、`editing` は注目文節の末尾、ほかは表示全体の末尾 |
 | `commit_caret` | 確定してアプリに通すキーで編集位置を保つ場合のキャレット。`commit` の先頭からのコードポイント数。無ければ確定した文字の末尾 |
