@@ -28,6 +28,13 @@ static void ReadingReplies() {
     assert(r.candidates.size() == 2 && r.cand_index == 1 && r.has_next_page);
     assert(r.candidate_notes.empty());  // older engines still show their candidates
     assert(r.segments.size() == 1 && r.segments[0].display_end == 1);
+    assert(r.ambiguous_ranges.empty());
+    auto raw = Parse(R"({"composition":"abc","ambiguous_ranges":[
+        {"display_start":1,"display_end":3},{"display_start":-1,"display_end":2},
+        {"display_start":2,"display_end":2},{}]})");
+    assert((raw.ambiguous_ranges == std::vector<Segment>{{1, 3}}));
+    assert(Parse(R"({"converted":true,"ambiguous_ranges":[
+        {"display_start":0,"display_end":1}]})").ambiguous_ranges.empty());
 
     Message annotated = Parse(R"({"candidates":["花",false,"ハナ","はな"],
         "candidate_notes":[null,"記号","カタカナ"]})");

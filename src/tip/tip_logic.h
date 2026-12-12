@@ -52,8 +52,21 @@ enum : uint32_t {
     VK_RETURN_ = 0x0D, VK_SPACE_ = 0x20, VK_LEFT_ = 0x25, VK_F6_ = 0x75,
 };
 
+// Indices in the Windows TIP's display attribute table.
+enum InputAttribute { RawInput, Converted, FocusedSegment, LightGrayInput, DarkGrayInput };
+
+inline InputAttribute AmbiguousInput(std::optional<uint32_t> foreground) {
+    // Compare the full value. Automatic color (0xff000000) is not black.
+    if (foreground == 0x00ffffffu) return LightGrayInput;
+    if (foreground == 0x00000000u) return DarkGrayInput;
+    return RawInput;
+}
+
 struct Segment {
     int display_start = 0, display_end = 0;
+    bool operator==(const Segment& other) const {
+        return display_start == other.display_start && display_end == other.display_end;
+    }
 };
 
 enum class Phase { Empty, Composing, Converting, Selecting, Resizing, Predicting, Editing, Direct };
@@ -232,6 +245,7 @@ struct Message {
     std::optional<uint64_t> suggest_at;
     std::vector<std::string> candidates, candidate_notes;
     std::vector<Segment> segments;
+    std::vector<Segment> ambiguous_ranges;
 
     bool ShowsCandidates() const { return !direct && (converted || suggesting) && !candidates.empty(); }
 };
@@ -319,6 +333,15 @@ inline bool ParseMessage(const std::string& line, Message& m) {
             !ReadInt(s, "display_end", seg.display_end))
             continue;
         m.segments.push_back(seg);
+    }
+    if (!m.converted) {
+        for (const auto& item : v.Get("ambiguous_ranges").array) {
+            Segment range;
+            if (ReadInt(item, "display_start", range.display_start) &&
+                ReadInt(item, "display_end", range.display_end) &&
+                range.display_start >= 0 && range.display_end > range.display_start)
+                m.ambiguous_ranges.push_back(range);
+        }
     }
     return true;
 }

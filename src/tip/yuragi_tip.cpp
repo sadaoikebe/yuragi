@@ -17,6 +17,7 @@
 #include <olectl.h>
 #include <initguid.h>
 #include <msctf.h>
+#include <tsattrs.h>
 #include <ctffunc.h>
 #include <inputscope.h>
 #include <sddl.h>
@@ -601,19 +602,28 @@ private:
 
 // -- display attributes ----------------------------------------------------------------
 
-// Three published display attributes: raw input, converted, focused bunsetsu.
+// Published display attributes in tip_logic::InputAttribute order.
 static const GUID kAttributeGuids[] = {
     {0xa7c4e203, 0x0b3a, 0x4f11, {0x9e,0x61,0x0c,0x1a,0x0b,0x7e,0x0a,0x01}},
     {0xa7c4e204, 0x0b3a, 0x4f11, {0x9e,0x61,0x0c,0x1a,0x0b,0x7e,0x0a,0x01}},
     {0xa7c4e205, 0x0b3a, 0x4f11, {0x9e,0x61,0x0c,0x1a,0x0b,0x7e,0x0a,0x01}},
+    {0x321fb88f, 0x14f4, 0x4ae2, {0x97,0xc6,0x6b,0xe8,0xc3,0x08,0x39,0x47}},
+    {0xab6ca933, 0xa20a, 0x481c, {0xac,0x9b,0xa1,0x3a,0xaa,0xf7,0x08,0x47}},
 };
+static constexpr int kAttributeCount = ARRAYSIZE(kAttributeGuids);
 static TF_DISPLAYATTRIBUTE DefaultAttribute(int index) {
     TF_DISPLAYATTRIBUTE a{};
     a.crText.type = TF_CT_NONE; a.crBk.type = TF_CT_NONE;
+    if (index == tip_logic::LightGrayInput || index == tip_logic::DarkGrayInput) {
+        a.crText.type = TF_CT_COLORREF;
+        a.crText.cr = index == tip_logic::LightGrayInput ? 0xa0a0a0 : 0x6d6d6d;
+        index = tip_logic::RawInput;
+    }
     a.crLine.type = TF_CT_NONE;
-    a.lsStyle = index == 0 ? TF_LS_DOT : TF_LS_SOLID;
-    a.fBoldLine = index == 2;
-    a.bAttr = index == 0 ? TF_ATTR_INPUT : (index == 1 ? TF_ATTR_CONVERTED : TF_ATTR_TARGET_CONVERTED);
+    a.lsStyle = index == tip_logic::RawInput ? TF_LS_DOT : TF_LS_SOLID;
+    a.fBoldLine = index == tip_logic::FocusedSegment;
+    a.bAttr = index == tip_logic::RawInput ? TF_ATTR_INPUT :
+              (index == tip_logic::Converted ? TF_ATTR_CONVERTED : TF_ATTR_TARGET_CONVERTED);
     return a;
 }
 class AttributeInfo final : public ITfDisplayAttributeInfo {
@@ -638,7 +648,8 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetDescription(BSTR* b) override {
         if (!b) return E_POINTER;
-        const wchar_t* names[] = {L"yuragi input", L"yuragi converted", L"yuragi focused segment"};
+        const wchar_t* names[] = {L"yuragi input", L"yuragi converted", L"yuragi focused segment",
+                                  L"yuragi ambiguous input (light gray)", L"yuragi ambiguous input (dark gray)"};
         *b = SysAllocString(names[index_]); return *b ? S_OK : E_OUTOFMEMORY;
     }
     HRESULT STDMETHODCALLTYPE GetAttributeInfo(TF_DISPLAYATTRIBUTE* a) override {
@@ -672,16 +683,37 @@ public:
     HRESULT STDMETHODCALLTYPE Next(ULONG count, ITfDisplayAttributeInfo** infos, ULONG* fetched) override {
         if (!infos || (!fetched && count != 1)) return E_POINTER;
         ULONG n = 0;
-        while (n < count && index_ < 3) infos[n++] = new AttributeInfo((int)index_++);
+        while (n < count && index_ < kAttributeCount) infos[n++] = new AttributeInfo((int)index_++);
         if (fetched) *fetched = n;
         return n == count ? S_OK : S_FALSE;
     }
     HRESULT STDMETHODCALLTYPE Reset() override { index_ = 0; return S_OK; }
     HRESULT STDMETHODCALLTYPE Skip(ULONG count) override {
-        ULONG n = (std::min)(count, 3UL - index_); index_ += n;
+        ULONG n = (std::min)(count, static_cast<ULONG>(kAttributeCount) - index_); index_ += n;
         return n == count ? S_OK : S_FALSE;
     }
 };
+
+static std::optional<uint32_t> TextForeground(ITfContext* ctx, TfEditCookie ec, ITfRange* range) {
+    ITfReadOnlyProperty* prop = nullptr;
+    HRESULT hr = ctx->GetAppProperty(TSATTRID_Font_Style_Color, &prop);
+    if (!prop) return std::nullopt;
+    VARIANT v;
+    VariantInit(&v);
+    if (hr == S_OK) hr = prop->GetValue(ec, range, &v);
+    prop->Release();
+    std::optional<uint32_t> color;
+    if (hr == S_OK) {
+        switch (v.vt) {
+        case VT_I4: color = static_cast<uint32_t>(v.lVal); break;
+        case VT_UI4: color = v.ulVal; break;
+        case VT_INT: color = static_cast<uint32_t>(v.intVal); break;
+        case VT_UINT: color = v.uintVal; break;
+        }
+    }
+    VariantClear(&v);
+    return color;
+}
 
 // -- the input field's kind (DESIGN「パスワード欄」) -------------------------------------------------
 
@@ -735,16 +767,12 @@ struct CompositionState {
     // not written again (the engine answers up and timeout with the same text).
     struct Shown {
         std::wstring text;
-        std::vector<tip_logic::Segment> segments;
+        std::vector<tip_logic::Segment> segments, ambiguous_ranges;
         int focus, caret;
         bool converted, editing;
         bool operator==(const Shown& o) const {
             return text == o.text && focus == o.focus && caret == o.caret && converted == o.converted &&
-                   editing == o.editing &&
-                   std::equal(segments.begin(), segments.end(), o.segments.begin(), o.segments.end(),
-                              [](const tip_logic::Segment& a, const tip_logic::Segment& b) {
-                                  return a.display_start == b.display_start && a.display_end == b.display_end;
-                              });
+                   editing == o.editing && segments == o.segments && ambiguous_ranges == o.ambiguous_ranges;
         }
     };
     ITfContext* ctx;
@@ -816,7 +844,7 @@ public:
         : kind_(kind), state_(std::move(state)), sink_(sink), candidate_(candidate), retired_(retired),
           keys_(keys) {
         sink_->AddRef();
-        for (int i = 0; i < 3; ++i) atoms_[i] = atoms[i];
+        for (int i = 0; i < kAttributeCount; ++i) atoms_[i] = atoms[i];
     }
     ~EditSession() {
         if (kind_ == Position) state_->position_pending = false;
@@ -927,7 +955,8 @@ private:
                              reply.focus >= 0 && (size_t)reply.focus < reply.segments.size();
         int caret_position = commit ? reply.commit_caret : reply.caret;
         if (caret_position < 0 && editing) caret_position = reply.segments[reply.focus].display_end;
-        CompositionState::Shown shown{text, reply.segments, reply.focus, caret_position, reply.converted, editing};
+        CompositionState::Shown shown{text, reply.segments, reply.ambiguous_ranges, reply.focus,
+                                      caret_position, reply.converted, editing};
         // The same preedit again: no text, attribute or selection change reaches the application.
         const bool unchanged = !commit && state_->composition && state_->shown == shown;
         ITfContext* ctx = state_->ctx;
@@ -967,9 +996,15 @@ private:
         if (!unchanged && SUCCEEDED(ctx->GetProperty(GUID_PROP_ATTRIBUTE, &prop))) {
             prop->Clear(ec, range);
             if (!commit && !text.empty()) {
-                Attribute(ec, prop, range, atoms_[reply.converted ? 1 : 0]);
-                for (size_t i = 0; i < reply.segments.size(); ++i) {
-                    const auto& seg = reply.segments[i];
+                // Ask once for the original foreground before applying our own color.
+                auto ambiguous = reply.ambiguous_ranges.empty() ? tip_logic::RawInput :
+                                 tip_logic::AmbiguousInput(TextForeground(ctx, ec, range));
+                Attribute(ec, prop, range, atoms_[reply.converted ? tip_logic::Converted : tip_logic::RawInput]);
+                // Raw input already has the default attribute across the whole range.
+                const auto& ranges = reply.converted ? reply.segments : reply.ambiguous_ranges;
+                const size_t count = reply.converted || ambiguous != tip_logic::RawInput ? ranges.size() : 0;
+                for (size_t i = 0; i < count; ++i) {
+                    const auto& seg = ranges[i];
                     LONG start = Utf16Offset(text, seg.display_start);
                     LONG end = Utf16Offset(text, seg.display_end);
                     ITfRange* part = nullptr;
@@ -979,7 +1014,9 @@ private:
                         part->ShiftEnd(ec, end, &moved, nullptr);
                         part->ShiftStart(ec, start, &moved, nullptr);
                         const bool focused = (int)i == reply.focus;
-                        int attribute = reply.converted && !(focused && editing) ? (focused ? 2 : 1) : 0;
+                        auto attribute = !reply.converted ? ambiguous :
+                                         !focused ? tip_logic::Converted :
+                                         editing ? tip_logic::RawInput : tip_logic::FocusedSegment;
                         Attribute(ec, prop, part, atoms_[attribute]);
                         part->Release();
                     }
@@ -1036,7 +1073,7 @@ private:
     Kind kind_;
     std::shared_ptr<CompositionState> state_;
     ITfCompositionSink* sink_;
-    TfGuidAtom atoms_[3];
+    TfGuidAtom atoms_[kAttributeCount];
     TipPopup& candidate_;
     RetiredStates* retired_;
     HWND keys_;
@@ -1175,7 +1212,10 @@ class Tip final : public ITfTextInputProcessorEx,
     static constexpr LPARAM kReplayMarker = 0x59555247; // YURG, in KEYBDINPUT.dwExtraInfo
 
 public:
-    Tip() { InterlockedIncrement(&g_locks); }
+    Tip() {
+        std::fill_n(atoms_, kAttributeCount, TF_INVALID_GUIDATOM);
+        InterlockedIncrement(&g_locks);
+    }
     ~Tip() { InterlockedDecrement(&g_locks); }
 
     // -- IUnknown -----------------------------------------------------------------
@@ -1240,7 +1280,7 @@ public:
         ITfCategoryMgr* cat = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                                        IID_ITfCategoryMgr, (void**)&cat))) {
-            for (int i = 0; i < 3; ++i) cat->RegisterGUID(kAttributeGuids[i], &atoms_[i]);
+            for (int i = 0; i < kAttributeCount; ++i) cat->RegisterGUID(kAttributeGuids[i], &atoms_[i]);
             cat->Release();
         }
         EnsureWindow();
@@ -1502,7 +1542,7 @@ public:
     HRESULT STDMETHODCALLTYPE GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttributeInfo** pp) override {
         if (!pp) return E_POINTER;
         *pp = nullptr;
-        for (int i = 0; i < 3; ++i) if (guid == kAttributeGuids[i]) {
+        for (int i = 0; i < kAttributeCount; ++i) if (guid == kAttributeGuids[i]) {
             *pp = new AttributeInfo(i); return S_OK;
         }
         return E_INVALIDARG;
@@ -2716,7 +2756,7 @@ private:
     ITfThreadMgr* tm_ = nullptr;
     TfClientId client_ = TF_CLIENTID_NULL;
     DWORD cookie_tm_ = TF_INVALID_COOKIE;
-    TfGuidAtom atoms_[3] = {TF_INVALID_GUIDATOM, TF_INVALID_GUIDATOM, TF_INVALID_GUIDATOM};
+    TfGuidAtom atoms_[kAttributeCount];
     TipConfig settings_;
     std::shared_ptr<CompositionState> state_;
     RetiredStates retired_;
