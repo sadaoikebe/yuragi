@@ -18,7 +18,8 @@
     ["empty", "Ctrl+T", "open_word_register"],
 
     ["composing", "変換", "convert"],
-    ["composing", "無変換", "to_hiragana"],
+    ["composing", "無変換", "cycle_kana_conversion"],
+    ["composing", "Shift+無変換", "next_kana_reading"],
     ["composing", "Ctrl+変換", "predict"],
     ["composing", "Space", "insert_full_space"],
     ["composing", "Enter", "commit"],
@@ -48,7 +49,8 @@
 
     ["converting", "変換", "next_candidate"],
     ["converting", "Ctrl+無変換", "prev_candidate"],
-    ["converting", "無変換", "to_hiragana"],
+    ["converting", "無変換", "cycle_kana_conversion"],
+    ["converting", "Shift+無変換", "next_kana_reading"],
     ["converting", "Space", "insert_full_space"],
     ["converting", "Enter", "commit"],
     ["converting", "Esc", "cancel_conversion"],

@@ -30,7 +30,7 @@ from yuragi.lattice.table import load_table
 from yuragi.text import katakana, to_full_width, to_half_width
 from .bunsetsu import (BOS_ID, PAGE_SIZE, Candidate, CandidateOrder, CandidateStream,
                        Segment, arranged_candidates, candidate_note, candidates, content,
-                       dictionary_candidates, without_head)
+                       dictionary_candidates, kana_readings, without_head)
 from .commands import CONVERTED, KANA, Command
 from .keymap import Keymap, default_keymap
 from .learning import LearningStore, LearningView, Measure, Run
@@ -410,6 +410,7 @@ class ImeSession:
     commit_caret_back: int = field(default=0, init=False)  # distance from the latest commit's end
     input_mode: str = "hiragana"
     _input_script: str | None = None  # current unconverted run styled with NonConvert
+    _kana_all: bool = False  # a 無変換 sequence begun before conversion spans all clauses
     _alnum_held: bool = False  # alnum_mode: 英数の続き until the input ends
     # F8 pressed again (_to_half): the target and how many of its kana the last press took.
     _half: tuple[tuple, int] | None = None
@@ -658,6 +659,8 @@ class ImeSession:
         return self._run_command(command)
 
     def _run_command(self, command: Command | None) -> str | None:
+        if command is None or command.id not in ("cycle_kana_conversion", "next_kana_reading"):
+            self._kana_all = False
         if command is None or command.run is None:
             return None
         if command.keeps_resizing:
@@ -1001,6 +1004,64 @@ class ImeSession:
         kind = selected.kind if segment.literal else "alnum" if alnum else "kana"
         self._set_selection(self.focus, Candidate(surface, selected.reading, selected.score,
                                                   selected.lid, selected.rid, kind))
+
+    def _cycle_kana_conversion(self) -> None:
+        """Japanist 無変換: keep the displayed readings, including any manual correction."""
+        if self.predicting:
+            self._cancel_conversion()
+        if self.focus < 0 or self.segments[self.focus].literal:
+            return
+        selected = self.segments[self.focus].selected
+        script = "hiragana"
+        if self.converted and selected.kind == "kana":
+            script = "katakana" if selected.surface == selected.reading else "half_katakana"
+        self._apply_kana_conversion(script)
+
+    def _apply_kana_conversion(self, script: str) -> None:
+        if not self.converted:
+            self._kana_all = True
+            self.converted = True
+            self._input_script = None
+            self._clear_suggestion()
+        self._clear_cands()
+        self.editing = False
+        self._cursor = None
+        kind = "half" if script == "half_katakana" else "kana"
+        for i, segment in enumerate(self.segments):
+            if segment.literal or not (self._kana_all or i == self.focus):
+                continue
+            c = segment.selected
+            segment.selected = Candidate(kana_script(c.reading, script), c.reading,
+                                         c.score, c.lid, c.rid, kind)
+            segment.fixed, segment.raw, segment.index = True, False, -1
+        self._update_composition()
+
+    def _next_kana_reading(self) -> None:
+        """Shift+無変換: only search for alternative readings on request."""
+        if self.predicting:
+            self._cancel_conversion()
+        if self.focus < 0 or self.segments[self.focus].literal:
+            return
+        segment = self.segments[self.focus]
+        current = segment.selected
+        lattice = self._lattice()
+        pins, left, right = candidate_inputs(lattice, self.segments, self.focus, self._left_id, self._lex)
+        rows = kana_readings(restrict(lattice, segment.start, segment.end, pins),
+                             self._lex, left, right, learning=self._learning_view)
+        # Wrap to the first reading even if the current one fell outside the search limit.
+        following = None
+        for row in rows:
+            if following is None:
+                following = row
+            if row.reading == current.reading:
+                following = next(rows, following)
+                break
+        if following is None or following.reading == current.reading:
+            return
+        script = next((s for s in KANA_SCRIPTS if kana_script(current.reading, s) == current.surface),
+                      "hiragana")
+        segment.selected = following
+        self._apply_kana_conversion(script)
 
     def _set_input_script(self, script: str, *, move_to_end: bool = True) -> None:
         self._input_script = script
@@ -1994,6 +2055,7 @@ class ImeSession:
 
     def _clear_input(self) -> None:
         """The input is gone (committed); the connection's state stays."""
+        self._kana_all = False
         self._end_alnum_hold()
         self._clear_suggestion()
         self._input_script = None

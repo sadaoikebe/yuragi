@@ -143,6 +143,7 @@
 | `alnum_mode` | composing 以降 | ○ | 入力と変換を残したまま、入力が終わるまで英数の続きにする（CONVERSION「英数の続き」）。`resizing` は終えない |
 | `cycle_kana_mode` / `toggle_alnum_width` | empty | ○ | 未確定文字が無いときに、かなの字種または英数の幅の入力モードを変える |
 | `cycle_kana_script` / `cycle_alnum_width` | composing 以降 | ○ | 無変換・Shift+無変換。未変換の入力の字種、または変換中の注目文節の字種を変える |
+| `cycle_kana_conversion` / `next_kana_reading` | composing 以降 | ○ | Japanist の無変換でかなを循環変換。Shift+無変換で字種を保って注目文節の別の読みへ |
 | `delete_after` | composing、editing | ○ | カーソルの後の 1 打を消す。文節内入力で入力全体の末尾なら確定して通す |
 | `cursor_left` / `cursor_right` / `cursor_home` / `cursor_end` | composing、editing | ○ | 左右へ 1 打、または入力・注目文節の先頭・末尾に移動する |
 | `cursor_left_or_pass` / `cursor_right_or_pass` / `delete_before_or_pass` | editing | ○ | 左右へ移動、または前字を削除する。入力全体の端でこれ以上動けなければ確定して通す |
@@ -358,7 +359,8 @@ TIP はどちらのファイルも読まない（§8）。
 
 - 変換は変換キー。Space は Japanist と同じく空白で、変換しない。変換を続けて押すと次の候補、Ctrl+無変換で前の候補（Japanist の「前変換」）。
 - 変換作業中（変換済み・候補窓・文節長変更中）の ↑・↓ は文節の移動、Shift+↑・Shift+↓ は文節を縮める・伸ばす。←・→ は入力中と文節内入力（§3.1）のカーソル移動で、変換済み・候補窓・文節長変更中は何もしない。
-- 入力中・変換中の無変換は、読み（ひらがな）を候補として選ぶ。Japanist と同じく、次の文字を打つと確定する。
+- 入力中の無変換は、表示中の読みをひらがなで選び、候補窓を閉じた変換中に移る。続けて押すと全角カタカナ、半角カタカナ、ひらがなの順に切り替わる。次の文字を打つと確定する。
+- 入力中から始めた循環は、数字や記号を残して全体のかなを変える。変換後や文節移動後は注目文節だけに効く。Shift+無変換は字種を保って注目文節の別の読みへ進む。読みが一つなら変わらない。
 - 割り当ての無いキーは、入力がある間は食べて入力を残す（`unbound_input` は `noop`。Japanist の「読み入力中の未設定キーはアプリケーションに通知する」の既定がオフであることに合わせた）。
 - **オン・オフと入力モードのキー。** 漢字・英数・半角/全角・ひらがな・カタカナ・ImeOn・ImeOff の行は、MS-IME のプリセットの行をそのまま置いたもので、出典の表から写していない。
   - 出典の表では、オン・オフは漢字（「かな漢字 on／off」）だけ。英数は「英数」、半角/全角は「半角／全角」、ひらがなは「ひらがな」という別の働きで、どれも編集できない割り当て。カタカナ・ImeOn・ImeOff の行は出典の表に無い。
@@ -373,7 +375,8 @@ TIP はどちらのファイルも読まない（§8）。
 | かな漢字 on/off（漢字） | `ime_toggle`（global） | — |
 | 変換（変換） | `convert`（composing）、`next_candidate`（converting 以降）、`convert_segment`（resizing）、`convert_edited_segment`（editing） | — |
 | 再変換（確定済みの文字で変換） | `reconvert`（empty） | ゆらぎの再変換はまだ作っていない（§3.2）。作るまでは行が無いのと同じ |
-| 無変換（無変換） | `to_hiragana`（composing、converting 以降） | 候補窓が開く。続けて押すと、親指の面が紛らわしい読みの別のひらがなへ進む |
+| 無変換（無変換） | `cycle_kana_conversion`（composing、converting 以降） | 循環順は利用者の報告に基づく |
+| Shift+無変換 | `next_kana_reading`（composing、converting 以降） | ゆらぎ独自の補助操作 |
 | 前変換（Ctrl+無変換） | `prev_candidate`（converting 以降、predicting） | — |
 | 入力予測の次・前の候補（Ctrl+変換・Ctrl+無変換） | `predict`（composing の Ctrl+変換）、`next_candidate`・`prev_candidate`（predicting） | 予測候補が出ていない入力中の Ctrl+変換は、Japanist では語尾変換 |
 | 予測候補の削除（Ctrl+M、Delete） | `forget_candidate`（predicting） | ゆらぎは予測の学習を忘れる。辞書の単語は消さない |

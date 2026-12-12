@@ -250,6 +250,11 @@ def _paths(tokens: list[dict], lex: MozcLex, left: int, right: int,
                             e.lid if pos == 0 else lid, ns, nr, path))
 
 
+def kana_readings(tokens: list[dict], lex: MozcLex, left: int, right: int,
+                  *, learning=None) -> Iterator[Candidate]:
+    return islice(_paths(tokens, lex, left, right, kana=True, learning=learning), KANA_READINGS)
+
+
 def candidates(tokens: list[dict], lex: MozcLex, left: int, right: int,
                *, learning=None, now: datetime | None = None) -> Iterator[Candidate]:
     """Dictionary rows, then kana rows, then date rows (with now). learning (a
@@ -259,8 +264,7 @@ def candidates(tokens: list[dict], lex: MozcLex, left: int, right: int,
         dictionary.append(c)
         yield c
     # Even a reading absent from every dictionary prefix remains reachable.
-    kana = _paths(tokens, lex, left, right, kana=True, learning=learning)
-    for c in islice(kana, KANA_READINGS):
+    for c in kana_readings(tokens, lex, left, right, learning=learning):
         hira = c.reading
         kata = katakana(hira)
         yield Candidate(hira, hira, c.score, c.lid, c.rid, "kana")

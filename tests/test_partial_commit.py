@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import ANY, Mock
 
+from yuragi.chord.keys import KEYBOARDS
 from yuragi.ime.keymap import load_keymap
 from yuragi.ime.learning import LearningStore
 from yuragi.ime.server import dispatch
@@ -239,6 +240,36 @@ class PartialCommitTest(unittest.TestCase):
         spaced = self.thumb(k, VK_SPACE)
         self.assertEqual((k.committed, spaced["phase"], spaced["composition"]),
                          ("かんじ", "composing", "　"))
+
+    def test_japanist_muhenkan_keeps_its_scope_until_clause_movement(self):
+        kb = KEYBOARDS["kb232"]
+        k = Keys(ImeSession(_table=load_table(kb.kana), _lex=self.lex, keyboard=kb,
+                            keymap=self.japanist_keymap()))
+        k.plain("w")
+        k.tap("1")
+        k.plain("i")
+        for text in ("か１く", "カ１ク", "ｶ１ｸ", "か１く"):
+            r = self.thumb(k, VK_NONCONVERT)
+            self.assertEqual((r["composition"], r["phase"]), (text, "converting"))
+        k.press(VK_DOWN)
+        k.press(VK_DOWN)
+        self.assertEqual(self.thumb(k, VK_NONCONVERT)["composition"], "か１ク")
+        k.tap("2")
+        self.assertEqual((k.committed, k.idle()["composition"]), ("か１ク", "２"))
+
+    def test_japanist_corrected_reading_survives_width_change_and_commit(self):
+        k = Keys(self.session())
+        k.s.keymap = self.japanist_keymap()
+        k.chords("w")  # え or が
+        self.thumb(k, VK_NONCONVERT)
+        before = self.thumb(k, VK_NONCONVERT)["composition"]
+        after = self.thumb(k, VK_NONCONVERT, ["shift"])["composition"]
+        self.assertEqual({before, after}, {"エ", "ガ"})
+        for _ in range(3):
+            self.thumb(k, VK_NONCONVERT)
+        k.plain("w")
+        k.idle()
+        self.assertEqual(k.committed, after)
 
     def test_compounds_are_one_interval_and_can_still_be_split(self):
         for reading in ("れんらくする", "ごたんとうしゃ", "じゅうまんえん"):
