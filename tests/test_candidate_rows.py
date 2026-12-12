@@ -11,6 +11,7 @@ from yuragi.lattice.table import load_table
 from tests.support import Keys, kana_session, type_plain
 
 VK_SPACE, VK_NEXT = 0x20, 0x22
+VK_LEFT, VK_F9, VK_F10 = 0x25, 0x78, 0x79
 NOW = datetime(2026, 11, 12, 9, 30)  # a Thursday
 
 
@@ -36,6 +37,22 @@ class CandidateRowsTest(unittest.TestCase):
         self.assertEqual(len(keys.s.segments), 1)
         self.assertEqual(keys.s.segments[0].selected.kind, "number")
         self.assertIn("十二", rows_of(keys))
+
+    def test_digit_width_before_conversion_and_on_a_selected_number(self):
+        k = Keys(kana_session())
+        for d in "001":
+            k.tap(d)
+        self.assertEqual(k.tap(VK_F10)["composition"], "001")
+        k.commit()
+        for d in "1234":
+            k.tap(d)
+        k.plain("w")
+        k.convert()
+        k.tap(VK_LEFT)
+        self.assertEqual(k.tap(VK_F10)["composition"], "1234か")
+        self.assertEqual(k.tap(VK_SPACE)["composition"], "1,234か")
+        self.assertEqual(k.tap(VK_F9)["composition"], "１２３４か")
+        self.assertEqual(k.tap(VK_SPACE)["composition"], "1234か")
 
     def test_relative_dates_follow_the_clock(self):
         lex = MozcLex({"あした": [Entry("明日", "あした", 1, 1, 100)],

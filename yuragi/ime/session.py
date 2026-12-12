@@ -1099,14 +1099,16 @@ class ImeSession:
         again they cycle lower → UPPER → Capitalized. Not learned.
         Input not yet converted converts first, and every clause takes the script: MS-IME's
         gesture changes the whole input string there (ms-ime.md §1), only the focused clause
-        after a conversion. Input with no kana clause (only literals) is left as it is.
+        after a conversion. F9/F10 also work on digits alone.
         """
         if not self.tokens:
             return
         if self.predicting:
             self._cancel_conversion()  # the kana spelling of what was typed
         if not self.converted and all(segment.literal for segment in self.segments):
-            return  # no clause to respell: the input stays, 英数の続き goes on
+            if (script in KANA_SCRIPTS or self._alnum_continues()
+                    or not all(s.selected.kind == "number" for s in self.segments)):
+                return  # keep 英数の続き and other literal-only input as typed
         if self.converted:
             self._clear_cands()
             self._respell(script, show=False)
@@ -1115,15 +1117,8 @@ class ImeSession:
         focus = self.focus
         last = [focus] if focus >= 0 else []  # the focused clause last: its page is the one shown
         for index in [i for i in range(len(self.segments)) if i != focus] + last:
-            segment = self.segments[index]
-            if not segment.literal:
-                self.focus = index
-                self._respell(script, show=index == focus)
-            elif script in ("half_alnum", "full_alnum"):
-                # A digit or symbol run between the kana changes width only.
-                surface = "".join(self._script_units(segment, script))
-                segment.fixed, segment.raw, segment.index = True, False, -1
-                self._set_selection(index, replace(segment.selected, surface=surface))
+            self.focus = index
+            self._respell(script, show=index == focus)
         self.focus = focus
 
     def _to_half(self) -> None:
@@ -1182,6 +1177,12 @@ class ImeSession:
             return
         segment = self.segments[self.focus]
         if segment.literal:
+            if script in ("half_alnum", "full_alnum") and not segment.raw:
+                # Use the original keys, even when a grouped or kanji number is selected.
+                surface = "".join(self._script_units(segment, script))
+                self._set_selection(self.focus, replace(segment.selected, surface=surface))
+                segment.fixed = True
+                segment.index = segment.choices.find(segment.selected) if segment.choices else -1
             return
         self.editing = False
         self._cursor = None
