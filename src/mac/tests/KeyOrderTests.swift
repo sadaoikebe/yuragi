@@ -79,14 +79,18 @@ func tests() {
         deliver(order.seen(B, t: 150, down: false))
         check(field.ups, ["0/65@120", "11/66@150"], "the up of B")
     }
-    do {  // a down that was not sent to the engine has no up
+    // Passing a key must not leave its up queued for the next press of that key.
+    for earlyUp in [false, true] {
         var order = KeyOrder()
         let field = Field()
         deliver(order.seen(A, t: 100, down: true))
+        if earlyUp { deliver(order.seen(A, t: 110, down: false)) }
         deliver(order.arrive(A).keys)
         deliver(order.settle(A, vk: 0, sentTo: nil))
-        deliver(order.seen(A, t: 150, down: false))
-        check(field.ups, [], "no up")
+        if !earlyUp { deliver(order.seen(A, t: 110, down: false)) }
+        press(&order, A, vk: vkA, t: 150, to: field)
+        deliver(order.seen(A, t: 180, down: false))
+        check(field.ups, ["0/65@180"], "only the second press goes to the engine")
     }
     do {  // a down that never comes to handle() is given up after transitMs; the ups behind it go then
         var order = KeyOrder()

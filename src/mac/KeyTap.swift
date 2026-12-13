@@ -44,11 +44,11 @@ final class KeyTap {
     /// Keys are tracked only while an input field has this input method in its kana mode. The
     /// field that was activated last owns it: when the focus moves, the new field may be activated
     /// before the old one is deactivated, and the old one's "off" must not undo the new one's "on".
-    func listen(_ field: KeyReceiver, active: Bool, kana: Bool) {
+    func listen(_ field: KeyReceiver, active: Bool, kana: Bool, quiet: Bool) {
         state.lock()
         defer { state.unlock() }
         if active {
-            if owner !== field { quiet = false }  // the new field tells its own (settled)
+            self.quiet = quiet
             owner = field
         } else if owner == nil || owner === field {
             owner = nil
@@ -59,7 +59,7 @@ final class KeyTap {
         if !tracked { order.clear() }
     }
 
-    /// The active field has no input and awaits no reply, or not (Controller.tellTap).
+    /// The active field has no input and awaits no reply, or not (InputSession.perform).
     func settled(_ field: KeyReceiver, _ quiet: Bool) {
         state.lock()
         if owner === field { self.quiet = quiet }

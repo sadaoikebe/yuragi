@@ -25,12 +25,9 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     }
 
     private var sid = 0
-    private var phase = YRPhase.empty { didSet { tellTap() } }
-    private var idle = true  // the engine holds no key whose chord is still being judged
-    private var shown = ""  // the marked text on screen
-    private var placeholder = false  // shown is only `waitingMark`
-    private var commits = 0  // the replies that committed text: handle() tells that one did since it began
-    private var waiting: [Int] = [] { didSet { tellTap() } }  // requests without a reply yet, oldest first
+    private lazy var input = InputSession(.running(field?.bundleIdentifier())) { [weak self] quiet in
+        if let self = self { KeyTap.shared.settled(self, quiet) }
+    }
     // handle() is entered again while the application is being called (a reply is being shown, or
     // an outer handle() waits): each one's down and its answer are kept by request number.
     private var asked: Set<Int> = []  // the downs handle() is waiting for
@@ -41,7 +38,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     private var applied = 0  // the changes of what is shown: a newer one ends the calls of an older one
     private var ignoreBefore = 0  // replies to requests older than this change nothing (a reset followed)
     private var roman = false
-    private var timer: DispatchSourceTimer? { didSet { tellTap() } }
+    private var timer: DispatchSourceTimer?
     private var suggestTimer: DispatchSourceTimer?
     private var lastSent = 0  // the newest request: a suggestion answered after it is stale
     private var focusStart = 0  // UTF-16 offset of the focused clause in the marked text
@@ -61,80 +58,84 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event = event, event.type == .keyDown else { return false }
-        // 英数 and かな that come here are the OS's, and it has changed the input source for them.
-        // They are eaten: an application types a space for one it gets.
-        let ofOS = Keys.thumbs[event.keyCode] != nil
-        let tap = KeyTap.shared
-        // Every down the tap saw is answered here, also the ones that are not sent on.
-        let real = tap.arrive(event.keyCode)
-        if real?.made == true {  // a key made here (send_*, resolved_keys): to the application as it is
-            tap.settle(event.keyCode, vk: 0, sentTo: nil)
-            return ofOS
+        return input.perform {
+            let tap = KeyTap.shared
+            let real = tap.arrive(event.keyCode)
+            // The OS already handled 英数・かな. Passing them types a space in some clients.
+            if real?.made == true || Keys.thumbs[event.keyCode] != nil {
+                tap.settle(event.keyCode, vk: 0, sentTo: nil)
+                return Keys.thumbs[event.keyCode] != nil
+            }
+            let keyboard = Keys.keyboard(real?.keyboard ?? 0)
+            let key = Down(code: event.keyCode, vk: Keys.vk(event.keyCode, on: keyboard),
+                           flags: event.modifierFlags, keyboard: keyboard, t: real?.t)
+            return decide(key) { sent in
+                tap.settle(key.code, vk: key.vk ?? 0, sentTo: sent ? self : nil)
+            }
         }
-        let keyboard = Keys.keyboard(real?.keyboard ?? 0)
-        let key = Down(code: event.keyCode, vk: Keys.vk(event.keyCode, on: keyboard), flags: event.modifierFlags,
-                       keyboard: keyboard, t: real?.t)
-        let seq = send(key)
-        tap.settle(key.code, vk: key.vk ?? 0, sentTo: seq != nil ? self : nil)
-        return ofOS || decide(key, seq)
     }
 
-    /// A key the event tap took from the OS, or read as a HID value (MACOS.md §5.2). A taken one
-    /// that is not eaten is the OS's after all: the same key is made for it. One read as a HID
-    /// value is nobody else's.
     func keyTaken(code: UInt16, vk: UInt32, flags: UInt, t: UInt64) {
         let key = Down(code: code, vk: vk, flags: NSEvent.ModifierFlags(rawValue: flags), keyboard: "jis106", t: t)
-        if !decide(key, send(key)) { Keys.send(code: code) }
+        input.perform {
+            if !decide(key, settle: { _ in }) { Keys.send(code: code) }
+        }
     }
 
-    /// Whether the down is eaten. seq: its request, when it went to the engine.
-    private func decide(_ key: Down, _ seq: Int?) -> Bool {
-        guard let seq = seq else {
-            if runGlobal(key) { return true }
-            if Log.debug { Log.write("passed \(key.code)") }
+    private func route(_ key: Down) -> KeyRoute {
+        let engine = Engine.shared
+        let route = input.route(vk: key.vk, flags: key.flags, time: engine.state == .ready ? key.t : nil,
+                           table: engine.table?.forKeyboard(key.keyboard), roman: roman) {
+            let caret = self.field?.selectedRange().location
+            if Log.debug { Log.write("shortcut query: missing selection \(caret == NSNotFound)") }
+            return caret
+        }
+        if Log.debug { Log.write("route \(key.code) \(route)") }
+        return route
+    }
+
+    // Settle the physical down exactly once, before waiting. Its up may already be queued.
+    private func decide(_ key: Down, settle: (Bool) -> Void) -> Bool {
+        switch route(key) {
+        case .pass:
+            settle(false)
             notice(key)
             return false
-        }
-        let commitsBefore = commits
-        let hadText = !shown.isEmpty
-        var answer = self.answer(to: seq)
-        // KEYBIND §7.6: the engine left this down unprocessed, for after the command its reply
-        // carried. receive() has run that command: the key is decided again, once.
-        if answer?.again == true {
-            guard let next = send(key) else {
-                if Log.debug { Log.write("passed \(key.code) after its command") }
-                return false
+        case .command(let command):
+            settle(false)
+            guard let field = field else { return false }
+            let sent = YRKeyTable.sentVk(command)
+            if sent != 0 {
+                guard Keys.canSend(sent) else { return false }
+                if let ticket = input.placeholderTicket { mark(field, ticket) }
             }
-            answer = self.answer(to: next)
+            return run(command, field)
+        case .engine(let vk, let time):
+            let ticket = input.placeholderTicket
+            let seq = send(key, vk, time)
+            settle(true)
+            var answer = self.answer(to: seq)
+            // KEYBIND §7.6: the reply ran a command. Retry once in the resulting phase.
+            if answer?.again == true {
+                guard case .engine(let vk, let time) = route(key) else { return false }
+                answer = self.answer(to: send(key, vk, time))
+            }
+            let eat = answer?.eat ?? true
+            if eat, let ticket = ticket, let field = field { mark(field, ticket) }
+            return eat
         }
-        // No reply in time: the table said the engine takes this key, so it is eaten.
-        let eat = answer?.eat ?? true
-        if eat && !hadText && commits == commitsBefore, let field = field { mark(field) }
-        return eat
     }
 
-    /// The waiting mark for an eaten key that shows nothing, only where it is needed: Chromium
-    /// reports a document length of 0 (MACOS.md §6.4). Asking the length calls the application:
-    /// what is shown is looked at again after it.
-    private func mark(_ field: IMKTextInput) {
-        guard shown.isEmpty, field.length() == 0, shown.isEmpty else { return }
-        shown = waitingMark
-        placeholder = true
+    private func mark(_ field: IMKTextInput, _ ticket: Int) {
+        guard input.beginPlaceholder(ticket) else { return }
         applied += 1
         field.setMarkedText(waitingMark, selectionRange: NSRange(location: 1, length: 0),
                             replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
     }
 
-    /// The event tap is told whether this field has no input and awaits nothing: then the tap
-    /// sends the key of a send_* command itself, in place of the pressed one (KeyTap.sends).
-    private func tellTap() {
-        KeyTap.shared.settled(self, phase == .empty && waiting.isEmpty && timer == nil)
-    }
-
     /// Waits for the reply to a down that was sent: nil when none came within the key budget.
     private func answer(to seq: Int) -> (eat: Bool, again: Bool)? {
-        asked.insert(seq)
-        let answered = Engine.shared.wait(until: Date(timeIntervalSinceNow: keyBudget)) { !self.waiting.contains(seq) }
+        let answered = Engine.shared.wait(until: Date(timeIntervalSinceNow: keyBudget)) { !self.input.waiting.contains(seq) }
         asked.remove(seq)
         let answer = answers.removeValue(forKey: seq)
         if !answered { Log.write("no reply within the key budget") }
@@ -142,59 +143,33 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         return answer
     }
 
-    /// Sends the down to the engine if the engine takes this key now: its request number.
-    private func send(_ key: Down) -> Int? {
+    private func send(_ key: Down, _ vk: UInt32, _ t: UInt64) -> Int {
         let engine = Engine.shared
-        // A key the event tap did not see has no up to judge chords with: it is not converted
-        // (without the permissions, during secure input, a key a program made).
-        guard !roman, let t = key.t, engine.state == .ready,
-              let table = engine.table?.forKeyboard(key.keyboard), let vk = key.vk else { return nil }
         let flags = key.flags
-        guard table.sendsVk(vk, shift: flags.contains(.shift), ctrl: flags.contains(.control),
-                            alt: flags.contains(.option), win: flags.contains(.command),
-                            phase: phase, unsettled: !waiting.isEmpty || timer != nil) else { return nil }
         var request: [String: Any] = ["op": "down", "vk": vk, "keyboard": key.keyboard,
                                       "t": t, "mods": Keys.mods(flags)]
         if flags.contains(.capsLock) { request["caps_lock"] = true }
         // The context calls the application, and handle() may be entered for the next key:
         // the number is taken after it, so the downs reach the engine in their order.
-        if phase == .empty { addContext(&request) }
+        if input.phase == .empty { addContext(&request) }
         let seq = engine.nextSeq()
         request["seq"] = seq
-        waiting.append(seq)
+        input.sent(seq)
+        // Register before send: even a synchronous reply from the watcher belongs to this down.
+        asked.insert(seq)
         undecided[seq] = (key.code, flags)
         lastSent = seq
         engine.send(sid, request)
         if Log.debug {
-            Log.write("down \(key.code) on \(key.keyboard) seq \(seq) phase \(phase.rawValue) late \(Int(nowMs()) - Int(t))")
+            Log.write("down \(key.code) on \(key.keyboard) seq \(seq) phase \(input.phase.rawValue) late \(Int(nowMs()) - Int(t))")
         }
         return seq
-    }
-
-    /// A key that does not go to the engine and has a 「常時」 command (KEYBIND §7.5): the command
-    /// runs here and the key is eaten. false: no such command, or it could not run; the key passes.
-    private func runGlobal(_ key: Down) -> Bool {
-        guard let table = Engine.shared.table?.forKeyboard(key.keyboard), let vk = key.vk, let field = field else { return false }
-        let flags = key.flags
-        let command = table.globalVk(vk, shift: flags.contains(.shift), ctrl: flags.contains(.control),
-                                     alt: flags.contains(.option), win: flags.contains(.command),
-                                     phase: roman ? .direct : phase)
-        if command.isEmpty { return false }
-        if Log.debug { Log.write("global \(command) for \(key.code)") }
-        // A send_* key the event tap did not send itself (KeyTap.sends). The pressed key is eaten
-        // and changes nothing: it gets the waiting mark, as in decide().
-        let sent = YRKeyTable.sentVk(command)
-        if sent != 0 {
-            guard Keys.canSend(sent) else { return false }
-            mark(field)
-        }
-        return run(command, field)
     }
 
     /// DESIGN「通信」: the text left of the caret when an input starts, and the commit it follows.
     private func addContext(_ request: inout [String: Any]) {
         // Terminal answers with the text on its screen, prompt included (MACOS.md §6.4).
-        guard let field = field, field.bundleIdentifier() != "com.apple.Terminal" else { return }
+        guard let field = field, input.client != .terminal else { return }
         let caret = field.selectedRange().location
         var left: String?
         if caret != NSNotFound {
@@ -230,7 +205,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         let seq = Engine.shared.nextSeq()
         var message: [String: Any] = ["seq": seq, "op": op, "t": nowMs()]
         message.merge(extra) { _, new in new }
-        waiting.append(seq)
+        input.sent(seq)
         lastSent = seq
         Engine.shared.send(sid, message)
     }
@@ -238,16 +213,21 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     // -- the engine's answers --------------------------------------------------------------
 
     func receive(_ m: YRMessage) {
+        input.perform { apply(m) }
+    }
+
+    private func apply(_ m: YRMessage) {
         if m.event == "lm_done" { request("resolve") }
         // DESIGN「見えている文字の確定」: the engine ended, and every conversion with it.
         if m.event == "reset" || m.state == "down" { engineLost() }
         if m.event == "state" { noticed = false }
         guard m.hasSeq else { return }
         let seq = Int(m.seq)
-        waiting.removeAll { $0 <= seq }
+        input.answered(seq)
         // DESIGN「打鍵の処理」4: the engine did not get this request (it is starting or down):
         // its key goes to the application.
         if !m.state.isEmpty {
+            undecided[seq] = nil
             if asked.contains(seq) { answers[seq] = (false, false) }
             return
         }
@@ -278,30 +258,18 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         applied += 1
         let mine = applied
         if m.error {
-            phase = .empty
-            idle = true
+            input.reset()
+            setTimer(nil)
+            setSuggestTimer(nil)
             CandidateWindow.shared.hide()
             commitShown(field)
             return
         }
         let commit = m.commit
-        if !commit.isEmpty {
-            shown = ""
-            placeholder = false
-            commits += 1
-            lastCommit = (seq, commit)
-        }
-        // The waiting mark stays while the key that will replace it is being answered.
-        let keep = placeholder && m.composition.isEmpty && !asked.isEmpty
-        let marked = (!m.composition.isEmpty || !shown.isEmpty) && !keep ? markedText(m) : nil
-        if marked != nil {
-            shown = m.composition
-            placeholder = false
-        }
-        if m.hasPhase { phase = m.phase }
-        idle = m.fsmIdle
+        if !commit.isEmpty { lastCommit = (seq, commit) }
+        let marked = input.apply(m, answeringDown: !asked.isEmpty) ? markedText(m) : nil
         setSuggestTimer(m.hasSuggestAt ? m.suggestAt : nil)
-        setTimer(m.hasTimer && !m.pending ? m.timer : nil)
+        setTimer(input.deadline)
 
         let nowhere = NSRange(location: NSNotFound, length: NSNotFound)
         if !commit.isEmpty { field.insertText(commit, replacementRange: nowhere) }
@@ -349,9 +317,9 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
             guard Keys.canSend(vk) else { return false }
             // Once the pressed key is answered: the waiting mark it got goes, then the key is sent.
             DispatchQueue.main.async {
-                if self.placeholder, let field = self.field {
+                if self.input.marked == .waiting, let field = self.field {
                     self.applied += 1
-                    self.commitShown(field)
+                    self.input.perform { self.commitShown(field) }
                 }
                 Keys.send(vk)
             }
@@ -370,13 +338,11 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
 
     private func engineLost() {
         applied += 1
-        waiting.removeAll()
+        input.reset(disconnected: true)
         undecided.removeAll()
         setTimer(nil)
         setSuggestTimer(nil)
         CandidateWindow.shared.hide()
-        phase = .empty
-        idle = true
         if let field = field { commitShown(field) }
     }
 
@@ -444,7 +410,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         source.setEventHandler { [weak self] in
             guard let self = self else { return }
             self.suggestTimer = nil
-            if self.waiting.isEmpty { self.request("suggest") }
+            if self.input.waiting.isEmpty { self.request("suggest") }
         }
         suggestTimer = source
         source.resume()
@@ -453,14 +419,12 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     // -- ending the input -------------------------------------------------------------------
 
     private func commitShown(_ field: IMKTextInput) {
-        guard !shown.isEmpty else { return }
-        let text = shown, mark = placeholder
-        shown = ""
-        placeholder = false
-        if mark {
+        switch input.takeMarkedText() {
+        case .none: return
+        case .waiting:
             field.setMarkedText("", selectionRange: NSRange(location: 0, length: 0),
                                 replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
-        } else {
+        case .text(let text):
             field.insertText(text, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
         }
     }
@@ -468,21 +432,19 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
     /// The OS ends the input (a click, another field, another input source): what is on screen is
     /// committed as it is, and the engine starts afresh.
     override func commitComposition(_ sender: Any!) {
-        if Log.debug { Log.write("commitComposition shown \(shown.count) phase \(phase.rawValue) idle \(idle)") }
-        applied += 1
-        CandidateWindow.shared.hide()
-        setSuggestTimer(nil)
-        // A first key whose chord is being judged shows nothing yet, and the engine holds it.
-        if phase != .empty || !idle || !waiting.isEmpty {
-            setTimer(nil)
-            phase = .empty
-            idle = true
-            request("reset")
-            undecided.removeAll()
-            ignoreBefore = waiting.last ?? ignoreBefore
+        input.perform {
+            applied += 1
+            CandidateWindow.shared.hide()
+            setSuggestTimer(nil)
+            if input.needsReset {
+                setTimer(nil)
+                input.reset()
+                undecided.removeAll()
+                request("reset")
+                ignoreBefore = lastSent
+            }
+            if let field = (sender as? IMKTextInput) ?? field { commitShown(field) }
         }
-        // Last: it calls the application.
-        if let field = (sender as? IMKTextInput) ?? field { commitShown(field) }
     }
 
     // -- the input menu (DESIGN「メニュー」) ----------------------------------------------------
@@ -524,14 +486,13 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         noticed = false
         Engine.shared.start()
         KeyTap.shared.start(ask: true)
-        KeyTap.shared.listen(self, active: true, kana: !roman)
-        tellTap()
+        KeyTap.shared.listen(self, active: true, kana: !roman, quiet: input.quiet)
         super.activateServer(sender)
     }
 
     override func deactivateServer(_ sender: Any!) {
         if Log.debug { Log.write("deactivate sid \(sid)") }
-        KeyTap.shared.listen(self, active: false, kana: false)
+        KeyTap.shared.listen(self, active: false, kana: false, quiet: false)
         commitComposition(sender)
         super.deactivateServer(sender)
     }
@@ -542,7 +503,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
             let nowRoman = mode == "com.apple.inputmethod.Roman"
             if nowRoman && !roman { commitComposition(sender) }
             roman = nowRoman
-            KeyTap.shared.listen(self, active: true, kana: !roman)
+            KeyTap.shared.listen(self, active: true, kana: !roman, quiet: input.quiet)
         }
         super.setValue(value, forTag: tag, client: sender)
     }
