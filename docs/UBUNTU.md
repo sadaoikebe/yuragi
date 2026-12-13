@@ -212,6 +212,7 @@ JIS のキーボードだけにあるキー。右の列は、Ubuntu の日本語
 - 窓は GTK で作る〔提案〕。画面の並びと文言は Windows 版・macOS 版と同じで、処理は、子プロセスの `admin_service` に今と同じ通信で頼み、返ってきた文言を並べる。
 - 窓は、エンジンと同じ言語で書き、Ubuntu に入っている実行環境と GTK で動かす。IBus のパッケージがその 2 つを必要とするので、IBus があれば入っている〔配布元〕。同梱ランタイムには GTK が無い。CPU ごとのビルドは要らない。
 - `admin_service` は同梱ランタイムで動かす（`engine.json` の `admin_args`）。
+- 「キー」の画面の表示と「キーを押して選ぶ」には、IBus で「ゆらぎ」の US 配列を選んでいれば US 配列を、それ以外では JIS 配列を使う。JIS 配列で FMV-KB232 を選んでいればその刻印で表示する。
 - 開くのは入力プログラム。メニューの「設定を開く」、`open_settings`・`open_word_register` のコマンド、`broker_core` の `OpenAdmin` で、`engine.json` の `settings`（窓のスクリプトの場所）を、`engine.json` の場所を引数にして起動する。
 - 窓は 1 枚。開いているときにもう一度起動されたら、開いている窓を前に出して終わる。
 - 設定を変えたあとのエンジンの起動し直し（`retry`）と、キーの割り当て・単語・学習の読み直し（`reload_keymap`・`reload_data`）は、`admin_service` が `broker_client.py` でソケットに送る。今と同じ。

@@ -34,7 +34,7 @@ struct KeyPane: View {
                 ProgressView()
             }
         }
-        .task { if model.keys == nil { await model.loadKeys(selected: nil) } }
+        .task { await model.loadKeys(selected: selection, keyboard: Keys.keyboard(0)) }
         .sheet(isPresented: $pressing) {
             KeyPress { key in
                 Task {
@@ -73,6 +73,7 @@ struct KeyPane: View {
             }
             Spacer()
             if !keys.notes.isEmpty { Button("読み込みの記録（\(keys.notes.count)）") { showingNotes = true } }
+            Text(keys.keyboard).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -80,7 +81,7 @@ struct KeyPane: View {
 
     private func table(_ keys: KeyTable) -> some View {
         Table(keys.rows, selection: $selection) {
-            TableColumn("キー") { Text($0.key).fontWeight(.medium) }.width(min: 80, ideal: 120)
+            TableColumn("キー") { Text($0.label).fontWeight(.medium).help($0.label) }.width(min: 96, ideal: 140)
             TableColumn(title(keys, 0)) { cell($0, 0) }.width(min: 60, ideal: 96)
             TableColumn(title(keys, 1)) { cell($0, 1) }.width(min: 60, ideal: 96)
             TableColumn(title(keys, 2)) { cell($0, 2) }.width(min: 60, ideal: 96)
@@ -124,7 +125,7 @@ struct KeyDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(detail.key).font(.headline)
+            Text(detail.label).font(.headline)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: 4),
                       alignment: .leading, spacing: 8) {
                 ForEach(detail.phases) { phase in
@@ -164,17 +165,21 @@ struct KeyPress: View {
     @EnvironmentObject private var model: Model
     @Environment(\.dismiss) private var dismiss
     let picked: (String) -> Void
+    @State private var picking = false
     @State private var monitor: Any?
     @State private var told: NSObjectProtocol?
     @State private var message = ""
 
     private func press(_ vk: UInt32, _ mods: [String], _ keyboard: String) {
+        guard !picking else { return }
+        picking = true
         Task {
             let pressed = await model.press(vk, mods, keyboard)
             if pressed.ok, let key = pressed.key {
                 picked(key)
                 dismiss()
             } else {
+                picking = false
                 message = pressed.message
             }
         }
@@ -184,8 +189,9 @@ struct KeyPress: View {
         VStack(spacing: 12) {
             Image(systemName: "keyboard").font(.system(size: 40)).foregroundStyle(.secondary)
             Text("キーを押してください").font(.headline)
-            Text("Shift・Control・Option と組み合わせられます。")
-                .font(.callout).foregroundStyle(.secondary)
+            if let modifiers = model.keys?.modifiers {
+                Text("\(modifiers) と組み合わせられます。").font(.callout).foregroundStyle(.secondary)
+            }
             Text(message).font(.callout).foregroundStyle(.red).frame(minHeight: 18)
             Button("キャンセル") { dismiss() }
         }
@@ -196,15 +202,14 @@ struct KeyPress: View {
                 if event.modifierFlags.contains(.command) { return event }  // Command+Q and the like
                 let type = event.cgEvent?.getIntegerValueField(.keyboardEventKeyboardType) ?? 0
                 let keyboard = Keys.keyboard(Int(type))
-                guard let vk = Keys.vk(event.keyCode, on: keyboard) else {
+                guard let vk = Keys.thumbs[event.keyCode] ?? Keys.vk(event.keyCode, on: keyboard) else {
                     message = "このキーは割り当てに使えません"
                     return nil
                 }
                 press(vk, Keys.mods(event.modifierFlags), keyboard)
                 return nil
             }
-            // 無変換, 変換 and カタカナひらがなローマ字 of a JIS keyboard made for Windows are no events
-            // (MACOS.md §5.2): the input program reads them and tells this window.
+            // JIS keys that don't reach the window as keyDown (MACOS.md §5.2).
             told = DistributedNotificationCenter.default().addObserver(forName: Keys.pressed, object: nil, queue: .main) { note in
                 guard let vk = note.userInfo?["vk"] as? Int, let mods = note.userInfo?["mods"] as? [String] else { return }
                 press(UInt32(vk), mods, "jis106")

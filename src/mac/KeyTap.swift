@@ -181,6 +181,14 @@ final class KeyTap {
         Log.write("event tap on")
     }
 
+    private func notifySettings(_ vk: UInt32, _ flags: CGEventFlags) {
+        let mods = Keys.mods(NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue)))
+        DispatchQueue.main.async {
+            DistributedNotificationCenter.default().postNotificationName(
+                Keys.pressed, object: nil, userInfo: ["vk": Int(vk), "mods": mods], deliverImmediately: true)
+        }
+    }
+
     /// On the tap's thread. false: the event is kept from the OS.
     private func seen(_ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -197,6 +205,11 @@ final class KeyTap {
         if made && !down { return true }
         state.lock()
         let keyboard = Int(event.getIntegerValueField(.keyboardEventKeyboardType))
+        // The OS or the tap can take 英数 and かな before the key picker gets a keyDown.
+        if down, !made, settingsInFront, let vk = Keys.thumbs[code], Keys.keyboard(keyboard) == "jis106",
+           !event.flags.contains(.maskCommand), event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+            notifySettings(vk, event.flags)
+        }
         // A key that turns the kana input on is kept from everyone, with its repeats and its up.
         // 英数, かな and Control+Space are not such keys: the OS changes the input source for them itself.
         let ofOS = Keys.thumbs[code] != nil || (code == Keys.space && event.flags.contains(.maskControl))
@@ -264,11 +277,7 @@ final class KeyTap {
         // The settings window picks a key by pressing it (KeyPane.swift), and gets no event for these.
         if down, settingsInFront {
             state.unlock()
-            let mods = Keys.mods(NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue)))
-            DispatchQueue.main.async {
-                DistributedNotificationCenter.default().postNotificationName(
-                    Keys.pressed, object: nil, userInfo: ["vk": Int(vk), "mods": mods], deliverImmediately: true)
-            }
+            notifySettings(vk, flags)
             return
         }
         if down, wakes(vk, on: "jis106", flags) {

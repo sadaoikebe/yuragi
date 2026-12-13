@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from yuragi.chord.keys import Chord
 from yuragi.ime import admin_service, broker_client, keymap
 from yuragi.ime.admin_ui import AdminModel
 
@@ -90,6 +91,19 @@ class ServiceTest(unittest.TestCase):
         oem_3 = 0xC0  # ` on a US keyboard, @ on a JIS one
         self.assertEqual(self.ask("key_press", vk=oem_3, mods=["ctrl"])["key"], "Ctrl+`")
         self.assertEqual(self.ask("key_press", vk=oem_3, mods=["ctrl"], keyboard="jis106")["key"], "Ctrl+@")
+
+    def test_editing_mac_eisu_keeps_the_separate_windows_eisu_binding(self):
+        self.assertTrue(self.ask("set_setting", name="keys", value="macOS")["ok"])
+        before = keymap.load_keymap(self.dir).compile()
+        with mock.patch("sys.platform", "darwin"):
+            table = self.ask("keys", keyboard="jis106")
+            row, = [row for row in table["rows"] if row["label"] == "英数"]
+            pressed = self.ask("key_press", keyboard="jis106", vk=0x1D, mods=[])
+            self.assertEqual(pressed["key"], row["key"])
+            self.assertTrue(self.ask("key_assign", key=row["key"], phase="global", choice="IME オン")["ok"])
+        after = keymap.load_keymap(self.dir).compile()
+        self.assertEqual(after.command_for("direct", Chord("無変換")).id, "ime_on")
+        self.assertEqual(after.command_for("direct", Chord("英数")), before.command_for("direct", Chord("英数")))
 
     def change_a_row(self):
         self.ask("key_press", vk=0x51, mods=["ctrl", "shift"])  # Q

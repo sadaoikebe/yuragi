@@ -15,11 +15,12 @@ import json
 from pathlib import Path
 import sys
 
-from yuragi.chord.keys import KEYBOARDS, Chord, modifier_bits
+from yuragi.chord.keys import Chord, modifier_bits
 from . import broker_client, keymap, personal
 from .admin_ui import SETTINGS, AdminModel, Outcome
 from .commands import COMMANDS
-from .keyboard_setting import system_keyboard
+from .key_display import KeyDisplay
+from .keyboard_setting import key_keyboards, system_keyboard
 
 KEYS = "keys"  # the first pane's row for the keys typing uses: keymap.json's, not config.json's
 FOLLOW_PRESET = "プリセットに従う"
@@ -54,9 +55,8 @@ class KeyEditor:
     def __init__(self, model: AdminModel):
         self.model = model
         self.settings: keymap.KeymapSettings | None = None
-        self.added: set[Chord] = set()
-        self.chords: dict[str, Chord] = {}
         self.keyboard = system_keyboard()
+        self.display = KeyDisplay(self.keyboard, sys.platform)
 
     def _open(self) -> keymap.KeymapSettings:
         if self.settings is None:
@@ -95,21 +95,32 @@ class KeyEditor:
         self._open().choose(self._targets()[index])
         return self._save()
 
-    def view(self) -> dict:
+    def _display_for(self, keyboard: str | None) -> KeyDisplay:
+        # Mac and Ubuntu supply the layout. Windows uses the system's Japanese driver.
+        layouts = key_keyboards(self.model.keyboard_choice())
+        layout = layouts.get(keyboard or self.keyboard.name, self.keyboard)
+        if layout == self.display.keyboard and sys.platform == self.display.platform:
+            return self.display
+        return KeyDisplay(layout, sys.platform)
+
+    def view(self, keyboard: str | None = None) -> dict:
+        self.display = self._display_for(keyboard)
         settings = self._open()
         rows = settings.bindings()
-        keys = sorted(self.added | {key for _, key in rows}, key=lambda k: str(k).casefold())
-        self.chords = {str(key): key for key in keys}
+        self.display.set_rows(key for _, key in rows)
         own = settings.use == keymap.CUSTOM
         return {
+            "keyboard": self.display.title,
+            "modifiers": self.display.modifiers,
             "presets": self.labels(),
             "selected": self._targets().index(settings.used),
             "custom": own,
             "name": settings.customs[settings.selected].name if own else "",
             "notes": ([settings.error] if settings.error else []) + settings.notes,
             "phases": list(PHASES.values()),
-            "rows": [{"key": name, "cells": [cell(rows, phase, key) for phase in PHASES]}
-                     for name, key in self.chords.items()],
+            "rows": [{"key": name, "label": self.display.label(key),
+                      "cells": [cell(rows, phase, key) for phase in PHASES]}
+                     for name, key in self.display.chords.items()],
         }
 
     def rename(self, name: str) -> Outcome:
@@ -138,7 +149,7 @@ class KeyEditor:
 
     def detail(self, key: str) -> dict:
         """What one key does in each phase, and what it can be given there."""
-        settings, chord = self._open(), self.chords[key]
+        settings, chord = self._open(), self.display.chords[key]
         active = settings.customs[settings.selected].overrides if settings.use == keymap.CUSTOM else {}
         rows = settings.bindings()
         phases = []
@@ -152,15 +163,15 @@ class KeyEditor:
                            "now": cell(rows, phase, chord),
                            "choices": [FOLLOW_PRESET, REMOVE, *self._choices(phase, chord)]
                            if allowed else []})
-        return {"key": key, "phases": phases}
+        return {"key": key, "label": self.display.label(chord), "phases": phases}
 
     def assign(self, key: str, phase: str, choice: str) -> Outcome:
-        settings, chord = self._open(), self.chords[key]
+        settings, chord = self._open(), self.display.chords[key]
         if phase not in PHASES or not keymap.chord_allowed(phase, chord):
-            return Outcome(False, f"{key} は「{PHASES.get(phase, phase)}」に割り当てられません")
+            return Outcome(False, f"{self.display.label(chord)} は「{PHASES.get(phase, phase)}」に割り当てられません")
         choices = self._choices(phase, chord)
         if choice not in (FOLLOW_PRESET, REMOVE, *choices):
-            return Outcome(False, f"{key} に「{choice}」は割り当てられません")
+            return Outcome(False, f"{self.display.label(chord)} に「{choice}」は割り当てられません")
         if settings.use != keymap.CUSTOM:
             if choice == FOLLOW_PRESET:
                 return Outcome(True, "")  # a preset as it is: nothing to copy it for
@@ -177,16 +188,18 @@ class KeyEditor:
         keyboard: the one it was pressed on, where the window knows (docs/MACOS.md §5.1)."""
         self._open()
         if "win" in mods:
-            return {"ok": False, "message": "Command を使うキーは割り当てられません"}
-        chord = KEYBOARDS.get(keyboard, self.keyboard).chord(vk, modifier_bits(mods, set()))
+            name = {"darwin": "Command", "win32": "Windows"}.get(sys.platform, "Super")
+            return {"ok": False, "message": f"{name} を使うキーは割り当てられません"}
+        display = self._display_for(keyboard)
+        chord = display.keyboard.chord(vk, modifier_bits(mods, set()))
         try:
             Chord.parse(str(chord))
         except ValueError:
             return {"ok": False, "message": "このキーは割り当てに使えません"}
         if not any(keymap.chord_allowed(phase, chord) for phase in PHASES):
-            return {"ok": False, "message": f"{chord} は割り当てに使えません"}
-        if str(chord) not in self.chords:
-            self.added.add(chord)
+            return {"ok": False, "message": f"{display.label(chord)} は割り当てに使えません"}
+        self.display = display
+        self.display.pick(chord)
         return {"ok": True, "message": "", "key": str(chord)}
 
 
@@ -265,7 +278,7 @@ class Service:
         if op == "restart":
             return m.restart_engine()
         if op == "keys":
-            return keys.view()
+            return keys.view(msg.get("keyboard"))
         if op == "key_preset":
             return keys.select(msg["index"])
         if op == "key_rename":

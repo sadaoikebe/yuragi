@@ -49,11 +49,14 @@ struct Status: Decodable {
 
 struct KeyRow: Decodable, Identifiable {
     var key: String
+    var label: String
     var cells: [String]
     var id: String { key }
 }
 
 struct KeyTable: Decodable {
+    var keyboard: String
+    var modifiers: String
     var presets: [String]
     var selected: Int
     var custom: Bool
@@ -74,6 +77,7 @@ struct PhaseChoice: Decodable, Identifiable {
 
 struct KeyDetail: Decodable {
     var key: String
+    var label: String
     var phases: [PhaseChoice]
 }
 
@@ -137,8 +141,11 @@ final class Model: ObservableObject {
 
     // -- keys ------------------------------------------------------------------------------
 
-    func loadKeys(selected key: String?) async {
-        if let table: KeyTable = await get("keys") { keys = table }
+    private var keyLayout = Keys.keyboard(0)
+
+    func loadKeys(selected key: String?, keyboard: String? = nil) async {
+        if let keyboard { keyLayout = keyboard }
+        if let table: KeyTable = await get("keys", ["keyboard": keyLayout]) { keys = table }
         if let key, keys?.rows.contains(where: { $0.key == key }) == true {
             detail = await get("key_detail", ["key": key])
         } else {
@@ -154,7 +161,9 @@ final class Model: ObservableObject {
     }
 
     func press(_ vk: UInt32, _ mods: [String], _ keyboard: String) async -> Pressed {
-        await get("key_press", ["vk": Int(vk), "mods": mods, "keyboard": keyboard])
+        let result: Pressed = await get("key_press", ["vk": Int(vk), "mods": mods, "keyboard": keyboard])
             ?? Pressed(ok: false, message: "ゆらぎの設定を読み書きできません", key: nil)
+        if result.ok { keyLayout = keyboard }
+        return result
     }
 }

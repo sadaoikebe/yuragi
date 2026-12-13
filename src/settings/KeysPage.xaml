@@ -7,7 +7,7 @@
         <DataTemplate x:Key="KeyRow" x:DataType="local:KeyRow">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="1.4*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
@@ -17,7 +17,8 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{x:Bind Key}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{x:Bind Label}" ToolTipService.ToolTip="{x:Bind Label}"
+                           Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Grid.Column="1" Text="{x:Bind Cells[0]}" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Grid.Column="2" Text="{x:Bind Cells[1]}" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Grid.Column="3" Text="{x:Bind Cells[2]}" TextTrimming="CharacterEllipsis"/>
@@ -68,6 +69,8 @@
             </Button>
             <!-- While it is on, the next key pressed is selected in the table; a key the table lacks gets a row. -->
             <ToggleButton x:Name="Press" Content="キーを押して選ぶ" PreviewKeyDown="OnPress"/>
+            <TextBlock x:Name="KeyboardName" VerticalAlignment="Center" Margin="8,0,0,0"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
         <ContentControl x:Name="Phases" Grid.Row="1" ContentTemplate="{StaticResource KeyRow}" Margin="16,0,12,0"
                         HorizontalContentAlignment="Stretch" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>

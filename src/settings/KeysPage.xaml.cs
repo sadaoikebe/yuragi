@@ -43,7 +43,8 @@ public sealed partial class KeysPage : UserControl, IPane
         Notes.Visibility = table.Notes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Notes.Content = $"読み込みの記録（{table.Notes.Length}）";
         NotesText.Text = string.Join("\n", table.Notes);
-        Phases.Content = new KeyRow("キー", table.Phases);
+        KeyboardName.Text = table.Keyboard;
+        Phases.Content = new KeyRow("", "キー", table.Phases);
         await ShowDetail();
     }
 

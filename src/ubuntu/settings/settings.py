@@ -168,7 +168,6 @@ class Window(Gtk.ApplicationWindow):
         self.service = Service(config)
         self.keys = Keys()
         self.state: dict = {}
-        self.key_table: dict | None = None
         self.key_selected: str | None = None
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
@@ -222,7 +221,6 @@ class Window(Gtk.ApplicationWindow):
         outcome = self.service.call(op, **args) or {"ok": False, "message": UNREACHABLE}
         if not quiet or not outcome["ok"]:
             self.tell(outcome)
-        self.key_table = None  # the keys typing uses may have changed: the key pane reads them again
         self.reload()
         return outcome
 
@@ -453,11 +451,9 @@ class Window(Gtk.ApplicationWindow):
     # -- キー -----------------------------------------------------------------------------------
 
     def key_pane(self, box: Gtk.Box) -> None:
-        if self.key_table is None:
-            self.key_table = self.get("keys")
-            if self.key_table is None:
-                return
-        keys = self.key_table
+        keys = self.get("keys", keyboard=Keys.keyboard())
+        if keys is None:
+            return
         presets = Gtk.ComboBoxText()
         for text in keys["presets"]:
             presets.append_text(text)
@@ -467,34 +463,39 @@ class Window(Gtk.ApplicationWindow):
         header = [label("キー設定"), presets]
         if keys["custom"]:
             rename = Gtk.Button(label="名前を変更…")
-            rename.connect("clicked", lambda *_: self.rename_keys())
+            rename.connect("clicked", lambda *_: self.rename_keys(keys["name"]))
             delete = Gtk.Button(label="削除…")
             delete.connect("clicked", lambda *_: confirm(
                 self, f"「{keys['presets'][keys['selected']]}」を削除しますか？", "削除",
                 "このキー設定で変えた割り当ては消えます。もとにしたプリセットに戻ります。") and self.key_act("key_delete"))
             header += [rename, delete]
-        notes = None
         if keys["notes"]:
             notes = Gtk.Button(label=f"読み込みの記録（{len(keys['notes'])}）")
             notes.connect("clicked", lambda *_: self.key_notes(keys["notes"]))
-        box.pack_start(bar(*header, end=notes), False, False, 0)
+            header.append(notes)
+        box.pack_start(bar(*header, end=label(keys["keyboard"], "dim-label")), False, False, 0)
         box.pack_start(Gtk.Separator(), False, False, 0)
 
-        view, store, scroll = table_view(["キー", *keys["phases"]], [str] * (1 + len(keys["phases"])))
+        # Keep the keymap name in a hidden last column. Labels depend on the keyboard.
+        key_column = 1 + len(keys["phases"])
+        view, store, scroll = table_view(["キー", *keys["phases"]], [str] * (key_column + 1))
         for row in keys["rows"]:
-            store.append([row["key"], *row["cells"]])
+            store.append([row["label"], *row["cells"], row["key"]])
         box.pack_start(scroll, True, True, 0)
         for row in store:
-            if row[0] == self.key_selected:
+            if row[key_column] == self.key_selected:
                 view.get_selection().select_iter(row.iter)
                 GLib.idle_add(lambda path=row.path: view.scroll_to_cell(path, None, False, 0, 0) and False)
+                break
+        else:
+            self.key_selected = None
         detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.pack_start(detail, False, False, 0)
         self.key_detail(detail)
 
         def changed(selection):
             model, row = selection.get_selected()
-            key = model[row][0] if row is not None else None
+            key = model[row][key_column] if row is not None else None
             if key != self.key_selected:
                 self.key_selected = key
                 clear(detail)
@@ -516,7 +517,7 @@ class Window(Gtk.ApplicationWindow):
         if detail is None:
             return
         box.pack_start(Gtk.Separator(), False, False, 0)
-        box.pack_start(label(detail["key"]), False, False, 6)
+        box.pack_start(label(detail["label"]), False, False, 6)
         grid = Gtk.Grid(column_spacing=12, row_spacing=8, margin=12, column_homogeneous=True)
         for index, phase in enumerate(detail["phases"]):
             cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -540,7 +541,6 @@ class Window(Gtk.ApplicationWindow):
 
     def key_act(self, op: str, **args) -> None:
         self.tell(self.service.call(op, **args) or {"ok": False, "message": UNREACHABLE})
-        self.key_table = None
         self.reload()  # the first pane lists the user's own keys by name
 
     def press_key(self) -> None:
@@ -580,14 +580,13 @@ class Window(Gtk.ApplicationWindow):
         dialog.show_all()
         dialog.run()
         dialog.destroy()
-        self.key_table = None
         self.show_pane(keep_notice=True)
 
-    def rename_keys(self) -> None:
+    def rename_keys(self, current: str) -> None:
         dialog = Gtk.Dialog(title="キー設定の名前を変更", transient_for=self, modal=True)
         dialog.add_buttons("キャンセル", Gtk.ResponseType.CANCEL, "変更", Gtk.ResponseType.OK)
         dialog.set_default_response(Gtk.ResponseType.OK)
-        name = Gtk.Entry(text=self.key_table["name"] if self.key_table else "", placeholder_text="ユーザー定義",
+        name = Gtk.Entry(text=current, placeholder_text="ユーザー定義",
                          activates_default=True, margin=16)
         dialog.get_content_area().add(name)
         dialog.show_all()

@@ -138,6 +138,9 @@ class AdminModel:
         with contextlib.redirect_stderr(io.StringIO()):
             return config.load(self.config_file)
 
+    def keyboard_choice(self) -> str:
+        return self._values()["keyboard"]
+
     def learning_state(self) -> str:
         return self._values()["learning"]
 
