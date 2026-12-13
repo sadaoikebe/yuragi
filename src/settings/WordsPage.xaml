@@ -7,6 +7,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <!-- The fields' names differ from the columns': a column's binding would find the field. -->
         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -53,5 +54,10 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="12">
+            <Button Content="ファイルから取り込む…" Click="OnImport"
+                    ToolTipService.ToolTip="タブ区切りで、読み・単語の順に並べます。品詞は省略できます。文字コードは自動判別します。"/>
+            <TextBlock VerticalAlignment="Center" Text="個人辞書に登録した単語は、学習履歴を消しても残ります。"/>
+        </StackPanel>
     </Grid>
 </UserControl>

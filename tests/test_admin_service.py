@@ -24,6 +24,71 @@ class ServiceTest(unittest.TestCase):
     def ask(self, op, **fields):
         return self.service.reply(json.dumps({"op": op, **fields}))
 
+    def test_import_saves_only_the_reviewed_words_and_preserves_personal_data(self):
+        path = self.dir / "登録単語.txt"
+        path.write_text("おやゆび\t親指\t名詞\nにこら\tNICOLA\t固有名詞\tコメント\t分類\n"
+                        "にこら\t二虎羅\n", encoding="utf-8-sig")
+        db = self.dir / "personal_lexicon.jsonl"
+        old = b"# keep\r\nbroken\r\n" + json.dumps(
+            dict(reading="おやゆび", surface="親指", pos="姓", cost=123)).encode()
+        db.write_bytes(old)
+        history = self.dir / "learning.jsonl"
+        history.write_bytes(b"# untouched\n")
+        plan = self.ask("preview_import", path=str(path))
+        self.assertEqual(db.read_bytes(), old)
+        self.assertFalse(list(self.dir.glob("*.bak")))
+        path.unlink()  # A removable source can go away after preview.
+        result = self.ask("import_words", token=plan["token"])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(history.read_bytes(), b"# untouched\n")
+        self.assertTrue(db.read_bytes().startswith(old))
+        backup, = self.dir.glob("*.bak")
+        self.assertEqual(backup.read_bytes(), old)
+        words = self.ask("state")["words"]
+        self.assertCountEqual([(w["surface"], w["pos"]) for w in words],
+                              [("親指", "姓"), ("NICOLA", "固有名詞"), ("二虎羅", "名詞")])
+        self.assertFalse(self.ask("import_words", token=plan["token"])["ok"])
+        broker_client.reload_data.assert_called_once()
+
+    def test_import_rejects_stale_previews_and_handles_write_failure(self):
+        path = self.dir / "words.tsv"
+        db = self.dir / "personal_lexicon.jsonl"
+        path.write_text("あ\t亜", encoding="utf-8")
+        token = self.ask("preview_import", path=str(path))["token"]
+        path.write_text("い\t伊", encoding="utf-8")
+        current = self.ask("preview_import", path=str(path))["token"]
+        self.assertFalse(self.ask("import_words", token=token)["ok"])
+        self.assertFalse(db.exists())
+        db.write_bytes(b"# changed")
+        self.assertFalse(self.ask("import_words", token=current)["ok"])
+        token = self.ask("preview_import", path=str(path))["token"]
+        with mock.patch("yuragi.ime.personal.os.replace", side_effect=OSError("failed")):
+            self.assertFalse(self.ask("import_words", token=token)["ok"])
+        self.assertEqual(db.read_bytes(), b"# changed")
+        broker_client.reload_data.assert_not_called()
+
+    def test_japanist_reading_survives_a_skipped_word_but_not_a_bad_reading(self):
+        path = self.dir / "words.txt"
+        path.write_bytes(("登録単語ファイル\tV02.00\r\nふ\tFujitsu\t未知の品詞\r\n\t富士通\t組織名\r\n"
+                          "たかはし\t髙橋\t姓\r\nABC\t不正\t名詞\r\n\t別の語\t名詞").encode("cp932"))
+        plan = self.ask("preview_import", path=str(path))
+        self.assertTrue(self.ask("import_words", token=plan["token"])["ok"])
+        self.assertCountEqual([(w["reading"], w["surface"]) for w in self.ask("state")["words"]],
+                              [("ふ", "富士通"), ("たかはし", "髙橋")])
+
+    def test_opt_in_only_adds_valid_unknowns_and_keeps_explicit_pos(self):
+        path = self.dir / "words.tsv"
+        path.write_text("あ\t亜\t未知の品詞\n\t空欄\t未知の品詞\nABC\t不正\t未知の品詞\n"
+                        "い\t伊\t未知の品詞\nい\t伊\t姓\nい\t伊\t未知の品詞\n", encoding="utf-16")
+        plan = self.ask("preview_import", path=str(path))
+        self.assertTrue(self.ask("import_words", token=plan["token"])["ok"])
+        self.assertEqual([w["surface"] for w in self.ask("state")["words"]], ["伊"])
+        plan = self.ask("preview_import", path=str(path))
+        self.assertEqual(plan["optional"], 1)
+        self.assertTrue(self.ask("import_words", token=plan["token"], as_nouns=True)["ok"])
+        self.assertCountEqual([(w["surface"], w["pos"]) for w in self.ask("state")["words"]],
+                              [("亜", "名詞"), ("伊", "姓")])
+
     def test_words_are_listed_after_they_are_added(self):
         self.assertTrue(self.ask("add_word", reading="おやゆび", surface="親指", pos="名詞")["ok"])
         state = self.ask("state")

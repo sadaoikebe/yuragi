@@ -6,6 +6,15 @@ struct Outcome: Decodable {
     var message: String
 }
 
+struct ImportPreview: Decodable, Identifiable {
+    var count: Int
+    var optional: Int
+    var summary: String
+    var details: String
+    var token: String
+    var id: String { token }
+}
+
 struct Word: Decodable, Identifiable, Hashable {
     var reading: String
     var surface: String
@@ -113,6 +122,10 @@ final class Model: ObservableObject {
         // A request that failed answers with why.
         if let outcome = try? JSONDecoder().decode(Outcome.self, from: data) { notice = outcome }
         return nil
+    }
+
+    func previewImport(_ path: String) async -> ImportPreview? {
+        await get("preview_import", ["path": path])
     }
 
     func reload() async {

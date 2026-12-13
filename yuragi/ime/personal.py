@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import codecs
 from dataclasses import dataclass
+from functools import cache
 import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 
 from yuragi.lattice.expand import is_literal_face
 from yuragi.lattice.mozc_dict import Entry, MozcLex, pos_id
@@ -26,13 +28,25 @@ from .config import DEFAULT_RUNTIME_DIR
 DEFAULT_PERSONAL_PATH = DEFAULT_RUNTIME_DIR / "personal_lexicon.jsonl"
 # The default cost of a registered word (CONVERSION「辞書の重ね方」).
 DEFAULT_COST = 2600
-# A short list of what a user registers: its name in Mozc's id.def.
-POS_NAMES = {
-    "名詞": "名詞,一般", "サ変名詞": "名詞,サ変接続", "形容動詞": "名詞,形容動詞語幹",
-    "固有名詞": "名詞,固有名詞,一般", "人名": "名詞,固有名詞,人名,一般", "名": "名詞,固有名詞,人名,名",
-    "姓": "名詞,固有名詞,人名,姓", "地名": "名詞,固有名詞,地域,一般", "組織": "名詞,固有名詞,組織",
-    "副詞": "副詞,一般",
+# Display / JSONL name -> (Mozc id.def name, accepted aliases), in menu order.
+POS = {
+    "名詞": ("名詞,一般", ("一般名詞", "普通名詞")),
+    "サ変名詞": ("名詞,サ変接続", ("名詞サ変", "さ変名詞")),
+    "形容動詞": ("名詞,形容動詞語幹", ("名詞形動", "形動名詞")),
+    "固有名詞": ("名詞,固有名詞,一般", ("固有一般", "その他の固有名詞")),
+    "人名": ("名詞,固有名詞,人名,一般", ("固有人他",)),
+    "名": ("名詞,固有名詞,人名,名", ("固有人名",)),
+    "姓": ("名詞,固有名詞,人名,姓", ("固有人姓",)),
+    "地名": ("名詞,固有名詞,地域,一般", ("固有地名", "地名その他")),
+    "組織": ("名詞,固有名詞,組織", ("組織名", "固有組織", "社名")),
+    "副詞": ("副詞,一般", ()),
 }
+
+
+@cache
+def _lid(pos: str) -> int:
+    # Resolve only in the engine, after its dictionary directory is known.
+    return pos_id(POS[pos][0])
 
 
 @dataclass(frozen=True)
@@ -43,17 +57,28 @@ class Word:
     cost: int = DEFAULT_COST
 
     @property
-    def lid(self) -> int:
-        return pos_id(POS_NAMES[self.pos])
+    def key(self) -> tuple[str, str]:
+        return self.reading, self.surface
 
 
-def validate(reading: str, surface: str, pos: str) -> None:
+def validate_reading(reading: str, *, new: bool = True) -> None:
+    # Bound prefix storage for new registrations without hiding old JSONL rows.
+    if new and len(reading) > 256:
+        raise ValueError("読みが長すぎます（256 文字まで）")
     if not reading or is_literal_face(reading):
         raise ValueError("読みは、ひらがなと長音記号（ー）で入力してください")
+
+
+def validate_surface(surface: str) -> None:
     if not surface or surface != surface.strip():
         raise ValueError("単語を入力してください（前後に空白は入れられません）")
-    if pos not in POS_NAMES:
-        raise ValueError(f"品詞「{pos}」は使えません。次から選んでください: {'、'.join(POS_NAMES)}")
+
+
+def validate(reading: str, surface: str, pos: str, *, new: bool = True) -> None:
+    validate_reading(reading, new=new)
+    validate_surface(surface)
+    if pos not in POS:
+        raise ValueError(f"品詞「{pos}」は使えません。次から選んでください: {'、'.join(POS)}")
 
 
 def read_words(path: Path) -> list[Word]:
@@ -61,11 +86,15 @@ def read_words(path: Path) -> list[Word]:
     return scan_words(path)[0]
 
 
-def _lines(path: Path) -> list[bytes]:
+def snapshot(path: Path) -> bytes:
     try:
-        return Path(path).read_bytes().removeprefix(codecs.BOM_UTF8).splitlines()  # an editor's BOM
+        return Path(path).read_bytes()
     except FileNotFoundError:
-        return []
+        return b""
+
+
+def _lines(data: bytes) -> list[bytes]:
+    return data.removeprefix(codecs.BOM_UTF8).splitlines()  # an editor's BOM
 
 
 def _word(raw: bytes) -> Word | None:
@@ -74,7 +103,7 @@ def _word(raw: bytes) -> Word | None:
         row = json.loads(raw.decode("utf-8"))
         word = Word(row["reading"], row["surface"], row.get("pos", "名詞"),
                     int(row.get("cost", DEFAULT_COST)))
-        validate(word.reading, word.surface, word.pos)
+        validate(word.reading, word.surface, word.pos, new=False)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):  # UnicodeError is a ValueError
         return None
     return word
@@ -82,18 +111,61 @@ def _word(raw: bytes) -> Word | None:
 
 def scan_words(path: Path) -> tuple[list[Word], int]:
     """(valid rows as read_words, number of lines skipped as not a valid word)."""
+    return scan_snapshot(snapshot(path))
+
+
+def scan_snapshot(data: bytes) -> tuple[list[Word], int]:
     words: dict[tuple[str, str], Word] = {}
     skipped = 0
-    for raw in _lines(path):
+    for raw in _lines(data):
         if not raw.strip() or raw.lstrip().startswith(b"#"):
             continue
         word = _word(raw)
         if word is None:
             skipped += 1  # A hand edit gone wrong must not stop conversion (DESIGN「起動時の読み込み」).
             continue
-        words.pop((word.reading, word.surface), None)
-        words[(word.reading, word.surface)] = word
+        words.pop(word.key, None)
+        words[word.key] = word
     return list(words.values()), skipped
+
+
+def _encode(word: Word) -> bytes:
+    return json.dumps({"reading": word.reading, "surface": word.surface, "pos": word.pos,
+                       "cost": word.cost}, ensure_ascii=False).encode("utf-8")
+
+
+def _save(path: Path, original: bytes, data: bytes, *, backup: bool = False) -> Path | None:
+    """Replace the entire file together, checking for edits since it was read."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(out.name)
+    saved = None
+
+    def check_current() -> None:
+        if snapshot(path) != original:
+            raise ValueError("個人辞書が変わりました。もう一度内容を確認してください。")
+
+    try:
+        with out:
+            out.write(data)
+        if backup and original:
+            check_current()
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".bak",
+                                             delete=False) as f:
+                saved = Path(f.name)
+                f.write(original)
+        check_current()
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return saved
+
+
+def append_words(path: Path, original: bytes, words: list[Word]) -> Path | None:
+    """Add new pairs to the reviewed snapshot without rewriting even a malformed row."""
+    separator = b"\n" if original and not original.endswith(b"\n") else b""
+    rows = b"".join(_encode(word) + b"\n" for word in words)
+    return _save(path, original, original + separator + rows, backup=True)
 
 
 def _replace(path: Path, reading: str, surface: str, word: Word | None) -> bool:
@@ -103,18 +175,15 @@ def _replace(path: Path, reading: str, surface: str, word: Word | None) -> bool:
     words included: they are the user's, who may yet correct them. The file
     is replaced atomically (a reader never sees half a file)."""
     path = Path(path)
-    lines = _lines(path)
+    original = snapshot(path)
+    lines = _lines(original)
     kept = [raw for raw in lines
-            if (w := _word(raw)) is None or (w.reading, w.surface) != (reading, surface)]
+            if (w := _word(raw)) is None or w.key != (reading, surface)]
     if word is not None:
-        kept.append(json.dumps({"reading": word.reading, "surface": word.surface, "pos": word.pos,
-                                "cost": word.cost}, ensure_ascii=False).encode("utf-8"))
+        kept.append(_encode(word))
     elif len(kept) == len(lines):
         return False
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(b"".join(raw + b"\n" for raw in kept))
-    os.replace(tmp, path)
+    _save(path, original, b"".join(raw + b"\n" for raw in kept))
     return len(kept) - (word is not None) < len(lines)
 
 
@@ -164,13 +233,17 @@ class PersonalLexicon:
                 del self._original[reading]
                 continue
             merged = list(base or ())
+            positions = {}
+            for i, entry in enumerate(merged):
+                positions.setdefault(entry.surface, i)
             for w in by_reading[reading]:
                 # A known spelling keeps its POS and
                 # gets the cheaper cost; a new one gets the chosen POS.
                 # New Entry objects: the originals stay untouched for removal.
-                at = next((i for i, e in enumerate(merged) if e.surface == w.surface), None)
+                at = positions.get(w.surface)
                 if at is None:
-                    merged.append(Entry(w.surface, reading, w.lid, w.lid, w.cost))
+                    lid = _lid(w.pos)
+                    merged.append(Entry(w.surface, reading, lid, lid, w.cost))
                 else:
                     old = merged[at]
                     merged[at] = Entry(w.surface, reading, old.lid, old.rid,

@@ -210,18 +210,19 @@ class Service:
 
     def state(self) -> dict:
         m = self.model
-        store = m.learning_store()
+        words = m.words()
+        pairs = m.learned()
         learned = []
-        for pair in m.learned(store=store):
+        for pair in pairs:
             reading, surface, when, word = m.learned_row(pair)
             learned.append({"reading": reading, "surface": surface, "when": when, "word": bool(word)})
         return {
             "words": [{"reading": w.reading, "surface": w.surface, "pos": w.pos, "cost": w.cost}
-                      for w in m.words()],
+                      for w in words],
             "learned": learned,
-            "counts": m.learning_counts(store),
+            "counts": m.learning_counts(pairs, len(words)),
             "settings": self.settings(),
-            "pos": list(personal.POS_NAMES),
+            "pos": list(personal.POS),
             "default_cost": personal.DEFAULT_COST,
         }
 
@@ -265,6 +266,10 @@ class Service:
             return self.state()
         if op == "status":
             return self.status()
+        if op == "preview_import":
+            return m.preview_import(Path(msg["path"]))
+        if op == "import_words":
+            return m.import_words(msg["token"], msg.get("as_nouns") is True)
         if op == "add_word":
             return m.add_word(msg["reading"], msg["surface"], msg["pos"], msg.get("cost", ""))
         if op == "remove_word":

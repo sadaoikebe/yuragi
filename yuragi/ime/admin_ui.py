@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from datetime import datetime
 import io
 from pathlib import Path
+from uuid import uuid4
 
-from . import broker_client, config, keymap, learning_admin, personal
+from . import broker_client, config, keymap, learning_admin, personal, word_import
 from .learning import LearningStore
 
 
@@ -95,6 +96,38 @@ class SettingRow:
     slider: bool  # the window offers the choices as a slider's steps
 
 
+def import_summary(name: str, source: word_import.WordList, plan: word_import.ImportPlan) -> tuple[str, str]:
+    lines = [f"{name}　{source.encoding}", ""]
+    for w in plan.words[:5]:
+        lines.append(f"{w.reading[:30]} → {w.surface[:40]}（{w.pos}）")
+    if plan.words:
+        lines.append("")
+    lines.append(f"新しく登録できる単語　{len(plan.words):,} 件")
+    if plan.registered:
+        lines.append(f"登録済みの単語　{plan.registered:,} 件")
+    if source.errors:
+        lines.append(f"取り込めない行　{len(source.errors):,} 件")
+    if plan.optional:
+        lines.append("未対応の品詞を名詞にすると、短縮よみなども通常の変換候補になります。")
+    lines.append("登録済みの単語と学習履歴はそのまま残ります。")
+    if (plan.words or plan.optional) and plan.original:
+        lines.append("登録前に個人辞書をバックアップします。")
+
+    details = []
+    if source.japanist:
+        details.append(f"Japanist 形式　読みを補った行 {source.filled:,} 件")
+    if source.duplicates:
+        details.append(f"ファイル内の重複 {source.duplicates:,} 件")
+    if plan.optional:
+        details.append(f"未対応の品詞 {len(plan.optional):,} 件（先頭 100 件まで）")
+        for number, label, w in plan.optional[:100]:
+            details.append(f"{number} 行目　{w.reading[:30]} → {w.surface[:40]}（{label[:30]}）")
+    if source.errors:
+        details.append("取り込めない行（先頭 100 件まで）")
+        details.extend(f"{n} 行目　{reason}" for n, reason in source.errors[:100])
+    return "\n".join(lines), "\n".join(details)
+
+
 class AdminModel:
     """The window's behaviour, on the engine's files; every change re-reads them."""
 
@@ -104,11 +137,38 @@ class AdminModel:
         # The engine's files (yuragi.engine: --data-dir).
         self.personal_file = self.runtime_dir / "personal_lexicon.jsonl"
         self.learning_file = self.runtime_dir / "learning.jsonl"
+        self._preview: tuple[str, word_import.ImportPlan] | None = None
 
     # -- word registration (personal lexicon) --------------------------------
 
     def words(self) -> list[personal.Word]:
         return personal.read_words(self.personal_file)
+
+    def preview_import(self, path: Path) -> dict:
+        self._preview = None
+        source = word_import.read_import(path)
+        plan = word_import.plan_import(personal.snapshot(self.personal_file), source)
+        summary, details = import_summary(path.name, source, plan)
+        token = uuid4().hex
+        if plan.words or plan.optional:
+            self._preview = token, plan
+        return {"count": len(plan.words), "optional": len(plan.optional),
+                "summary": summary, "details": details, "token": token}
+
+    def import_words(self, token: str, as_nouns: bool) -> Outcome:
+        if not self._preview or token != self._preview[0]:
+            return Outcome(False, "もう一度取り込み内容を確認してください。")
+        _, plan = self._preview
+        self._preview = None
+        words = plan.selected(as_nouns)
+        if not words:
+            return Outcome(False, "登録する単語がありません。")
+        backup = personal.append_words(self.personal_file, plan.original, words)
+        broker_client.reload_data()
+        message = f"{len(words):,} 件を個人辞書に登録しました。"
+        if backup:
+            message += f" 登録前の辞書の控えは {backup} です。"
+        return Outcome(True, message)
 
     def add_word(self, reading: str, surface: str, pos: str = "名詞",
                  cost: str = "") -> Outcome:
@@ -148,10 +208,9 @@ class AdminModel:
         """The history read once: what one refresh of the window shows comes from it."""
         return LearningStore(self.learning_file) if self.learning_file.exists() else None
 
-    def learned(self, store: LearningStore | None = None) -> list[learning_admin.LearnedPair]:
-        if store is None and (store := self.learning_store()) is None:
-            return []
-        return learning_admin.pairs(store)
+    def learned(self) -> list[learning_admin.LearnedPair]:
+        store = self.learning_store()
+        return learning_admin.pairs(store) if store is not None else []
 
     @staticmethod
     def learned_row(pair: learning_admin.LearnedPair) -> tuple[str, str, str, str]:
@@ -163,11 +222,10 @@ class AdminModel:
             when = ""
         return (pair.reading, pair.surface, when, "○" if pair.user_word else "")
 
-    def learning_counts(self, store: LearningStore | None = None) -> str:
-        pairs = self.learned(store=store)
+    def learning_counts(self, pairs: list[learning_admin.LearnedPair], registered: int) -> str:
         words = sum(p.user_word for p in pairs)
         return (f"学習: {LEARNING_STATES[self.learning_state()]} ・ 学習した変換 {len(pairs)} 件"
-                f"（うち単語として覚えたもの {words} 件） ・ 登録した単語 {len(self.words())} 件")
+                f"（うち未知語の自動学習 {words} 件） ・ 登録した単語 {registered} 件")
 
     def forget(self, reading: str, surface: str) -> Outcome:
         if not self.learning_file.exists():
@@ -260,7 +318,7 @@ class AdminModel:
         if store is not None:
             pairs = learning_admin.pairs(store)
             rows += [("学習した変換", f"{len(pairs)} 件"),
-                     ("　うち単語として覚えたもの", f"{sum(p.user_word for p in pairs)} 件"),
+                     ("　うち未知語の自動学習", f"{sum(p.user_word for p in pairs)} 件"),
                      ("学習履歴の行数", f"{store.lines} 行"),
                      ("学習履歴の読めなかった行", f"{store.skipped} 行")]
         else:

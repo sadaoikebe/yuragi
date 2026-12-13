@@ -9,20 +9,23 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <StackPanel Orientation="Horizontal" Spacing="8">
-            <TextBox x:Name="Query" PlaceholderText="読みか変換で検索" Width="240" TextChanged="OnQuery"/>
-            <Button Content="忘れる">
-                <Button.Flyout>
-                    <Flyout x:Name="Confirm">
-                        <Button Content="選んだ変換の学習を忘れる" Click="OnForget"/>
-                    </Flyout>
-                </Button.Flyout>
-            </Button>
-            <DropDownButton Content="単語登録" ToolTipService.ToolTip="選んだ変換を、品詞を選んで単語登録します。学習履歴を消しても残ります。">
-                <DropDownButton.Flyout>
-                    <MenuFlyout x:Name="PosMenu"/>
-                </DropDownButton.Flyout>
-            </DropDownButton>
+        <StackPanel Spacing="8">
+            <TextBlock Text="変換の選び直しは自動で学習します。学習履歴を消しても残したい言葉は、個人辞書に登録できます。" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBox x:Name="Query" PlaceholderText="読みか変換で検索" Width="240" TextChanged="OnQuery"/>
+                <Button Content="忘れる">
+                    <Button.Flyout>
+                        <Flyout x:Name="Confirm">
+                            <Button Content="選んだ変換の学習を忘れる" Click="OnForget"/>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+                <DropDownButton Content="個人辞書に登録" ToolTipService.ToolTip="選んだ変換を、品詞を選んで単語登録します。学習履歴を消しても残ります。">
+                    <DropDownButton.Flyout>
+                        <MenuFlyout x:Name="PosMenu"/>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+            </StackPanel>
         </StackPanel>
         <Grid Grid.Row="1" Padding="16,0,12,0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
@@ -34,7 +37,8 @@
             <TextBlock Text="読み" Style="{StaticResource Heading}"/>
             <TextBlock Grid.Column="1" Text="変換" Style="{StaticResource Heading}"/>
             <TextBlock Grid.Column="2" Text="最後の確定" Style="{StaticResource Heading}"/>
-            <TextBlock Grid.Column="3" Text="単語として覚えた" Style="{StaticResource Heading}"/>
+            <TextBlock Grid.Column="3" Text="未知語の自動学習" Style="{StaticResource Heading}"
+                       ToolTipService.ToolTip="辞書にないかな表記を自動で学習した印です。個人辞書の登録状況とは別です。"/>
         </Grid>
         <ListView x:Name="List" Grid.Row="2" ItemContainerStyle="{StaticResource Row}">
             <ListView.ItemTemplate>

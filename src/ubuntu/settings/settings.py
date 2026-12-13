@@ -212,7 +212,7 @@ class Window(Gtk.ApplicationWindow):
         if reply is None:
             self.stack.set_visible_child_name("unavailable")
             return None
-        if set(reply) == {"ok", "message"} and op in ("state", "status", "keys", "key_detail"):
+        if set(reply) == {"ok", "message"} and op in ("state", "status", "keys", "key_detail", "preview_import"):
             self.tell(reply)  # a request that failed answers with why
             return None
         return reply
@@ -330,6 +330,7 @@ class Window(Gtk.ApplicationWindow):
     # -- 単語登録 -------------------------------------------------------------------------------
 
     def words(self, box: Gtk.Box) -> None:
+        box.pack_start(label("個人辞書に登録した単語は、学習履歴を消しても残ります。", "dim-label"), False, False, 8)
         words = self.state.get("words", [])
         view, store, scroll = table_view(["読み", "単語", "品詞", "コスト"], [str, str, str, str])
         for word in words:
@@ -354,7 +355,52 @@ class Window(Gtk.ApplicationWindow):
 
         remove.connect("clicked", removed)
         box.pack_start(Gtk.Separator(), False, False, 0)
-        box.pack_start(bar(add, remove, end=label(f"{len(words)} 件", "dim-label")), False, False, 0)
+        load = Gtk.Button(label="ファイルから取り込む…")
+        load.connect("clicked", lambda *_: self.import_words())
+        box.pack_start(bar(add, remove, load, end=label(f"{len(words)} 件", "dim-label")), False, False, 0)
+
+    def import_words(self) -> None:
+        picker = Gtk.FileChooserDialog(title="タブ区切りファイルを選択（文字コードは自動判別）", transient_for=self,
+                                       action=Gtk.FileChooserAction.OPEN, modal=True)
+        picker.add_buttons("キャンセル", Gtk.ResponseType.CANCEL, "開く", Gtk.ResponseType.OK)
+        path = picker.get_filename() if picker.run() == Gtk.ResponseType.OK else None
+        picker.destroy()
+        if not path:
+            return
+        plan = self.get("preview_import", path=path)
+        if not plan:
+            return
+        dialog = Gtk.Dialog(title="単語の取り込み", transient_for=self, modal=True)
+        available = plan["count"] + plan["optional"]
+        dialog.add_button("キャンセル" if available else "閉じる", Gtk.ResponseType.CANCEL)
+        scroll = Gtk.ScrolledWindow(min_content_width=510, min_content_height=340, margin=12)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        content.add(label(plan["summary"], wrap=True, selectable=True))
+        if plan["details"]:
+            details = Gtk.Expander(label="詳細")
+            details.add(label(plan["details"], wrap=True, selectable=True))
+            content.add(details)
+        scroll.add(content)
+        dialog.get_content_area().add(scroll)
+        as_nouns = Gtk.CheckButton(label=f'未対応の品詞 {plan["optional"]} 件も名詞として登録する')
+        if available:
+            register = dialog.add_button("登録", Gtk.ResponseType.OK)
+
+            def update_count(*_):
+                count = plan["count"] + (plan["optional"] if as_nouns.get_active() else 0)
+                register.set_label(f"{count} 件を登録")
+                register.set_sensitive(count > 0)
+
+            update_count()
+            if plan["optional"]:
+                dialog.get_content_area().add(as_nouns)
+                as_nouns.connect("toggled", update_count)
+        dialog.show_all()
+        accepted = dialog.run() == Gtk.ResponseType.OK
+        include = as_nouns.get_active()
+        dialog.destroy()
+        if accepted:
+            self.act("import_words", token=plan["token"], as_nouns=include)
 
     def add_word(self) -> None:
         dialog = Gtk.Dialog(title="単語を登録", transient_for=self, modal=True)
@@ -397,7 +443,9 @@ class Window(Gtk.ApplicationWindow):
     def learning(self, box: Gtk.Box) -> None:
         learned = self.state.get("learned", [])
         search = Gtk.SearchEntry(placeholder_text="読みか変換で検索", margin=8)
-        view, store, scroll = table_view(["読み", "変換", "最後の確定", "単語として覚えた"], [str, str, str, str])
+        box.pack_start(label("変換の選び直しは自動で学習します。学習履歴を消しても残したい言葉は、個人辞書に登録できます。",
+                             "dim-label", wrap=True), False, False, 8)
+        view, store, scroll = table_view(["読み", "変換", "最後の確定", "未知語の自動学習"], [str, str, str, str])
         empty = label("学習した変換はまだありません。" if not learned else "見つかりません。", "dim-label", xalign=0.5)
         stack = Gtk.Stack()
         stack.add_named(scroll, "table")
@@ -436,7 +484,7 @@ class Window(Gtk.ApplicationWindow):
                 "promote", reading=pair[0], surface=pair[1], pos=p))
             menu.append(item)
         menu.show_all()
-        promote = Gtk.MenuButton(label="単語登録", popup=menu, sensitive=False)
+        promote = Gtk.MenuButton(label="個人辞書に登録", popup=menu, sensitive=False)
         promote.set_tooltip_text("選んだ変換を、品詞を選んで単語登録します。学習履歴を消しても残ります。")
 
         def changed(selection):
