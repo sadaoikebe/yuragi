@@ -6,6 +6,7 @@
   "bindings": [
     ["global", "漢字", "ime_toggle"],
     ["global", "英数", "ime_toggle"],
+    ["global", "無変換", "mode_hiragana"],
     ["global", "半角/全角", "ime_toggle"],
     ["global", "ImeOn", "mode_hiragana"],
     ["global", "ImeOff", "ime_off"],
@@ -14,6 +15,7 @@
     ["global", "カタカナ", "mode_katakana"],
 
     ["empty", "Space", "insert_space"],
+    ["empty", "無変換", "pass_through"],
     ["empty", "変換", "reconvert"],
     ["empty", "Ctrl+T", "open_word_register"],
 

@@ -231,6 +231,15 @@ class PartialCommitTest(unittest.TestCase):
         self.assertEqual((last["candidate_page"], last["composition"]), (1, last["candidates"][-1]))
         self.assertEqual(k.press(VK_HOME)["composition"], back["candidates"][0])
 
+    def test_japanist_muhenkan_with_no_text_leaves_full_alnum_input_alone(self):
+        kb = KEYBOARDS["kb232"]
+        k = Keys(ImeSession(_table=load_table(kb.kana), _lex=self.lex, keyboard=kb,
+                            keymap=self.japanist_keymap()))
+        k.s.set_mode("full_alnum")
+        reply = k.send("down", VK_NONCONVERT)
+        self.assertNotIn("global", reply)
+        self.assertFalse(reply["eat"])
+
     def test_japanist_muhenkan_leaves_the_reading_and_space_commits_before_a_space(self):
         k = self.typed("かんじ")
         k.s.keymap = self.japanist_keymap()
