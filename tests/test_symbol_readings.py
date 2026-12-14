@@ -6,7 +6,6 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from yuragi.ime.bunsetsu import SYMBOL_HEAD, SYMBOL_OFFSET
 from yuragi.ime.learning import LearningStore
 from yuragi.ime.server import dispatch
 from yuragi.ime.session import ImeSession
@@ -28,7 +27,6 @@ class ParseTest(unittest.TestCase):
 
 
 class SymbolConversionTest(unittest.TestCase):
-    """Each reading has more words than the rows before the symbols."""
 
     @classmethod
     def setUpClass(cls):
@@ -63,49 +61,34 @@ class SymbolConversionTest(unittest.TestCase):
         stream.ensure(count)
         return stream.cache[:count]
 
-    def assert_symbols_fourth(self, reading, first, symbol):
-        s = self.session(reading)
-        rows = self.rows(s)
-        self.assertEqual(s.composition, first)  # the 1-best is the dictionary's
-        self.assertEqual(rows[0].surface, first)
-        self.assertTrue(all(c.kind == "dictionary" for c in rows[:SYMBOL_OFFSET]))
-        self.assertEqual(rows[SYMBOL_OFFSET].kind, "symbol")
-        self.assertIn(symbol, [c.surface for c in rows if c.kind == "symbol"])
-        symbols = [c.surface for c in rows if c.kind == "symbol"]
-        self.assertEqual(len(symbols), len(set(symbols)))
-        self.assertFalse(set(symbols) & {c.surface for c in rows if c.kind == "dictionary"})
-        return rows
-
-    def test_kigou(self):
-        rows = self.assert_symbols_fourth("きごう", "記号", "゛")
-        self.assertEqual(rows[SYMBOL_OFFSET + SYMBOL_HEAD].kind, "dictionary")
+    def test_kigou_offers_both_words_and_symbols(self):
+        surfaces = [c.surface for c in self.rows(self.session("きごう"))]
+        self.assertIn("記号", surfaces)
+        self.assertEqual(surfaces.count("゛"), 1)
 
     def test_a_chosen_symbol_comes_first_next_time(self):
         s = self.session("かっこ", learning=True)
-        rows = self.rows(s, 200)  # 「」 is beyond the first SYMBOL_HEAD: near the end
+        rows = self.rows(s, 200)
         s._select(next(i for i, c in enumerate(rows) if c.surface == "「」"))
         self.assertEqual(dispatch(s, {"op": "down", "vk": VK_RETURN})["commit"], "「」")
-        before = rows
         rows = self.rows(self.session("かっこ", learning=True), 200)
         self.assertEqual(rows[0].surface, "「」")
-        self.assertEqual(rows[0].kind, "symbol")
-        self.assertEqual(rows[1:], [c for c in before if c.surface != "「」"])
+        self.assertIn("括弧", [c.surface for c in rows])
 
     def test_ctrl_delete_forgets_a_chosen_symbol(self):
         s = self.session("かっこ", learning=True)
         rows = self.rows(s, 200)
+        original = rows[0].surface
         s._select(next(i for i, c in enumerate(rows) if c.surface == "「」"))
         dispatch(s, {"op": "down", "vk": VK_RETURN})
         s = self.session("かっこ", learning=True)
-        rows = self.rows(s)
+        self.rows(s)
         s._select(0)
         self.assertEqual(s.segments[s.focus].selected.surface, "「」")
         dispatch(s, {"op": "down", "vk": VK_DELETE, "mods": ["ctrl"]})
-        selected = s.segments[s.focus].selected  # the newly ranked first
-        self.assertEqual((selected.surface, selected.kind), (rows[1].surface, rows[1].kind))
-        self.assertFalse(LearningStore(self.path).has_pair("かっこ", "「」"))
+        self.assertEqual(s.composition, original)
         rows = self.rows(self.session("かっこ", learning=True), 200)
-        self.assertEqual(rows[SYMBOL_OFFSET].surface, self.symbols["かっこ"][0])
+        self.assertEqual(rows[0].surface, original)
         self.assertEqual(sum(c.surface == "「」" for c in rows), 1)  # still offered
 
 

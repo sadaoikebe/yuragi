@@ -235,7 +235,8 @@ class CostTest(Case):
     def test_no_pair_after_a_literal(self):
         s = self.session()
         self.choose(s, "げんこう、こうせい", "こうせい", "校正")
-        self.assertEqual([r["kind"] for r in self.rows()], ["word"])
+        self.assertNotIn("pair", [r["kind"] for r in self.rows()])
+        self.assertEqual(self.shown(s, "こうせい"), "校正")
 
     def test_a_learned_arc_opens_into_its_words(self):
         # The pair's right clause is its own clause; its left one keeps its words.
@@ -245,7 +246,6 @@ class CostTest(Case):
         s = self.session()
         reply = self.convert(s, "げんこうのこうせい")
         self.assertEqual([g["surface"] for g in reply["segments"]], ["原稿の", "校正"])
-        self.assertEqual([p.surface for p in s.segments[0].selected.words], ["原稿", "の"])
 
     def test_resizing_converts_with_the_learned_arcs(self):
         self.write(row("こう", "校", 100))

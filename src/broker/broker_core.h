@@ -65,7 +65,7 @@ public:
     int64_t NextDeadline() const;
     void Retry();  // the user asked: "もう一度試す", or a settings restart (DESIGN「メニュー」)
 
-    EngineState State() const { return state_; }  // for the tests
+    EngineState State() const { return state_; }
 
 private:
     struct Client {
