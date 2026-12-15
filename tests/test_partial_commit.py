@@ -292,6 +292,21 @@ class PartialCommitTest(unittest.TestCase):
         k.convert()
         self.assertEqual(k.ctrl_down()["commit"], "連絡")
 
+    def test_katakana_once_for_the_whole_suffix_cut_from_a_clause(self):
+        s = ImeSession(_lex=small_lex("とるく トルク 1000"))
+        type_plain(s, "とるくいんだくしょん")
+        k = Keys(s)
+        reply = k.convert()
+        for _ in "いんだくしょん":
+            if reply["segments"][0]["end"] <= len("とるく"):
+                break
+            reply = k.press(VK_LEFT, ["shift"])
+        if reply["phase"] == "resizing":
+            k.convert()
+        k.press(VK_RIGHT)
+        k.press(VK_F7)
+        self.assertEqual(k.press(VK_RETURN)["commit"], "トルクインダクション")
+
     def test_shrink_then_expand_reconverts_before_opening_candidates(self):
         k = self.typed("わたしはがっこうにいく")
         k.convert()

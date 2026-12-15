@@ -117,6 +117,11 @@ class Segment:
     shown: Candidate | None = None  # None for explicitly resized intervals
     raw: bool = False  # a resized interval still showing its reading
 
+    @classmethod
+    def from_reading(cls, start: int, end: int, reading: str, *, literal: bool = False) -> Segment:
+        candidate = Candidate(reading, reading, 0, BOS_ID, BOS_ID, "raw")
+        return cls(start, end, candidate, literal=literal, raw=True)
+
     def chosen(self) -> bool:
         """The user's own choice: a resized interval or a changed selection."""
         return self.shown is None or (self.shown.reading, self.shown.surface) != (
@@ -124,6 +129,28 @@ class Segment:
 
     def mark_shown(self) -> None:
         self.shown = self.selected
+
+
+def resize_segments(original: list[Segment], focus: int, end: int) -> list[Segment] | None:
+    """Move one cut in the original intervals. Intermediate cuts do not persist."""
+    start = original[focus].start
+    if end <= start:
+        return None
+    reading = []
+    for i in range(focus, len(original)):
+        part = original[i]
+        if part.literal:
+            return None
+        if part.end < end:
+            reading.append(part.selected.reading)
+            continue
+        cut = end - part.start
+        reading.append(part.selected.reading[:cut])
+        changed = [Segment.from_reading(start, end, "".join(reading))]
+        if end < part.end:
+            changed.append(Segment.from_reading(end, part.end, part.selected.reading[cut:]))
+        return original[:focus] + changed + original[i + 1:]
+    return None
 
 
 def _joins(previous: Piece, current: Piece, lex: MozcLex | None) -> bool:
@@ -320,8 +347,10 @@ def with_symbols(rows: Iterator[Candidate],
 
 def without_head(rows: Iterator[Candidate], head: Candidate | None) -> Iterator[Candidate]:
     for c in rows:
-        if head is not None and c.surface == head.surface and c.kind != "kana":
-            continue  # The kana row is still how F6/F7 select this script.
+        if head is not None and c.surface == head.surface:
+            # F6/F7 need the kana row unless the head is already that row.
+            if c.kind != "kana" or (head.kind == "kana" and c.reading == head.reading):
+                continue
         yield c
 
 

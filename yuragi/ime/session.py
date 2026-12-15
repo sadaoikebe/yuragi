@@ -30,7 +30,7 @@ from yuragi.lattice.table import load_table
 from yuragi.text import katakana, to_full_width, to_half_width
 from .bunsetsu import (BOS_ID, PAGE_SIZE, Candidate, CandidateOrder, CandidateStream,
                        Segment, arranged_candidates, candidate_note, candidates, content,
-                       dictionary_candidates, kana_readings, without_head)
+                       dictionary_candidates, kana_readings, resize_segments, without_head)
 from .commands import CONVERTED, KANA, Command
 from .keymap import Keymap, default_keymap
 from .learning import LearningStore, LearningView, Measure, Run
@@ -1424,7 +1424,9 @@ class ImeSession:
             # built from the tokens (a clause may hold kana and literals together).
             self._cancel_conversion()
             return
-        self._make_raw(index, reading)
+        segment = self.segments[index]
+        self.segments[index] = Segment.from_reading(
+            segment.start, segment.end, reading, literal=segment.literal)
         self.focus = index
         self.converted = self.editing = True
         self._display_key = None
@@ -1565,51 +1567,23 @@ class ImeSession:
         if segment.literal or self.predicting:
             return  # a digit run keeps its interval; predictions span the input
         self._clear_cands()
-        following = self.focus + 1
-        neighbor = self.segments[following] if following < len(self.segments) else None
-        if delta > 0 and (neighbor is None or neighbor.literal):
+        origin = self._resize_origin or (self.segments, self.editing)
+        preview = resize_segments(origin[0], self.focus, segment.end + delta)
+        if preview is None:
             return
-        if delta < 0 and segment.end - segment.start == 1:
-            return
-        if not self.resizing and not convert:
-            self._resize_origin = ([replace(s) for s in self.segments], self.editing)
+        self._resize_origin = origin
+        self.segments = preview
         self.editing = False
-        reading = segment.selected.reading
-        if delta > 0:
-            assert neighbor is not None
-            neighbor_reading = neighbor.selected.reading
-            segment.end += 1
-            neighbor.start += 1
-            reading += neighbor_reading[0]
-            if neighbor.start == neighbor.end:
-                del self.segments[following]
-            else:
-                self._make_raw(following, neighbor_reading[1:])
-        else:
-            segment.end -= 1
-            self.segments.insert(following, Segment(segment.end, segment.end + 1, segment.selected))
-            self._make_raw(following, reading[-1])
-            reading = reading[:-1]
-        self._make_raw(self.focus, reading)
+        self.resizing = not convert
         if convert:
             self._end_resize()
         else:
             self._update_composition()
-            self.resizing = True
 
     def _cancel_resize(self) -> None:
         if self._resize_origin is not None:
             self.segments, self.editing = self._resize_origin
             self._update_composition()
-
-    def _make_raw(self, index: int, reading: str) -> None:
-        segment = self.segments[index]
-        segment.selected = Candidate(reading, reading, 0, BOS_ID, BOS_ID, "raw")
-        segment.raw = True
-        segment.fixed = False
-        segment.choices = segment.context = None
-        segment.index = 0
-        segment.order = segment.source = segment.shown = None
 
     def _convert_raw(self, index: int, lattice: list[dict]) -> None:
         segment = self.segments[index]
@@ -1620,8 +1594,7 @@ class ImeSession:
             learning=learning))
         if learning is not None:
             selected = learning.kana(selected, self._lex)
-        segment.selected = segment.source = selected
-        segment.raw = False
+        self.segments[index] = replace(segment, selected=selected, source=selected, raw=False)
 
     def _end_resize(self) -> None:
         # Right to left: each conversion uses the POS of its right neighbor.
@@ -1981,7 +1954,8 @@ class ImeSession:
         script = self._input_script or self.input_mode
         for index, segment in enumerate(self.segments):
             if not segment.literal:
-                self._make_raw(index, segment.selected.reading)
+                segment = Segment.from_reading(segment.start, segment.end, segment.selected.reading)
+                self.segments[index] = segment
             if self._input_script is not None or not segment.literal:
                 surface = "".join(self._script_units(segment, script))
                 segment.selected = replace(segment.selected, surface=surface)
