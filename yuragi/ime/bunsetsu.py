@@ -47,6 +47,7 @@ class Candidate:
     kind: str = "dictionary"
     word_cost: int | None = None  # raw internal cost, without neighbor transitions/learning
     words: tuple[Piece, ...] = ()  # the dictionary path, in reading order
+    number_style: str | None = None  # the format of a number candidate
 
 
 def candidate_note(candidate: Candidate) -> str:

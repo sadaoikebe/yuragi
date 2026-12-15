@@ -1,12 +1,10 @@
-"""Spellings for a run of typed digits (a number rewriter).
-
-The typed digits stay first, so the 1-best composition is unchanged. The
-other rows are the usual IME spellings of the same number. The digit keys
-type full-width digits; the half-width ones are the next row.
-"""
+"""Spellings for a run of digits. Only the format name goes into history."""
 from __future__ import annotations
 
+from yuragi.lattice.mozc_dict import BOS_ID
 from yuragi.text import to_full_width
+from .bunsetsu import Candidate, Segment
+from .learning import LearningView
 
 KANJI_DIGITS = "〇一二三四五六七八九"
 SMALL_UNITS = ((1000, "千"), (100, "百"), (10, "十"))
@@ -47,11 +45,39 @@ def positional_kanji(digits: str) -> str | None:
     return out
 
 
-def number_spellings(digits: str) -> list[str]:
-    """The typed digits, the other width, grouped, positional kanji,
-    full-width grouped, kanji digit by digit: the common forms first."""
+def number_context(segments: list[Segment], partial: bool) -> str:
+    """A number on its own input, or in a sentence with counters or other clauses."""
+    return "数字単独" if len(segments) == 1 and not partial else "文中の数字"
+
+
+def number_candidates(segments: list[Segment], index: int, learning: LearningView | None,
+                      *, partial: bool = False):
+    digits = segments[index].selected.reading
+    preferred = learning.number_format(number_context(segments, partial)) if learning else None
+    return (Candidate(text, digits, 0, BOS_ID, BOS_ID, "number", number_style=style)
+            for text, style in number_spellings(digits, preferred))
+
+
+def number_spellings(digits: str, preferred: str | None = None):
+    """Yield distinct (surface, format) pairs, preferred or typed first."""
     typed, digits = digits, half_width_digits(digits)
-    grouped = f"{int(digits):,}" if len(digits) >= 4 and digits[0] != "0" else None
-    rows = [typed, digits, to_full_width(digits), grouped, positional_kanji(digits),
-            grouped and to_full_width(grouped), "".join(KANJI_DIGITS[int(c)] for c in digits)]
-    return list(dict.fromkeys(r for r in rows if r is not None))
+    full = to_full_width(digits)
+    grouped = None
+    if digits[0] != "0" or len(digits) == 1:
+        grouped = ",".join(digits[max(0, i - 3):i] for i in reversed(range(len(digits), 0, -3)))
+    forms = {
+        "半角": digits,
+        "全角": full,
+        "半角の桁区切り": grouped,
+        "漢数字（位取り）": positional_kanji(digits),
+        "全角の桁区切り": grouped and to_full_width(grouped),
+        "漢数字（一桁ずつ）": "".join(KANJI_DIGITS[int(c)] for c in digits),
+        "入力どおり": typed,
+    }
+    typed_style = next(style for style, text in forms.items() if text == typed)
+    seen = set()
+    for style in (preferred, typed_style, *forms):
+        text = forms.get(style)
+        if text and text not in seen:
+            yield text, style
+            seen.add(text)

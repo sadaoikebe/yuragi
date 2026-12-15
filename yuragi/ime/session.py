@@ -35,7 +35,7 @@ from .commands import CONVERTED, KANA, Command
 from .keymap import Keymap, default_keymap
 from .learning import LearningStore, LearningView, Measure, Run
 from .zenz import CONTEXT_CHARS, KanaRun, ZenzConverter, conversion_picks, prompt
-from .numbers import is_digit, number_spellings
+from .numbers import is_digit, number_candidates, number_context
 from .personal import PersonalLexicon
 from .symbols import symbol_spellings
 from .symbol_readings import load_symbols
@@ -238,7 +238,8 @@ def display_segments(parts: list, picks: list[KanaRun] | None) -> list[Segment]:
     for part in parts:
         if isinstance(part, str):
             last = segments[-1] if segments else None
-            if is_digit(part) and last is not None and last.selected.kind == "number":
+            digit = not isinstance(part, FrozenText) and is_digit(part)
+            if digit and last is not None and last.selected.kind == "number":
                 # Digits stay a number run before the half-width check below, so
                 # numpad digits (half-width literals) keep the number candidates.
                 digits = last.selected.reading + part
@@ -257,7 +258,7 @@ def display_segments(parts: list, picks: list[KanaRun] | None) -> list[Segment]:
                 last.selected = Candidate(text, text, 0, BOS_ID, BOS_ID, "literal")
             else:
                 segments.append(Segment(offset, offset + 1, Candidate(
-                    part, part, 0, BOS_ID, BOS_ID, "number" if is_digit(part)
+                    part, part, 0, BOS_ID, BOS_ID, "number" if digit
                     else "literal"), literal=True))
             offset += 1
         else:
@@ -909,8 +910,6 @@ class ImeSession:
         request = self._conversion_input(self._parts(lattice[:start]))
         picks = request.decode(self._lex)
         head = display_segments(request.parts, picks)
-        for segment in head:
-            segment.mark_shown()
         return request, picks, head
 
     def _converted_head(self, decoded: tuple[ConversionRequest, list[KanaRun] | None, list[Segment]]
@@ -929,8 +928,8 @@ class ImeSession:
         stream.ensure(0)
         self.segments = head + [Segment(start, end, rows[0], fixed=True,
                                         choices=stream, context=PREDICTION)]
-        self.segments[-1].mark_shown()
         self.converted = True
+        self._mark_shown()
         self.predicting = True
         self.focus = len(head)
         self.composition = "".join(s.selected.surface for s in self.segments)
@@ -986,6 +985,9 @@ class ImeSession:
         if alnum:
             full = "".join(self._script_units(segment, "full_alnum"))
             script = "half_alnum" if segment.selected.surface == full else "full_alnum"
+            if segment.selected.kind == "number":
+                self._to_script(script)  # same number row and learning as F9/F10
+                return
         else:
             selected = segment.selected
             forms = [kana_script(selected.reading, style) for style in KANA_SCRIPTS]
@@ -1096,7 +1098,7 @@ class ImeSession:
         クジンバ → クジンミ → クアンミ → クアンバ).
         F9/F10 the typed keys as full-/half-width alphanumerics (the kana-input
         convention: what the keys would have typed with the IME off); pressed
-        again they cycle lower → UPPER → Capitalized. Not learned.
+        again they cycle lower → UPPER → Capitalized. Only digit runs learn the width.
         Input not yet converted converts first, and every clause takes the script: MS-IME's
         gesture changes the whole input string there (ms-ime.md §1), only the focused clause
         after a conversion. F9/F10 also work on digits alone.
@@ -1180,9 +1182,16 @@ class ImeSession:
             if script in ("half_alnum", "full_alnum") and not segment.raw:
                 # Use the original keys, even when a grouped or kanji number is selected.
                 surface = "".join(self._script_units(segment, script))
-                self._set_selection(self.focus, replace(segment.selected, surface=surface))
+                selected = replace(segment.selected, surface=surface, number_style=None)
+                if selected.kind == "number" and segment.choices is None:
+                    self._prepare_cands(self.focus)
+                row = segment.choices.find(selected) if segment.choices else -1
+                if row >= 0:
+                    self._select(row, show=False)
+                    return
+                self._set_selection(self.focus, selected)
                 segment.fixed = True
-                segment.index = segment.choices.find(segment.selected) if segment.choices else -1
+                segment.index = -1
             return
         self.editing = False
         self._cursor = None
@@ -1252,9 +1261,11 @@ class ImeSession:
             return
         segment = self.segments[self.focus]
         c = segment.selected
-        if c.kind in ("literal", "number", "date") or not c.reading:
+        if c.kind in ("literal", "date") or not c.reading:
             return
         pairs = [(c.reading, c.surface)]
+        if c.number_style:
+            pairs = [(number_context(self.segments, self._partial), c.number_style)]
         if c.kind == "dictionary":
             pairs.extend((p.reading, p.surface) for p in c.words
                          if not p.literal and content(self._lex.base_pos(p.lid)))
@@ -1269,6 +1280,7 @@ class ImeSession:
         segment.fixed = False
         segment.source = None  # what was shown is not the head any more
         self._prepare_cands(self.focus, reselect=True)
+        self._update_composition()
         segment.mark_shown()
         self._open_cands()
 
@@ -1449,8 +1461,8 @@ class ImeSession:
             for part in parts:
                 part.start += segment.start
                 part.end += segment.start
-                part.mark_shown()
             self.segments[index:index + 1] = parts
+            self._mark_shown(index, index + len(parts))
         else:
             self._convert_raw(index, lattice)
         self.editing = False
@@ -1511,22 +1523,26 @@ class ImeSession:
         segment = self.segments[index]
         if segment.context == PREDICTION:
             return  # a fixed list, built by _predict_key
-        if segment.literal and segment.selected.kind == "literal":
+        if segment.selected.kind == "number":
+            if segment.choices is None or reselect:
+                segment.choices = CandidateStream(number_candidates(
+                    self.segments, index, self._learning_view, partial=self._partial))
+        elif segment.selected.kind == "literal":
             if segment.choices is None:
                 typed = segment.selected.reading
-                segment.choices = CandidateStream(iter([
-                    Candidate(text, typed, 0, BOS_ID, BOS_ID, "literal")
-                    for text in symbol_spellings(typed)]))
-                segment.index = segment.choices.find(segment.selected)
-            return
-        if segment.selected.kind == "number":
-            if segment.choices is None:
-                digits = segment.selected.reading
-                segment.choices = CandidateStream(iter([
-                    Candidate(text, digits, 0, BOS_ID, BOS_ID, "number")
-                    for text in number_spellings(digits)]))
-                segment.index = segment.choices.find(segment.selected)
-            return
+                segment.choices = CandidateStream(Candidate(text, typed, 0, BOS_ID, BOS_ID, "literal")
+                                                  for text in symbol_spellings(typed))
+        else:
+            self._prepare_dictionary(index)
+        if reselect:
+            segment.choices.ensure(0)
+            segment.selected = segment.choices.cache[0]
+            segment.index = 0
+        else:
+            segment.index = segment.choices.find(segment.selected)
+
+    def _prepare_dictionary(self, index: int) -> None:
+        segment = self.segments[index]
         lattice = self._lattice()
         pins, left, right = candidate_inputs(lattice, self.segments, index, self._left_id, self._lex)
         learning = self._learning_view
@@ -1545,12 +1561,6 @@ class ImeSession:
             segment.choices = CandidateStream(arranged_candidates(
                 rows, candidate_head(segment), order, self._symbols, learning))
             segment.context = context
-            if not reselect:
-                segment.index = segment.choices.find(segment.selected)
-        if reselect:
-            segment.choices.ensure(0)
-            self._set_selection(index, segment.choices.cache[0])
-            segment.index = 0
 
     def _set_selection(self, index: int, selected: Candidate) -> None:
         self.segments[index].selected = selected
@@ -1944,11 +1954,17 @@ class ImeSession:
         self.segments = display_segments(request.parts, picks)
         if not self.converted:
             self._show_input_reading()
-        for segment in self.segments:
-            segment.mark_shown()
+        self._mark_shown()
         self._word_starts = {start for run in picks or () for start in run.word_starts}
-        self.focus = _first_stop(self.segments)
+        self.focus = _first_stop(self.segments, self.converted)
         self.composition = "".join(s.selected.surface for s in self.segments)
+
+    def _mark_shown(self, start: int = 0, end: int | None = None) -> None:
+        for i in range(start, len(self.segments) if end is None else end):
+            segment = self.segments[i]
+            if self.converted and segment.selected.kind == "number":
+                self._prepare_cands(i, reselect=True)
+            segment.mark_shown()
 
     def _show_input_reading(self) -> None:
         script = self._input_script or self.input_mode
@@ -1977,10 +1993,13 @@ class ImeSession:
         chosen = [not s.raw and s.chosen() for s in segments]
         if not any(chosen):
             return
+        # A partial commit can leave other clauses after the number. Look at the whole input.
+        number_formats = {number_context(self.segments, self._partial): s.selected.number_style
+                          for i, s in enumerate(segments) if chosen[i] and s.selected.number_style}
         runs, run_of = self._committed_runs(segments)
         measures = self._learning.confirm(
             [s.selected for s in segments], self._lex, chosen=chosen,
-            shown=[s.shown for s in segments], runs=runs, run_of=run_of)
+            shown=[s.shown for s in segments], runs=runs, run_of=run_of, number_formats=number_formats)
         if measures:
             self._measure(measures)
 
@@ -2110,7 +2129,7 @@ class ImeSession:
             segment.end -= end
         self._word_starts = {b - end for b in self._word_starts if b >= end}
         self.composition = "".join(s.selected.surface for s in self.segments)
-        self.focus = _first_stop(self.segments)
+        self.focus = _first_stop(self.segments, self.converted)
         self._clear_cands()
         # The idle prediction names a clause of the list before the commit: it is looked for again.
         self._clear_suggestion()
@@ -2170,7 +2189,10 @@ def apply_measure(store: LearningStore | None, need: dict) -> None:
             store.allow(key, nats)
 
 
-def _first_stop(segments: list[Segment]) -> int:
-    """Conversion starts on the first kana interval; without kana, on the first segment."""
+def _first_stop(segments: list[Segment], converted: bool) -> int:
+    """Start a conversion containing a number at the beginning. Before
+    conversion, kana commands still need the first kana interval."""
+    if converted and any(s.literal and any(map(is_digit, s.selected.reading)) for s in segments):
+        return 0
     return next((i for i, s in enumerate(segments) if not s.literal),
                 0 if segments else -1)

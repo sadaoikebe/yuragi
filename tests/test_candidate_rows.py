@@ -3,15 +3,18 @@ digit keys, a relative date, a typed symbol (numbers.py, dates.py, symbols.py)."
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
+import tempfile
 import unittest
 
+from yuragi.ime.learning import LearningStore
 from yuragi.ime.session import ImeSession
 from yuragi.lattice.mozc_dict import Entry, MozcLex
 from yuragi.lattice.table import load_table
-from tests.support import Keys, kana_session, type_plain
+from tests.support import Keys, ingest_plain, kana_session, small_lex, type_plain
 
 VK_SPACE, VK_NEXT = 0x20, 0x22
-VK_LEFT, VK_F9, VK_F10 = 0x25, 0x78, 0x79
+VK_F9, VK_F10 = 0x78, 0x79
 NOW = datetime(2026, 11, 12, 9, 30)  # a Thursday
 
 
@@ -22,20 +25,20 @@ def rows_of(keys):
 
 
 class CandidateRowsTest(unittest.TestCase):
-    def test_digits_make_one_number_clause(self):
-        keys = Keys(kana_session())
-        for digit in "1234":
-            keys.tap(digit)  # the digit keys type full-width digits
-        self.assertEqual(len(keys.s.segments), 1)
-        self.assertEqual(rows_of(keys),
-                         ["１２３４", "1234", "1,234", "千二百三十四", "１，２３４", "一二三四"])
+    def choose_and_commit(self, keys, target):
+        """Cycle the focused clause without assuming candidate order."""
+        seen = set()
+        while keys.s.composition != target:
+            shown = keys.tap(VK_SPACE)["composition"]
+            if shown in seen:
+                self.fail(f"Could not select {target}")
+            seen.add(shown)
+        self.assertEqual(keys.tap(13)["commit"], target)
 
-    def test_numpad_digits_make_one_number_clause(self):
+    def test_numpad_digits_offer_spellings_of_the_whole_number(self):
         keys = Keys(kana_session())
-        for vk in (0x61, 0x62):  # Numpad 1, 2: half-width digits
+        for vk in (0x61, 0x62):  # Numpad 1, 2
             keys.tap(vk)
-        self.assertEqual(len(keys.s.segments), 1)
-        self.assertEqual(keys.s.segments[0].selected.kind, "number")
         self.assertIn("十二", rows_of(keys))
 
     def test_digit_width_before_conversion_and_on_a_selected_number(self):
@@ -48,11 +51,36 @@ class CandidateRowsTest(unittest.TestCase):
             k.tap(d)
         k.plain("w")
         k.convert()
-        k.tap(VK_LEFT)
         self.assertEqual(k.tap(VK_F10)["composition"], "1234か")
-        self.assertEqual(k.tap(VK_SPACE)["composition"], "1,234か")
         self.assertEqual(k.tap(VK_F9)["composition"], "１２３４か")
-        self.assertEqual(k.tap(VK_SPACE)["composition"], "1234か")
+
+    def test_standalone_number_and_number_in_a_sentence_remember_different_choices(self):
+        lex = small_lex("ねん 年 100 2011\nえん 円 100 2011")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "learning.jsonl"
+
+        def convert(text, choose=None, key=None):
+            s = ImeSession(_lex=lex, _learning=LearningStore(path))
+            ingest_plain(s, text, literals="０１２３４５６７８９")
+            k = Keys(s)
+            shown = k.convert()["composition"]
+            if key is not None:
+                shown = k.tap(key)["composition"]
+            if choose is None:
+                return shown
+            if key is None:
+                self.choose_and_commit(k, choose)  # from the candidate rows
+            else:
+                self.assertEqual(shown, choose)
+                self.assertEqual(k.tap(13)["commit"], choose)
+            return shown
+
+        convert("２０２６", choose="2,026")
+        convert("２０２６ねん", key=VK_F10, choose="2026年")
+        self.assertEqual(convert("２０２７"), "2,027")
+        self.assertEqual(convert("２０２７ねん"), "2027年")
+        self.assertEqual(convert("２０２７えん"), "2027円")  # any counter shares the sentence choice
 
     def test_relative_dates_follow_the_clock(self):
         lex = MozcLex({"あした": [Entry("明日", "あした", 1, 1, 100)],

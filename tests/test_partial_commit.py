@@ -524,6 +524,7 @@ class PartialCommitTest(unittest.TestCase):
         k.tap("K")
         k.idle()
         k.convert()
+        k.tap(VK_END)  # edit き regardless of the initial focus
         k.tap(VK_ESC)
         k.tap("Q")
         k.idle()

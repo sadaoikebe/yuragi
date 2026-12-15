@@ -5,7 +5,7 @@ The file is a JSONL log of the user's choices and suppressions
 (forget_candidate, "forget"), read in order. Only a choice is recorded: a commit
 of what the engine showed adds nothing, so it changes no later conversion.
 
-A choice is written as rows of three kinds, each keyed by (kind, reading,
+A kana choice is written as rows of three kinds, each keyed by (kind, reading,
 surface): a word (one changed content word), a span (a whole clause) and a
 pair (the clause to its left and the chosen clause, as one row). Every row is
 an arc of the lattice at its learned cost; the dictionary's arcs and costs
@@ -26,6 +26,9 @@ is chosen again or the kana is forgotten (LearningView.kana).
 A symbol chosen from its reading (kind "symbol", symbol_readings.py) is
 recorded too, marked "symbol": the one confirmed last leads that reading's
 candidates (LearningView.symbol), and it is nothing else.
+
+A digit run remembers one format per context (LearningView.number_format).
+Neither the digits nor their spellings are words in the lattice or predictions.
 
 Rows written before choices were told apart (no "choice") are not used and go
 at the next compaction, except words learned from kana and symbols, which only
@@ -70,7 +73,7 @@ LEARNED_MARGIN = 300  # by how much the committed path must win after an adjustm
 LEARNED_ROUNDS = 12
 ALLOW_SLACK = 1.0  # nats added to the LM allowance a commit measured
 
-KINDS = ("word", "span", "pair")
+KINDS = ("word", "span", "pair", "number")
 
 # reading, surface, LID, RID, dictionary cost
 Part = tuple[str, str, int, int, int]
@@ -113,6 +116,8 @@ class Confirmation:
 
     @property
     def key(self) -> tuple[str, str, str]:
+        if self.kind == "number":
+            return self.kind, self.reading, ""  # a new format replaces the previous one
         return self.kind, self.reading, self.surface
 
     def used(self) -> bool:
@@ -255,7 +260,7 @@ class LearningView:
     def __init__(self, index: tuple, revision: int):
         # _index(): shared by the views of one revision
         (self._entries, self._arc_prefixes, self._recent, self._prefixes,
-         self._symbols, self._kana) = index
+         self._symbols, self._kana, self._numbers) = index
         self.revision = revision
         self._extra: frozenset[str] = frozenset()
 
@@ -291,6 +296,9 @@ class LearningView:
         """The symbol last chosen from this reading, if any."""
         return self._symbols.get(reading)
 
+    def number_format(self, context: str) -> str | None:
+        return self._numbers.get(context)
+
     def has_prefix(self, reading: str) -> bool:
         return reading in self._prefixes
 
@@ -319,11 +327,16 @@ def _index(rows: list[tuple[int, Confirmation]], kana: list[tuple[int, Confirmat
     """From the live rows (one per key, oldest first): reading -> its arcs;
     every prefix of an arc's reading; the word and span rows, the most recent
     first, one per (reading, surface); every prefix of their readings;
-    reading -> the symbol chosen last; (reading, spelling) -> its kana."""
+    reading -> the symbol chosen last; (reading, spelling) -> its kana;
+    number context -> the last chosen format."""
     symbols: dict[str, str] = {}
+    numbers: dict[str, str] = {}
     recent: dict[tuple[str, str], Confirmation] = {}
     entries: dict[str, tuple[Confirmation, ...]] = {}
     for _, row in reversed(rows):
+        if row.kind == "number":
+            numbers[row.reading] = row.surface
+            continue
         if row.symbol:
             symbols.setdefault(row.reading, row.surface)
             continue
@@ -333,7 +346,7 @@ def _index(rows: list[tuple[int, Confirmation]], kana: list[tuple[int, Confirmat
     arc_prefixes = {r[:i] for r in entries for i in range(1, len(r) + 1)}
     prefixes = {r[:i] for r, _ in recent for i in range(1, len(r) + 1)}
     kana_index = {(row.reading, row.over): row.surface for _, row in kana}
-    return entries, arc_prefixes, tuple(recent.values()), prefixes, symbols, kana_index
+    return entries, arc_prefixes, tuple(recent.values()), prefixes, symbols, kana_index, numbers
 
 
 class LearningStore:
@@ -344,7 +357,7 @@ class LearningStore:
         self.revision = 0
         self.lines = 0  # lines of the file, valid or not
         self.skipped = 0  # lines that were not JSON with the needed fields
-        # (kind, reading, surface) -> the latest such confirmation, oldest first
+        # Confirmation.key -> the latest such confirmation, oldest first
         self._rows: dict[tuple[str, str, str], tuple[int, Confirmation]] = {}
         # (reading, spelling) -> the latest row that put it back into kana (Confirmation.over),
         # until that spelling is chosen again or the kana is forgotten.
@@ -465,7 +478,7 @@ class LearningStore:
 
     def confirm(self, selections: list[Candidate], lex: MozcLex, *, chosen: list[bool],
                 shown: list[Candidate | None], runs: list[Run],
-                run_of: list[int | None]) -> list[Measure]:
+                run_of: list[int | None], number_formats: dict[str, str]) -> list[Measure]:
         """Record the committed selections that the user chose (chosen[i]),
         comparing their paths with shown[i] when available.
 
@@ -474,14 +487,18 @@ class LearningStore:
         selections[i], to adjust the rows by (none: they keep their base).
         Returns the LM work for the runs whose adjustment ended with the
         committed text (CONVERSION「LM の余裕」)."""
-        if not any(wanted and (_learnable(c, lex) or (c.kind == "symbol" and c.reading))
-                   for c, wanted in zip(selections, chosen)):
+        if not number_formats and not any(
+                wanted and (_learnable(c, lex) or (c.kind == "symbol" and c.reading))
+                for c, wanted in zip(selections, chosen)):
             return []
         now = time.time()
         measures: list[Measure] = []
         try:
             with self._writing():
                 rows: dict[tuple[str, str, str], Confirmation] = {}
+                for context, style in number_formats.items():
+                    row = Confirmation(context, style, now, 0, 0, 0, kind="number", choice=True)
+                    rows[row.key] = row
                 mine: dict[int, dict] = {}  # run -> the keys of the rows its clauses wrote
                 by_word: dict[int, list] = {}  # run -> (clause, its word rows)
                 for i, (c, wanted, baseline) in enumerate(zip(selections, chosen, shown)):
