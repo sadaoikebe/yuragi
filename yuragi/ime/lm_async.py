@@ -4,10 +4,10 @@ LmWorker owns the converter on one daemon thread. ConnectionPipeline sits betwee
 connection and its ImeSession: a ThumbTap with LM work leaves the session
 awaiting; the request uses the worker's result if it is there, otherwise replies
 ``pending`` with the display unchanged. Keys that arrive while pending are
-queued in order and replayed once the LM picks resolve the conversion, so the
+queued in order and replayed once the conversion is resolved, so the
 result equals the synchronous one.
 
-A conversion waits for the LM: its picks are the conversion. The deadline
+A conversion waits for the LM worker to return the segments. The deadline
 (deadline_ms(): DEADLINE_MS, or more for a slower machine's LM) is not a quality
 cut but a fault detector, set above every normal conversion; a
 conversion that reaches it (a stuck or broken LM) is logged and takes the
@@ -35,14 +35,14 @@ import time
 
 from .server import apply_op, set_reply_commit, snapshot, suggestion_reply
 from .keymap import Keymap
-from .session import ConversionRequest, ImeSession, apply_measure
-from .zenz import KanaRun
+from .conversion import ConversionRequest, ConversionResult
+from .session import ImeSession, apply_measure
 
 # The least deadline (a fast LM, e.g. on a GPU: median about 30 ms). Reviews
 # after a run's first stop at zenz.REVIEW_BUDGET_MS, which keeps a conversion
 # under the deadline.
 DEADLINE_MS = 600
-# The deadline scales with the machine (zenz.calibrate): typing sentences, a
+# The deadline scales with the machine (conversion.calibrate): typing sentences, a
 # conversion took up to about 5.5 times the calibration time (small on a CPU,
 # 2026-11-20), so a normal one stays under it on a slow PC too.
 DEADLINE_CALIBRATIONS = 10
@@ -65,7 +65,7 @@ class Job:
     completed_at: float | None = None
     completion_lock: threading.Lock = field(default_factory=threading.Lock)
     done: threading.Event = field(default_factory=threading.Event)
-    picks: list[KanaRun] | None = None
+    result: ConversionResult | None = None
     error: bool = False
     measures: list | None = None  # a chore: learning.Measure items, no conversion
     need: list | None = None  # the chore's results (ZenzConverter.measure of each)
@@ -277,7 +277,7 @@ class LmWorker:
             return
         converter = replace(self.template, last={})
         try:
-            job.picks = job.request.decode(
+            job.result = job.request.decode(
                 self.lex, converter, cancelled=lambda: job.cancelled)
         except Exception as exc:
             # That conversion is the Viterbi 1-best; the next one tries again.
@@ -486,7 +486,7 @@ class ConnectionPipeline:
                 if self.require_lm:
                     raise RuntimeError("LM conversion failed")
                 return None
-            return job.picks
+            return job.result
         self.worker.cancel_owner(self)
         self.worker.fault()
         self._trace_resolution(job, now, "deadline")

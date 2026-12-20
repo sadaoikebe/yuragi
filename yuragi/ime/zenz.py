@@ -45,15 +45,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from hashlib import sha256
 import os
-import statistics
 import time
 from typing import Protocol
 
 from yuragi.lattice.decode import DecodeResult
-from yuragi.lattice.mozc_dict import BOS_ID, MozcLex, left_id_after
-from yuragi.lattice.token_viterbi import decode_prefix, decode_tokens, nbest_tokens
+from yuragi.lattice.mozc_dict import BOS_ID, MozcLex
+from yuragi.lattice.token_viterbi import decode_prefix, nbest_tokens
 
-from .bunsetsu import Candidate, Segment, open_pieces, segments_from
+from .bunsetsu import Candidate
 
 DEFAULT_MODEL = "Miwa-Keita/zenz-v2.5-medium"
 DEFAULT_ALPHA = 1.0
@@ -71,18 +70,7 @@ REVIEW_BUDGET_MS = 400
 # to 5th. Not measured.
 GUESSES = 5
 DEFAULT_THREADS = 4  # torch CPU threads (fewer if the process has fewer CPUs)
-# Calibration (CONVERSION「装置とモデル」): after its warm-up, each device/model
-# is timed on these readings, typed with the thumb side unknown, after a left
-# context, with its caches cleared each time. The median of a pass, the lower
-# of two passes (a busy moment at sign-in should not decide). A model is used
-# only if that is at most CALIBRATION_LIMIT_MS; else the next one is tried.
-# Measured on a Ryzen AI 9 HX 370 (2026-11-20): medium 38 ms on an RTX 4060
-# Laptop, 345 ms on the CPU; small 82 ms on the CPU (156 ms with one core).
-# Typing sentences there, a conversion took 2 to 2.5 times this (median:
-# medium on the CPU 634 ms, small 214 ms), so the limit keeps it near 0.5 s.
-CALIBRATION_READINGS = ("きょうはすこしはやくおきた", "あさごはんはぱんとたまごにした",
-                        "えきまであるくとかぜがきもちいい")
-CALIBRATION_CONTEXT = "週末は天気が良かったので、家族で近くの公園まで出かけた。"
+# Maximum median conversion time for a device/model to be used.
 CALIBRATION_LIMIT_MS = 200
 COST_PER_NAT = 500  # Mozc cost scale: cost ~ -500 ln p
 CONTEXT_CHARS = 200  # left context kept per connection (characters)
@@ -386,69 +374,3 @@ def learned_ranges(pieces):
         if p.row is not None:
             yield at, at + size, p.row
         at += size
-
-
-def calibrate(converter: ZenzConverter, lex: MozcLex, reverse: dict[str, dict]) -> float:
-    """The device/model's time for a typical conversion, in ms (CALIBRATION_READINGS).
-
-    reverse: lattice.table.reverse_table() of the layout."""
-    forget = getattr(converter.model, "forget", lambda: None)
-    passes = []
-    for _ in range(2):
-        times = []
-        for reading in CALIBRATION_READINGS:
-            forget()
-            tokens = [reverse[kana] for kana in reading]
-            start = time.perf_counter()
-            conversion_picks([tokens], lex, None, CALIBRATION_CONTEXT, converter)
-            times.append((time.perf_counter() - start) * 1000)
-        passes.append(statistics.median(times))
-    forget()
-    converter.last = {}
-    return min(passes)
-
-
-@dataclass
-class KanaRun:
-    segments: list[Segment]
-    word_starts: set[int]
-
-
-def conversion_picks(parts: list[Segment | list[dict]], lex: MozcLex, learning, lm_context: str,
-                     converter: ZenzConverter | None, cancelled=lambda: False, *,
-                     left_id: int = BOS_ID, until: float | None = None) -> list[KanaRun] | None:
-    """Decode and choose the displayed segments once, including for the LM prompt.
-
-    Each run has absolute token offsets. None means the worker was cancelled.
-    The learned arcs are opened into their words before the clauses are cut;
-    words put back into kana (LearningView.kana) are shown in kana.
-    """
-    picks: list[KanaRun] = []
-    text = ""
-    if converter is not None and until is None:
-        until = time.perf_counter() + converter.review_budget_ms / 1000
-    offset = 0
-    for part in parts:
-        if isinstance(part, Segment):
-            text += part.selected.surface
-            left_id = left_id_after(part.selected.reading, lex)
-            offset = part.end
-            continue
-        if cancelled():
-            return None
-        dec = decode_tokens(part, lex, learning=learning, left_id=left_id)
-        if converter is not None:
-            dec = converter.rescore(lm_context + text, dec, part, lex, left_id, learning,
-                                    until=until, cancelled=cancelled)
-            if cancelled():
-                return None
-        pieces = open_pieces(dec.pieces)
-        segments = segments_from(pieces, offset, lex)
-        for segment in segments:
-            if learning is not None:
-                segment.selected = learning.kana(segment.selected, lex)
-            segment.source = segment.selected
-            text += segment.selected.surface
-        picks.append(KanaRun(segments, {offset + p.start for p in pieces if not p.literal}))
-        offset += len(part)
-    return picks

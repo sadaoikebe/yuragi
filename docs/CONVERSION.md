@@ -163,7 +163,7 @@
   文節内入力の Space は、注目文節を辞書で変換する。文字として残した表記には逆引きで読みを付けない。キーの up は候補操作をしない。
 - 固定幅の空白（Ctrl+Space・Ctrl+Shift+Space）は、入力や編集中の文節のカーソル位置に `Literal` として挿入する。変換済みなら確定してから、その空白で新しい入力を始める。
 
-### 変換要求と初期表示
+### 変換要求と初期表示（`yuragi/ime/conversion.py`）
 
 1. 変換を始めるときに、入力全体、部分確定の有無、左文脈、開始品詞、学習のスナップショットと個人辞書の版をそろえる。
    かな列、数字の並び、その他のリテラルに分け、各区間に元のトークン範囲を残す。英数の続きに含まれる数字や、無変換で残した表記を数字の文節に切り出さない。
@@ -591,7 +591,7 @@ Zenzai（AzooKeyKanaKanjiConverter の zenz の使い方）に倣って zenz に
 
 ### 較正
 
-`zenz.calibrate` は、左右不明の打鍵 3 文（`CALIBRATION_READINGS`）を、左文脈（`CALIBRATION_CONTEXT`）付きで、
+`conversion.calibrate` は、左右不明の打鍵 3 文（`CALIBRATION_READINGS`）を、左文脈（`CALIBRATION_CONTEXT`）付きで、
 毎回キャッシュを捨てて変換し、その中央値を 2 回測った小さい方を返す。サインイン直後の混雑で決まらないように 2 回測る。
 目安（Ryzen AI 9 HX 370。PERFORMANCE §5）: medium は RTX 4060 Laptop で 38 ms・CPU で 345 ms、
 small は CPU で 82 ms（2 CPU で 156 ms）。文を打つときの 1 回の変換はその 2〜2.5 倍

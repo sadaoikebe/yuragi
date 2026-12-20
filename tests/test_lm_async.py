@@ -103,7 +103,7 @@ class ManualWorker:
         if job.done.is_set():
             return
         if not job.cancelled:
-            job.picks = job.request.decode(
+            job.result = job.request.decode(
                 self.lex, replace(self.template, last={}), cancelled=lambda: job.cancelled)
         job.completed_at = self.clock()
         job.done.set()

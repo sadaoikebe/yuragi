@@ -116,7 +116,7 @@ def entry_key(e: Entry) -> tuple:
 
 
 def ui_segments(pieces: list[Piece], lex: MozcLex) -> list[tuple[int, int]]:
-    """The IME's clauses (session.display_segments): a literal alone, segments_from per kana run."""
+    """Estimate clause spans by grouping kana runs and keeping literal pieces separate."""
     spans = []
     for literal, run in groupby(pieces, key=lambda p: p.literal):
         run = list(run)

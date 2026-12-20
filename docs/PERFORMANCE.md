@@ -219,6 +219,6 @@ small・CPU の、入力の長さと、起動のあとで CPU が混んだとき
   起動し、ブローカーと同じ 1 行 1 JSON で `open` と打鍵（`data/stage1/prompts.json` の読みを `tools.replay_stage1.expected_tokens`
   で鍵に直し、親指面は Space との同時打鍵にする）を送り、返事の `timer` に従って `timeout` を送る。
   Space から `pending` が消えるまでを測る。`--lm-timing` でジョブごとの内訳（読みの選択・確認の時間）が出る。
-- **精度と速さ**: `zenz.conversion_picks` に、`lattice.table.reverse_table` で作った左右不明の打鍵を渡し、
+- **精度と速さ**: `conversion.convert_parts` に、`lattice.table.reverse_table` で作った左右不明の打鍵を渡し、
   上の 2 つの評価セットで完全一致を数える。
-- **較正**: `zenz.calibrate(converter, lex, reverse_table(load_table()))`。
+- **較正**: `conversion.calibrate(converter, lex, reverse_table(load_table()))`。

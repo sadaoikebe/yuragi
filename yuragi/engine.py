@@ -292,7 +292,7 @@ class Engine:
                 f"warm-up conversion {1000 * (time.perf_counter() - loaded):.0f} ms")
 
         def calibration(converter):
-            from yuragi.ime.zenz import calibrate
+            from yuragi.ime.conversion import calibrate
             from yuragi.lattice.table import reverse_table
             return calibrate(converter, self.loaded._lex, reverse_table(self.layouts[None].table))
 

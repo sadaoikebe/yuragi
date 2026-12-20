@@ -11,8 +11,7 @@ import unittest
 from unittest import mock
 
 from yuragi.engine import Engine
-from yuragi.ime.session import ConversionRequest
-from yuragi.ime import server, session, zenz
+from yuragi.ime import conversion, server, zenz
 
 
 class DeviceStartupTest(unittest.TestCase):
@@ -77,7 +76,7 @@ class DeviceStartupTest(unittest.TestCase):
             self.placement_failures, self.warmed = set(), []
             conversions = []
 
-            def convert(parts, lex, learning, context, converter, **kwargs):
+            def convert(lex, converter):
                 device = converter.model.device
                 conversions.append(device)
                 if device == "cuda:0":
@@ -86,10 +85,9 @@ class DeviceStartupTest(unittest.TestCase):
             engine = Engine(None, Namespace(data_dir=None))
             engine.loaded = SimpleNamespace(_lex=object())
             engine.layouts = {None: SimpleNamespace(table={"keys": {}})}
-            request = ConversionRequest([], [], "", 0, None, ())
+            request = SimpleNamespace(decode=convert)
             args = server.argument_parser().parse_args([])
-            with (mock.patch.object(session, "conversion_picks", side_effect=convert),
-                  mock.patch.object(zenz, "calibrate", return_value=50.0)):
+            with mock.patch.object(conversion, "calibrate", return_value=50.0):
                 converter = engine.load_lm(server, args, request)
             self.assertEqual(converter.model.device, "cuda:1")
             self.assertEqual(self.warmed, ["cuda:0", "cuda:1"])
@@ -108,7 +106,7 @@ class CalibrateTest(unittest.TestCase):
     def test_uncached_conversions_of_the_faster_pass(self):
         """A stand-in LM: a reading it has seen since the last forget() is fast;
         the first pass is slower (the device warms up)."""
-        readings = zenz.CALIBRATION_READINGS
+        readings = conversion.CALIBRATION_READINGS
         clock = [0.0]
         calls = []
         model = SimpleNamespace(seen=set())
@@ -123,9 +121,9 @@ class CalibrateTest(unittest.TestCase):
 
         converter = SimpleNamespace(model=model, last={})
         reverse = {kana: kana for reading in readings for kana in reading}
-        with (mock.patch.object(zenz, "conversion_picks", side_effect=convert),
-              mock.patch.object(zenz, "time", SimpleNamespace(perf_counter=lambda: clock[0]))):
-            ms = zenz.calibrate(converter, None, reverse)
+        with (mock.patch.object(conversion, "convert_parts", side_effect=convert),
+              mock.patch.object(conversion, "time", SimpleNamespace(perf_counter=lambda: clock[0]))):
+            ms = conversion.calibrate(converter, None, reverse)
         self.assertAlmostEqual(ms, 100)
 
 

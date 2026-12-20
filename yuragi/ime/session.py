@@ -10,9 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from itertools import islice
-from math import isfinite
-import time
 from typing import Callable, Mapping, NamedTuple
 import unicodedata
 
@@ -28,15 +25,15 @@ from yuragi.lattice.expand import is_literal_face
 from yuragi.lattice.mozc_dict import MozcLex, left_id_after, load_lex
 from yuragi.lattice.table import load_table
 from yuragi.text import katakana, to_full_width, to_half_width
-from .bunsetsu import (BOS_ID, Candidate, Segment, best_candidate, content,
-                       dictionary_candidates, kana_readings, resize_segments)
-from .candidates import (PAGE_SIZE, CandidateOrder, CandidateStream, candidate_note,
-                         candidates, without_head)
+from .bunsetsu import BOS_ID, Candidate, Segment, best_candidate, content, kana_readings, resize_segments
+from .candidates import PAGE_SIZE, CandidateStream, candidate_note, candidates
 from .commands import CONVERTED, KANA, Command
+from .conversion import (ConversionRequest, ConversionResult, candidate_context, candidate_head,
+                         candidate_inputs, convert_parts, number_context, press_pins, split_parts)
 from .keymap import Keymap, default_keymap
 from .learning import LearningStore, LearningView, Measure, Run
-from .zenz import CONTEXT_CHARS, KanaRun, ZenzConverter, conversion_picks, prompt
-from .numbers import is_digit, number_candidates
+from .zenz import CONTEXT_CHARS, ZenzConverter, prompt
+from .numbers import number_candidates
 from .personal import PersonalLexicon
 from .symbols import symbol_spellings
 from .predict import (DEFAULT_MODE as DEFAULT_PREDICTION, HISTORY_MIN_KANA, MAX_TAILS,
@@ -121,11 +118,6 @@ def alnum_spelling(keys: list[tuple[str, str]], current: str | None, *, full: bo
     return forms[0]
 
 
-def half_width_ascii(text: str) -> bool:
-    """Half-width ASCII without the space: what Shift+letter and 英数の続き type."""
-    return bool(text) and all("!" <= c <= "~" for c in text)
-
-
 def to_lattice_token(tok: Token | Literal, table: dict,
                      sides: Mapping[str, str] = THUMB_SIDE) -> dict | None:
     if isinstance(tok, Literal):
@@ -160,126 +152,6 @@ def to_lattice_token(tok: Token | Literal, table: dict,
             token.update(press=tok.press, turn=tok.turn)
         return token
     return None
-
-
-@dataclass(frozen=True)
-class ConversionRequest:
-    """Everything the LM worker needs for one conversion, captured at ThumbTap."""
-    lattice: list[dict]
-    parts: list[Segment | list[dict]]  # literal segments and kana runs
-    lm_context: str
-    left_id: int
-    learning: LearningView | None
-    key: tuple
-    personal_revision: int | None = None
-
-    def decode(self, lex: MozcLex, converter: ZenzConverter | None = None,
-               *, cancelled=lambda: False) -> list[KanaRun] | None:
-        until = (time.perf_counter() + converter.review_budget_ms / 1000
-                 if converter is not None else None)
-        picks = conversion_picks(
-            self.parts, lex, self.learning, self.lm_context, converter, cancelled=cancelled,
-            left_id=self.left_id, until=until)
-        if converter is None or not picks:
-            return picks
-        if converter.rank_candidates and not cancelled() and time.perf_counter() < until:
-            self._rank_candidates(lex, converter, picks, until, cancelled)
-        return None if cancelled() else picks
-
-    def _rank_candidates(self, lex: MozcLex, converter: ZenzConverter,
-                         picks: list[KanaRun], until: float, cancelled) -> None:
-        lattice = self.lattice
-        segments = display_segments(self.parts, picks)
-        left_text = self.lm_context
-        for index, segment in enumerate(segments):
-            context = left_text
-            left_text += segment.selected.surface
-            if segment.literal:
-                continue
-            if cancelled() or time.perf_counter() >= until:
-                break
-            pins, left, right = candidate_inputs(lattice, segments, index, self.left_id, lex)
-            tokens = restrict(lattice, segment.start, segment.end, pins)
-            dictionary = dictionary_candidates(tokens, lex, left, right, learning=self.learning)
-            rows = tuple(islice(without_head(dictionary, candidate_head(segment)), PAGE_SIZE))
-            if cancelled() or time.perf_counter() >= until:
-                break
-            if len(rows) < 2:
-                continue
-            started = time.perf_counter()
-            scores = converter.model.candidate_nll(context, rows)
-            finished = time.perf_counter()
-            for key, value in (("candidate_ms", (finished - started) * 1000),
-                               ("candidate_rows", len(rows))):
-                converter.last[key] = converter.last.get(key, 0) + value
-            if finished >= until or cancelled():
-                break
-            if not all(map(isfinite, scores)):
-                continue
-            permutation = tuple(sorted(range(len(rows)), key=scores.__getitem__))
-            if permutation != tuple(range(len(rows))):
-                scope = candidate_context(segment, pins, left, right, self.learning,
-                                          self.personal_revision)
-                segment.order = CandidateOrder(
-                    (scope, prompt(context, segment.selected.reading)), rows, permutation)
-
-
-def display_segments(parts: list, picks: list[KanaRun] | None) -> list[Segment]:
-    runs = iter(picks) if picks is not None else None
-    segments: list[Segment] = []
-    for part in parts:
-        if isinstance(part, Segment):
-            segments.append(part)
-        elif runs is not None:
-            segments.extend(next(runs).segments)
-    return segments
-
-
-def candidate_inputs(lattice: list[dict], segments: list[Segment], index: int,
-                     left_id: int, lex: MozcLex):
-    segment = segments[index]
-    before = segments[index - 1] if index > 0 else None
-    left = (left_id if before is None
-            else left_id_after(before.selected.reading, lex) if before.literal
-            else before.selected.rid)
-    right = (segments[index + 1].selected.lid
-             if index + 1 < len(segments) and not segments[index + 1].literal else BOS_ID)
-    # A press crossing the segment's boundary keeps its neighbors' direction.
-    pins = press_pins(lattice, segment.start, segment.end,
-                      (s for k, s in enumerate(segments) if k != index))
-    return pins, left, right
-
-
-def press_pins(lattice: list[dict], start: int, end: int,
-               others) -> dict[int, frozenset[str]]:
-    """Directions that the selections of other segments give the presses of
-    [start, end): a press that crosses a boundary keeps one direction."""
-    plan = Plan(lattice)
-    presses = {plan.press[i] for i in range(start, end)} - {None}
-    pins: dict[int, frozenset[str]] = {}
-    if presses:
-        for other in others:
-            for press, dirs in plan.directions(other.start, other.end,
-                                               other.selected.reading).items():
-                if press in presses:
-                    pins[press] = pins.get(press, SIDES) & dirs
-    return pins
-
-
-def candidate_head(segment: Segment) -> Candidate | None:
-    """The first row of a clause's candidates: what the conversion gave it
-    (CONVERSION「並び」), while the clause keeps that reading."""
-    source = segment.source
-    if source is not None and source.reading == segment.selected.reading:
-        return source
-    return None
-
-
-def candidate_context(segment: Segment, pins: dict, left: int, right: int,
-                      learning: LearningView | None, personal_revision: int | None) -> tuple:
-    return (segment.start, segment.end, left, right, pins,
-            learning.revision if learning is not None else None, personal_revision,
-            candidate_head(segment), segment.selected.reading)
 
 
 @dataclass
@@ -703,33 +575,31 @@ class ImeSession:
             lattice = self._lattice()
         learning = self._learning.snapshot() if self._learning is not None else None
         personal_revision = self.personal.revision if self.personal is not None else None
-        parts = self._parts(lattice, learning if converting else None)
-        key = (repr(lattice), self._lm_context, self._left_id, self._partial,
-               learning.revision if learning is not None else None, personal_revision)
-        return ConversionRequest(lattice, parts, self._lm_context, self._left_id, learning, key,
-                                 personal_revision)
+        return ConversionRequest.prepare(
+            lattice, self._lm_context, self._left_id, learning, personal_revision,
+            fragment=self._partial or len(lattice) != len(self.tokens), converting=converting)
 
-    def _show_conversion(self, request: ConversionRequest, *, picks: list[KanaRun] | None = None,
+    def _show_conversion(self, request: ConversionRequest, *, result: ConversionResult | None = None,
                          converter: ZenzConverter | None = None) -> None:
         if converter is not None:
             converter.last = {}
-            picks = request.decode(self._lex, converter)
+            result = request.decode(self._lex, converter)
         self.converted = True
         self._input_script = None
         self._cursor = None
-        if picks is not None or self._display_key != request.key:
-            self._refresh(picks=picks, request=request)
+        if result is not None or self._display_key != request.key:
+            self._refresh(result=result, request=request)
         self._clear_cands()  # the first conversion keeps the candidate window closed (MS-IME)
 
-    def finish_conversion(self, picks: list[KanaRun] | None) -> str:
-        """Resolve the awaited conversion (picks None: the Viterbi 1-best).
+    def finish_conversion(self, result: ConversionResult | None) -> str:
+        """Resolve the awaited conversion (result None: the Viterbi 1-best).
 
         Returns the text committed by the rest of the deferred key event.
         """
         request = self._await
         assert request is not None
         self._await = None
-        self._show_conversion(request, picks=picks)
+        self._show_conversion(request, result=result)
         rest, self._continuation = self._continuation, None
         text = (rest() if rest is not None else None) or ""
         assert self._await is None
@@ -839,11 +709,9 @@ class ImeSession:
         personal_revision = self.personal.revision if self.personal is not None else None
         if (self.suggestion is not None and self.suggestion.personal_revision == personal_revision
                 and self.suggestion.learning_revision == (learning.revision if learning else None)):
-            index = self.suggestion.index
-            self._start_prediction(self.segments[index].start, self.segments[-1].end,
-                                   self._converted_head(self._decode_head(self._lattice(),
-                                                                          self.segments[index].start)),
-                                   self.suggestion.rows)
+            start = self.segments[self.suggestion.index].start
+            head = self._decode_head(self._lattice(), start)
+            self._start_prediction(start, self.segments[-1].end, head, self.suggestion.rows)
             return
         added_readings = self.personal.added_readings if self.personal is not None else ()
         lattice = self._lattice()
@@ -858,7 +726,7 @@ class ImeSession:
             if self.segments[index].start != start:
                 # Inside a clause (いい|天気): decode the typed head alone.
                 decoded = self._decode_head(lattice, start)
-                head = decoded[2]
+                head = decoded[1].segments
             # A press crossing into the tail keeps the head's direction.
             tail = restrict(lattice, start, len(lattice),
                             press_pins(lattice, start, len(lattice), head))
@@ -867,39 +735,35 @@ class ImeSession:
             if not found:
                 continue
             # The input shows the reading; the head shows its conversion.
-            self._start_prediction(start, len(lattice),
-                                   self._converted_head(decoded or self._decode_head(lattice, start)),
-                                   found)
+            self._start_prediction(start, len(lattice), decoded or self._decode_head(lattice, start), found)
             return
 
-    def _decode_head(self, lattice: list[dict], start: int
-                     ) -> tuple[ConversionRequest, list[KanaRun] | None, list[Segment]]:
+    def _decode_head(self, lattice: list[dict], start: int) -> tuple[ConversionRequest, ConversionResult]:
         request = self._conversion_input(lattice[:start])
-        picks = request.decode(self._lex)
-        head = display_segments(request.parts, picks)
-        return request, picks, head
+        result = request.decode(self._lex)
+        assert result is not None  # synchronous conversion cannot be cancelled
+        return request, result
 
-    def _converted_head(self, decoded: tuple[ConversionRequest, list[KanaRun] | None, list[Segment]]
-                        ) -> list[Segment]:
-        request, picks, head = decoded
+    def _use_conversion(self, request: ConversionRequest, result: ConversionResult) -> None:
         self._display_key = request.key
         self._learning_view = request.learning
-        self._word_starts = {start for run in picks or () for start in run.word_starts}
-        return head
+        self._word_starts = result.word_starts
+        self.segments = result.segments
 
-    def _start_prediction(self, start: int, end: int, head: list[Segment],
+    def _start_prediction(self, start: int, end: int, head: tuple[ConversionRequest, ConversionResult],
                           rows: list[Candidate]) -> None:
+        self._use_conversion(*head)
         self._clear_suggestion()
         self._input_script = None
         stream = CandidateStream(iter(rows))
         stream.ensure(0)
-        self.segments = head + [Segment(start, end, rows[0], fixed=True,
-                                        choices=stream, context=PREDICTION)]
+        self.segments.append(Segment(start, end, rows[0], fixed=True,
+                                     choices=stream, context=PREDICTION))
         self.converted = True
         for segment in self.segments:
             segment.mark_shown()
         self.predicting = True
-        self.focus = len(head)
+        self.focus = len(self.segments) - 1
         self.composition = "".join(s.selected.surface for s in self.segments)
         self._open_cands()
 
@@ -1190,7 +1054,7 @@ class ImeSession:
             return
         pairs = [(c.reading, c.surface)]
         if c.number_style:
-            pairs = [(self._number_context(len(self.segments) == 1), c.number_style)]
+            pairs = [(number_context(len(self.segments) == 1, self._partial), c.number_style)]
         if c.kind == "dictionary":
             pairs.extend((p.reading, p.surface) for p in c.words
                          if not p.literal and content(self._lex.base_pos(p.lid)))
@@ -1373,9 +1237,12 @@ class ImeSession:
     def _decode_edited_segment(self, index: int, lattice: list[dict]) -> list[Segment]:
         segment = self.segments[index]
         pins, left, _ = candidate_inputs(lattice, self.segments, index, self._left_id, self._lex)
-        parts = self._parts(restrict(lattice, segment.start, segment.end, pins), self._learning_view)
-        picks = conversion_picks(parts, self._lex, self._learning_view, "", None, left_id=left)
-        return display_segments(parts, picks)
+        tokens = restrict(lattice, segment.start, segment.end, pins)
+        parts = split_parts(tokens, self._learning_view,
+                            fragment=self._partial or len(tokens) != len(self.tokens))
+        result = convert_parts(parts, self._lex, self._learning_view, "", None, left_id=left)
+        assert result is not None
+        return result.segments
 
     def _convert_edited_segment(self) -> None:
         index = self.focus
@@ -1451,7 +1318,8 @@ class ImeSession:
         if segment.selected.kind == "number":
             if segment.choices is None or reselect:
                 digits = segment.selected.reading
-                preferred = self._number_format(digits, self._learning_view)
+                context = number_context(len(digits) == len(self.tokens), self._partial)
+                preferred = self._learning_view.number_format(context) if self._learning_view else None
                 segment.choices = CandidateStream(number_candidates(digits, preferred))
         elif segment.selected.kind == "literal":
             if segment.choices is None:
@@ -1845,54 +1713,7 @@ class ImeSession:
                                              if face_of(face, d["turn"]) in carried}}
         return out
 
-    def _number_context(self, standalone: bool) -> str:
-        # A prediction head, edited clause or partial commit may cover only part of the input.
-        return "数字単独" if standalone and not self._partial else "文中の数字"
-
-    def _number_format(self, digits: str, learning: LearningView | None) -> str | None:
-        context = self._number_context(len(digits) == len(self.tokens))
-        return learning.number_format(context) if learning else None
-
-    def _parts(self, lattice: list[dict], learning: LearningView | None) -> list[Segment | list[dict]]:
-        """Group literals before decoding. Their token ranges survive changes in spelling."""
-        parts: list[Segment | list[dict]] = []
-        i = 0
-        while i < len(lattice):
-            start = i
-            token = lattice[i]
-            i += 1
-            if token["kind"] != "literal":
-                while i < len(lattice) and lattice[i]["kind"] != "literal":
-                    i += 1
-                parts.append(lattice[start:i])
-                continue
-
-            text = token["text"]
-            number = not token.get("frozen") and is_digit(text)
-            ascii_run = half_width_ascii(text)
-            while i < len(lattice) and lattice[i]["kind"] == "literal":
-                following = lattice[i]
-                ch = following["text"]
-                # Numpad digits are both ASCII and numbers until a letter joins them.
-                number_run = number and not following.get("frozen") and is_digit(ch)
-                ascii_run = ascii_run and half_width_ascii(ch)
-                frozen_run = lattice[i - 1].get("frozen") and following.get("frozen")
-                if not (number_run or ascii_run or frozen_run):
-                    break
-                number = number_run
-                text += ch
-                i += 1
-
-            preferred = self._number_format(text, learning) if number else None
-            if preferred:
-                selected = next(number_candidates(text, preferred))
-            else:
-                kind = "number" if number else "literal"
-                selected = Candidate(text, text, BOS_ID, BOS_ID, kind)
-            parts.append(Segment(start, i, selected, literal=True))
-        return parts
-
-    def _refresh(self, *, picks: list[KanaRun] | None = None,
+    def _refresh(self, *, result: ConversionResult | None = None,
                  request: ConversionRequest | None = None) -> None:
         """Rebuild the composition from one conversion and its learning view."""
         self._clear_suggestion()
@@ -1900,16 +1721,14 @@ class ImeSession:
         self.predicting = False
         if request is None:
             request = self._conversion_input(converting=self.converted)
-        self._display_key = request.key
-        self._learning_view = request.learning
-        if picks is None and self._lex is not None:
-            picks = request.decode(self._lex)
-        self.segments = display_segments(request.parts, picks)
+        if result is None:
+            result = request.decode(self._lex)
+            assert result is not None
+        self._use_conversion(request, result)
         if not self.converted:
             self._show_input_reading()
         for segment in self.segments:
             segment.mark_shown()
-        self._word_starts = {start for run in picks or () for start in run.word_starts}
         self.focus = _first_stop(self.segments, self.converted)
         self.composition = "".join(s.selected.surface for s in self.segments)
 
@@ -1936,7 +1755,7 @@ class ImeSession:
         if self._learning is None or self._lex is None:
             return
         measures = self._learning.confirm(
-            segments, self._lex, number_context=self._number_context(len(self.segments) == 1),
+            segments, self._lex, number_context=number_context(len(self.segments) == 1, self._partial),
             committed_runs=self._committed_runs)
         if measures:
             self._measure(measures)
