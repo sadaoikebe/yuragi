@@ -72,12 +72,6 @@ def word_piece(piece: Piece, lex: MozcLex) -> bool:
     return not piece.learned and not piece.literal and content(lex.base_pos(piece.lid))
 
 
-def learnable(c: Candidate) -> bool:
-    """A clause a commit can learn: not a literal, a generated spelling or F8's half width."""
-    return bool(c.reading and (c.kind == "kana" or (
-        c.kind in ("dictionary", "predict") and c.word_cost is not None)))
-
-
 def open_pieces(pieces) -> list[Piece]:
     """A path with its learned arcs opened into their words (CONVERSION「効き方」).
 

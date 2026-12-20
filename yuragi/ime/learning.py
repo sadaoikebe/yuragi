@@ -43,7 +43,7 @@ empty, with a line on stderr, until it is read again.
 from __future__ import annotations
 
 import codecs
-from copy import copy
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields, replace
 import json
@@ -58,7 +58,7 @@ from yuragi.lattice import mozc_dict
 from yuragi.lattice.mozc_dict import Entry, MozcLex, pos_ids
 from yuragi.lattice.token_viterbi import decode_prefix, decode_tokens
 from yuragi.text import katakana
-from .bunsetsu import Candidate, content, from_words, learnable, open_pieces, word_piece
+from .bunsetsu import Candidate, Segment, content, from_words, open_pieces, word_piece
 from .config import DEFAULT_RUNTIME_DIR
 from .zenz import learned_ranges
 
@@ -250,6 +250,7 @@ def kana_spelling(reading: str, surface: str) -> bool:
     return surface in (reading, katakana(reading))
 
 
+@dataclass(frozen=True)
 class LearningView:
     """What a conversion reads: the history at one revision.
 
@@ -257,24 +258,24 @@ class LearningView:
     session's commit cannot change a candidate list while it is shown.
     """
 
-    def __init__(self, index: tuple, revision: int):
-        # _index(): shared by the views of one revision
-        (self._entries, self._arc_prefixes, self._recent, self._prefixes,
-         self._symbols, self._kana, self._numbers) = index
-        self.revision = revision
-        self._extra: frozenset[str] = frozenset()
+    revision: int
+    _entries: dict[str, tuple[Confirmation, ...]]
+    _arc_prefixes: set[str]
+    _recent: tuple[Confirmation, ...]
+    _prefixes: set[str]
+    _symbols: dict[str, str]
+    _kana: dict[tuple[str, str], str]
+    _numbers: dict[str, str]
+    _extra: frozenset[str] = frozenset()
 
     def with_rows(self, rows) -> LearningView:
         """This view with some rows replaced or added (the commit's adjustment)."""
-        view = copy(self)
         entries = dict(self._entries)
         for row in rows:
             entries[row.reading] = tuple(r for r in entries.get(row.reading, ())
                                          if r.key != row.key) + (row,)
-        view._entries = entries
-        view._extra = self._extra | {r.reading[:i] for r in rows
-                                     for i in range(1, len(r.reading) + 1)}
-        return view
+        extra = self._extra | {r.reading[:i] for r in rows for i in range(1, len(r.reading) + 1)}
+        return replace(self, _entries=entries, _extra=extra)
 
     def _is_prefix(self, reading: str) -> bool:
         return reading in self._arc_prefixes or reading in self._extra
@@ -323,12 +324,9 @@ class LearningView:
                     yield pos, Entry(row.surface, reading, row.lid, row.rid, row.cost), row
 
 
-def _index(rows: list[tuple[int, Confirmation]], kana: list[tuple[int, Confirmation]]) -> tuple:
-    """From the live rows (one per key, oldest first): reading -> its arcs;
-    every prefix of an arc's reading; the word and span rows, the most recent
-    first, one per (reading, surface); every prefix of their readings;
-    reading -> the symbol chosen last; (reading, spelling) -> its kana;
-    number context -> the last chosen format."""
+def _index(revision: int, rows: list[tuple[int, Confirmation]],
+           kana: list[tuple[int, Confirmation]]) -> LearningView:
+    """Index live rows, newest first. Only words and spans feed prediction."""
     symbols: dict[str, str] = {}
     numbers: dict[str, str] = {}
     recent: dict[tuple[str, str], Confirmation] = {}
@@ -346,7 +344,9 @@ def _index(rows: list[tuple[int, Confirmation]], kana: list[tuple[int, Confirmat
     arc_prefixes = {r[:i] for r in entries for i in range(1, len(r) + 1)}
     prefixes = {r[:i] for r, _ in recent for i in range(1, len(r) + 1)}
     kana_index = {(row.reading, row.over): row.surface for _, row in kana}
-    return entries, arc_prefixes, tuple(recent.values()), prefixes, symbols, kana_index, numbers
+    return LearningView(revision, _entries=entries, _arc_prefixes=arc_prefixes,
+                        _recent=tuple(recent.values()), _prefixes=prefixes,
+                        _symbols=symbols, _kana=kana_index, _numbers=numbers)
 
 
 class LearningStore:
@@ -362,7 +362,7 @@ class LearningStore:
         # (reading, spelling) -> the latest row that put it back into kana (Confirmation.over),
         # until that spelling is chosen again or the kana is forgotten.
         self._kana: dict[tuple[str, str], tuple[int, Confirmation]] = {}
-        self._index: tuple | None = None  # built when a view needs it
+        self._index: LearningView | None = None  # built when a view needs it
         self.sync()
 
     def _changed(self) -> None:
@@ -462,8 +462,8 @@ class LearningStore:
 
     def _view(self) -> LearningView:
         if self._index is None:
-            self._index = _index(list(self._rows.values()), list(self._kana.values()))
-        return LearningView(self._index, self.revision)
+            self._index = _index(self.revision, list(self._rows.values()), list(self._kana.values()))
+        return self._index
 
     # -- writing -------------------------------------------------------------
     @contextmanager
@@ -476,82 +476,88 @@ class LearningStore:
         print(f"learning history not written ({type(exc).__name__})",
               file=sys.stderr, flush=True)
 
-    def confirm(self, selections: list[Candidate], lex: MozcLex, *, chosen: list[bool],
-                shown: list[Candidate | None], runs: list[Run],
-                run_of: list[int | None], number_formats: dict[str, str]) -> list[Measure]:
-        """Record the committed selections that the user chose (chosen[i]),
-        comparing their paths with shown[i] when available.
-
-        selections are the clauses of one input, in order: a clause also gives
-        its right neighbor's pair row. runs[run_of[i]] is the kana run of
-        selections[i], to adjust the rows by (none: they keep their base).
-        Returns the LM work for the runs whose adjustment ended with the
-        committed text (CONVERSION「LM の余裕」)."""
-        if not number_formats and not any(
-                wanted and (_learnable(c, lex) or (c.kind == "symbol" and c.reading))
-                for c, wanted in zip(selections, chosen)):
-            return []
+    def confirm(self, segments: list[Segment], lex: MozcLex, *, number_context: str,
+                committed_runs: Callable[[list[Segment]], tuple[list[Run], list[int | None]]]
+                ) -> list[Measure]:
+        """Save preferences and learned words together. Only words enter cost adjustment."""
         now = time.time()
-        measures: list[Measure] = []
+        choices = []
+        preferences = []
+        styles = set()
+        for i, segment in enumerate(segments):
+            if segment.raw or not segment.chosen():
+                continue
+            c = segment.selected
+            if c.number_style:
+                styles.add(c.number_style)
+            elif c.kind == "symbol" and c.reading:
+                preferences.append(Confirmation(c.reading, c.surface, now, 0, lex.base_pos(c.lid),
+                                                lex.base_pos(c.rid), symbol=True, choice=True))
+            elif _learnable(c, lex):
+                choices.append(i)
+
+        # Conflicting spellings in one commit express no single preference.
+        if len(styles) == 1:
+            preferences.append(Confirmation(number_context, styles.pop(), now, 0, 0, 0,
+                                            kind="number", choice=True))
+        if not choices and not preferences:
+            return []
+
+        runs, run_of = committed_runs(segments) if choices else ([], [])
         try:
             with self._writing():
-                rows: dict[tuple[str, str, str], Confirmation] = {}
-                for context, style in number_formats.items():
-                    row = Confirmation(context, style, now, 0, 0, 0, kind="number", choice=True)
-                    rows[row.key] = row
-                mine: dict[int, dict] = {}  # run -> the keys of the rows its clauses wrote
-                by_word: dict[int, list] = {}  # run -> (clause, its word rows)
-                for i, (c, wanted, baseline) in enumerate(zip(selections, chosen, shown)):
-                    if not wanted:
-                        continue
-                    if c.kind == "symbol" and c.reading:
-                        row = Confirmation(c.reading, c.surface, now, 0, lex.base_pos(c.lid),
-                                           lex.base_pos(c.rid), symbol=True, choice=True)
-                        rows[row.key] = row
-                        continue
-                    if not _learnable(c, lex):
-                        continue
-                    words = (self._word_choices(c, baseline, lex, now)
-                             or self._kana_word(c, baseline, lex, now))
-                    new = words or [self._span(c, lex, now)]
-                    left = selections[i - 1] if i > 0 else None
-                    if (left is not None and _learnable(left, lex)
-                            and "predict" not in (left.kind, c.kind)):
-                        new.append(self._pair(left, c, lex, now))
-                    for row in new:
-                        rows[row.key] = row
-                    if run_of[i] is not None:
-                        mine.setdefault(run_of[i], {}).update((row.key, None) for row in new)
-                        if words:
-                            by_word.setdefault(run_of[i], []).append((c, words))
-                if not rows:
-                    return []
-                changed: dict[tuple[str, str, str], Confirmation] = {}
-                for r, keys in mine.items():
-                    run = runs[r]
-                    start = {key: rows[key] for key in keys}
-                    result = self._adjust(run, keys, rows, changed, lex)
-                    if result is None and r in by_word:
-                        # The changed words do not bring the text back (産 for 酸 in
-                        # 酸円 gives 産園): the whole clauses in their place, from the base.
-                        rows.update(start)
-                        for c, words in by_word[r]:
-                            for row in words:
-                                if keys.pop(row.key, 0) is None:
-                                    del rows[row.key]
-                            row = self._span(c, lex, now)
-                            rows[row.key] = row
-                            keys[row.key] = None
-                        result = self._adjust(run, keys, rows, changed, lex)
-                    arcs = tuple((a, b, row.key) for a, b, row in
-                                 learned_ranges(result.pieces)) if result is not None else ()
-                    if arcs:
-                        measures.append(Measure(run.context, result.reading, result.surface, arcs))
-                self._append([*rows.values(), *changed.values()])
+                rows, measures = self._dictionary_rows(segments, choices, lex, now, runs, run_of)
+                self._append([*preferences, *rows])
         except OSError as exc:
             self._write_failed(exc)
             return []
         return measures
+
+    def _dictionary_rows(self, segments: list[Segment], choices: list[int], lex: MozcLex,
+                         now: float, runs: list[Run], run_of: list[int | None]
+                         ) -> tuple[list[Confirmation], list[Measure]]:
+        """Adjust chosen words with the kana runs they belong to, retaining their neighbors."""
+        measures: list[Measure] = []
+        rows: dict[tuple[str, str, str], Confirmation] = {}
+        mine: dict[int, dict] = {}  # run -> the keys of the rows its clauses wrote
+        by_word: dict[int, list] = {}  # run -> (clause, its word rows)
+        for i in choices:
+            c, baseline = segments[i].selected, segments[i].shown
+            words = (self._word_choices(c, baseline, lex, now)
+                     or self._kana_word(c, baseline, lex, now))
+            new = words or [self._span(c, lex, now)]
+            left = segments[i - 1].selected if i > 0 else None
+            if (left is not None and _learnable(left, lex)
+                    and "predict" not in (left.kind, c.kind)):
+                new.append(self._pair(left, c, lex, now))
+            for row in new:
+                rows[row.key] = row
+            if run_of[i] is not None:
+                mine.setdefault(run_of[i], {}).update((row.key, None) for row in new)
+                if words:
+                    by_word.setdefault(run_of[i], []).append((c, words))
+        changed: dict[tuple[str, str, str], Confirmation] = {}
+        for r, keys in mine.items():
+            run = runs[r]
+            start = {key: rows[key] for key in keys}
+            result = self._adjust(run, keys, rows, changed, lex)
+            if result is None and r in by_word:
+                # The changed words do not bring the text back (産 for 酸 in
+                # 酸円 gives 産園): the whole clauses in their place, from the base.
+                rows.update(start)
+                for c, words in by_word[r]:
+                    for row in words:
+                        if keys.pop(row.key, 0) is None:
+                            del rows[row.key]
+                    row = self._span(c, lex, now)
+                    rows[row.key] = row
+                    keys[row.key] = None
+                result = self._adjust(run, keys, rows, changed, lex)
+            arcs = tuple((a, b, row.key) for a, b, row in
+                         learned_ranges(result.pieces)) if result is not None else ()
+            if arcs:
+                measures.append(Measure(run.context, result.reading, result.surface, arcs))
+        return [*rows.values(), *changed.values()], measures
 
     def _adjust(self, run: Run, keys: dict, rows: dict, changed: dict, lex: MozcLex):
         """Make the committed text win in its run by LEARNED_MARGIN (CONVERSION「コスト」);
@@ -756,10 +762,15 @@ def _forgets(row: Confirmation, pair: tuple[str, str]) -> bool:
 
 
 def _learnable(c: Candidate, lex: MozcLex) -> bool:
-    """learnable, and not particles and auxiliaries only: a learned cost on
-    one (で → デ) would change it wherever it is typed."""
+    """Learning a particle alone (で → デ) would change it everywhere."""
+    if not c.reading:
+        return False
+    if c.kind == "kana":
+        return True
+    if c.kind not in ("dictionary", "predict") or c.word_cost is None:
+        return False
     names = mozc_dict.pos_names()
-    return learnable(c) and not (c.kind == "dictionary" and c.words and all(
+    return not (c.kind == "dictionary" and c.words and all(
         names.get(lex.base_pos(p.lid), ("",))[0] in ("助詞", "助動詞") for p in c.words))
 
 

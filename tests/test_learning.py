@@ -13,7 +13,7 @@ from yuragi.ime.learning import LearningStore
 from yuragi.ime.server import dispatch
 from yuragi.ime.session import ImeSession
 from yuragi.ime import learning_admin
-from tests.support import small_lex, type_plain
+from tests.support import Keys, ingest_plain, small_lex, type_plain
 
 VK_RETURN, VK_SPACE, VK_UP, VK_DOWN, VK_DELETE, VK_F7 = 0x0D, 0x20, 0x26, 0x28, 0x2E, 0x76
 
@@ -155,6 +155,29 @@ class LearningTest(unittest.TestCase):
             self.assertEqual(s._ingest([Plain(text[0])]), shown)
             s.reset()
         self.assertEqual(self.path.read_bytes(), learned)
+
+    def test_number_history_keeps_only_the_format_until_forgotten(self):
+        def convert(text):
+            s = self.session()
+            ingest_plain(s, text, literals="０１２３４５６７８９")
+            k = Keys(s)
+            k.convert()
+            return k
+
+        k = convert("９８７６５４３２１０１２３４５")
+        k.tap(0x79)  # F10
+        self.assertEqual(k.tap(VK_RETURN)["commit"], "987654321012345")
+        history = self.path.read_text(encoding="utf-8")
+        self.assertNotIn("９８７６５４３２１０１２３４５", history)
+        self.assertNotIn("987654321012345", history)
+
+        k = convert("１２３４")
+        self.assertEqual(k.s.composition, "1234")
+        k.tap(VK_SPACE)
+        k.tap(0x24)  # Home to the learned spelling
+        self.assertEqual(k.tap(VK_DELETE, ["ctrl"])["composition"], "１２３４")
+        k.tap(VK_RETURN)
+        self.assertEqual(convert("５６７８").s.composition, "５６７８")
 
     def test_ctrl_delete_forgets_the_choice(self):
         s = self.session()

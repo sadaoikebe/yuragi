@@ -1231,7 +1231,7 @@ class ImeSession:
             return
         pairs = [(c.reading, c.surface)]
         if c.number_style:
-            pairs = [(self._number_context(c.reading), c.number_style)]
+            pairs = [(self._number_context(len(self.segments) == 1), c.number_style)]
         if c.kind == "dictionary":
             pairs.extend((p.reading, p.surface) for p in c.words
                          if not p.literal and content(self._lex.base_pos(p.lid)))
@@ -1886,12 +1886,13 @@ class ImeSession:
                                              if face_of(face, d["turn"]) in carried}}
         return out
 
-    def _number_context(self, digits: str) -> str:
+    def _number_context(self, standalone: bool) -> str:
         # A prediction head, edited clause or partial commit may cover only part of the input.
-        return "数字単独" if not self._partial and len(digits) == len(self.tokens) else "文中の数字"
+        return "数字単独" if standalone and not self._partial else "文中の数字"
 
     def _number_format(self, digits: str, learning: LearningView | None) -> str | None:
-        return learning.number_format(self._number_context(digits)) if learning else None
+        context = self._number_context(len(digits) == len(self.tokens))
+        return learning.number_format(context) if learning else None
 
     def _parts(self, lattice: list[dict], learning: LearningView | None) -> list[Segment | list[dict]]:
         """Group literals before decoding. Their token ranges survive changes in spelling."""
@@ -1975,16 +1976,9 @@ class ImeSession:
         changes nothing later (CONVERSION「学習」)."""
         if self._learning is None or self._lex is None:
             return
-        chosen = [not s.raw and s.chosen() for s in segments]
-        if not any(chosen):
-            return
-        # A partial commit can leave other clauses after the number. Look at the whole input.
-        number_formats = {self._number_context(s.selected.reading): s.selected.number_style
-                          for i, s in enumerate(segments) if chosen[i] and s.selected.number_style}
-        runs, run_of = self._committed_runs(segments)
         measures = self._learning.confirm(
-            [s.selected for s in segments], self._lex, chosen=chosen,
-            shown=[s.shown for s in segments], runs=runs, run_of=run_of, number_formats=number_formats)
+            segments, self._lex, number_context=self._number_context(len(self.segments) == 1),
+            committed_runs=self._committed_runs)
         if measures:
             self._measure(measures)
 

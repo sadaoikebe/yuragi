@@ -35,7 +35,7 @@ class CandidateRowsTest(unittest.TestCase):
             page = keys.tap(VK_NEXT)
             self.assertGreater(page["candidate_page"], previous)
 
-    def choose_and_commit(self, keys, target):
+    def choose(self, keys, target):
         """Cycle the focused clause without assuming candidate order."""
         seen = set()
         while keys.s.composition != target:
@@ -43,7 +43,59 @@ class CandidateRowsTest(unittest.TestCase):
             if shown in seen:
                 self.fail(f"Could not select {target}")
             seen.add(shown)
+
+    def choose_and_commit(self, keys, target):
+        self.choose(keys, target)
         self.assertEqual(keys.tap(13)["commit"], target)
+
+    def conversions(self, lex):
+        """Use a fresh session for each conversion, sharing only the history file."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "learning.jsonl"
+
+        def convert(text):
+            s = ImeSession(_lex=lex, _learning=LearningStore(path))
+            ingest_plain(s, text, literals="０１２３４５６７８９～")
+            k = Keys(s)
+            k.convert()
+            return k
+
+        return convert
+
+    def test_symbol_does_not_compete_with_a_word_learned_in_the_same_commit(self):
+        # 格好 should beat 括弧 on its own, without splitting the cheaper カッコいい.
+        lex = small_lex("かっこ 括弧 1000\nかっこ 格好 2000\nいい 良い 100\nかっこいい カッコいい 400")
+        lex.symbols = {"かっこ": ("（）",)}
+        alone = self.conversions(lex)
+        self.choose_and_commit(alone("かっこ"), "格好")
+        convert = self.conversions(lex)
+        k = convert("かっこ１かっこ")
+        self.choose(k, "（）１括弧")
+        k.tap(0x27)  # Right to the number
+        k.tap(VK_F10)
+        k.tap(0x27)
+        self.choose_and_commit(k, "（）1格好")
+        self.assertEqual(convert("２かっこ").s.composition, "2格好")
+        self.assertEqual(convert("かっこ").tap(VK_SPACE)["candidates"][0], "（）")
+        self.assertEqual(convert("かっこいい").s.composition, alone("かっこいい").s.composition)
+
+    def test_only_consistent_number_choices_update_the_sentence_format(self):
+        convert = self.conversions(small_lex("えん 円 100 2011"))
+        self.choose_and_commit(convert("１２３４えん"), "1,234円")
+        k = convert("１２３４～５６７８")
+        k.tap(VK_F10)
+        k.tap(0x23)  # End
+        k.tap(VK_F9)
+        self.assertEqual(k.tap(13)["commit"], "1234～５６７８")
+        self.assertEqual(convert("２３４５えん").s.composition, "2,345円")
+
+        k = convert("１２３４～５６７８")
+        k.tap(VK_F10)
+        k.tap(0x23)
+        k.tap(VK_F10)
+        self.assertEqual(k.tap(13)["commit"], "1234～5678")
+        self.assertEqual(convert("２３４５えん").s.composition, "2345円")
 
     def test_numpad_digits_offer_spellings_of_the_whole_number(self):
         keys = Keys(kana_session())
@@ -94,32 +146,15 @@ class CandidateRowsTest(unittest.TestCase):
         self.assertEqual(k.tap(VK_F9)["composition"], "１２３４か")
 
     def test_standalone_number_and_number_in_a_sentence_remember_different_choices(self):
-        lex = small_lex("ねん 年 100 2011\nえん 円 100 2011")
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name) / "learning.jsonl"
-
-        def convert(text, choose=None, key=None):
-            s = ImeSession(_lex=lex, _learning=LearningStore(path))
-            ingest_plain(s, text, literals="０１２３４５６７８９")
-            k = Keys(s)
-            shown = k.convert()["composition"]
-            if key is not None:
-                shown = k.tap(key)["composition"]
-            if choose is None:
-                return shown
-            if key is None:
-                self.choose_and_commit(k, choose)  # from the candidate rows
-            else:
-                self.assertEqual(shown, choose)
-                self.assertEqual(k.tap(13)["commit"], choose)
-            return shown
-
-        convert("２０２６", choose="2,026")
-        convert("２０２６ねん", key=VK_F10, choose="2026年")
-        self.assertEqual(convert("２０２７"), "2,027")
-        self.assertEqual(convert("２０２７ねん"), "2027年")
-        self.assertEqual(convert("２０２７えん"), "2027円")  # any counter shares the sentence choice
+        convert = self.conversions(small_lex("ねん 年 100 2011\nえん 円 100 2011"))
+        self.choose_and_commit(convert("２０２６"), "2,026")
+        k = convert("２０２６ねん")
+        k.tap(VK_F10)
+        self.assertEqual(k.ctrl_down()["commit"], "2026")
+        self.assertEqual(k.tap(13)["commit"], "年")
+        self.assertEqual(convert("２０２７").s.composition, "2,027")
+        self.assertEqual(convert("２０２７ねん").s.composition, "2027年")
+        self.assertEqual(convert("２０２７えん").s.composition, "2027円")
 
     def test_single_kanji_for_alternate_reading_without_a_dictionary_word(self):
         lex = small_lex("わく 枠 100")
