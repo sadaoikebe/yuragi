@@ -3,8 +3,7 @@ from __future__ import annotations
 
 from yuragi.lattice.mozc_dict import BOS_ID
 from yuragi.text import to_full_width
-from .bunsetsu import Candidate, Segment
-from .learning import LearningView
+from .bunsetsu import Candidate
 
 KANJI_DIGITS = "〇一二三四五六七八九"
 SMALL_UNITS = ((1000, "千"), (100, "百"), (10, "十"))
@@ -45,26 +44,11 @@ def positional_kanji(digits: str) -> str | None:
     return out
 
 
-def number_context(segments: list[Segment], partial: bool) -> str:
-    """A number on its own input, or in a sentence with counters or other clauses."""
-    return "数字単独" if len(segments) == 1 and not partial else "文中の数字"
-
-
-def number_candidates(segments: list[Segment], index: int, learning: LearningView | None,
-                      *, partial: bool = False):
-    digits = segments[index].selected.reading
-    preferred = learning.number_format(number_context(segments, partial)) if learning else None
-    return (Candidate(text, digits, 0, BOS_ID, BOS_ID, "number", number_style=style)
-            for text, style in number_spellings(digits, preferred))
-
-
-def number_spellings(digits: str, preferred: str | None = None):
-    """Yield distinct (surface, format) pairs, preferred or typed first."""
+def number_candidates(digits: str, preferred: str | None = None):
+    """Yield distinct spellings, preferred or typed first."""
     typed, digits = digits, half_width_digits(digits)
     full = to_full_width(digits)
-    grouped = None
-    if digits[0] != "0" or len(digits) == 1:
-        grouped = ",".join(digits[max(0, i - 3):i] for i in reversed(range(len(digits), 0, -3)))
+    grouped = None if len(digits) > 1 and digits[0] == "0" else f"{int(digits):,}"
     forms = {
         "半角": digits,
         "全角": full,
@@ -79,5 +63,5 @@ def number_spellings(digits: str, preferred: str | None = None):
     for style in (preferred, typed_style, *forms):
         text = forms.get(style)
         if text and text not in seen:
-            yield text, style
+            yield Candidate(text, typed, 0, BOS_ID, BOS_ID, "number", number_style=style)
             seen.add(text)

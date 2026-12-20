@@ -414,7 +414,7 @@ class KanaRun:
     word_starts: set[int]
 
 
-def conversion_picks(parts, lex: MozcLex, learning, lm_context: str,
+def conversion_picks(parts: list[Segment | list[dict]], lex: MozcLex, learning, lm_context: str,
                      converter: ZenzConverter | None, cancelled=lambda: False, *,
                      left_id: int = BOS_ID, until: float | None = None) -> list[KanaRun] | None:
     """Decode and choose the displayed segments once, including for the LM prompt.
@@ -429,10 +429,10 @@ def conversion_picks(parts, lex: MozcLex, learning, lm_context: str,
         until = time.perf_counter() + converter.review_budget_ms / 1000
     offset = 0
     for part in parts:
-        if isinstance(part, str):
-            text += part
-            left_id = left_id_after(part, lex)
-            offset += 1
+        if isinstance(part, Segment):
+            text += part.selected.surface
+            left_id = left_id_after(part.selected.reading, lex)
+            offset = part.end
             continue
         if cancelled():
             return None

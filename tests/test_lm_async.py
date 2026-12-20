@@ -24,7 +24,7 @@ from yuragi.ime.server import dispatch
 from yuragi.ime.session import ImeSession, Literal
 from yuragi.lattice.mozc_dict import Entry, MozcLex
 from yuragi.lattice.table import load_table, reverse_table
-from tests.support import small_lex
+from tests.support import Keys, ingest_plain, small_lex
 
 # Up of an unclassified key: a no-op for every session state. Sent last to both
 # sides so the subject has one request in which to resolve what is still pending.
@@ -193,6 +193,33 @@ def learn(store, reading, surface, cost, own):
 
 
 class LearnedContextTest(unittest.TestCase):
+    def test_learned_number_width_applies_to_review_and_candidate_ranking(self):
+        lex = small_lex("い 伊 100\nい 胃 200\nい 井 300\nい 意 400")
+        with tempfile.TemporaryDirectory() as directory:
+            learning = LearningStore(Path(directory) / "learning.jsonl")
+            first = ImeSession(_lex=lex, _learning=learning)
+            ingest_plain(first, "２い", literals="２")
+            keys = Keys(first)
+            keys.convert()
+            keys.tap(0x79)  # F10
+            self.assertEqual(keys.tap(VK_RETURN)["commit"], "2伊")
+
+            # Only the displayed number makes the model prefer 意, then 井 over 胃.
+            model = Mock()
+            model.review.side_effect = lambda ctx, reading, draft, *args, **kw: (
+                ("意".encode(), True) if ctx == "3" and draft != "意" else None)
+            model.candidate_nll.side_effect = lambda ctx, rows: [
+                0 if ctx == "3" and c.surface == "井" else 1 for c in rows]
+            for digit in ("３", "3"):
+                with self.subTest(digit=digit):
+                    session = ImeSession(_lex=lex, _learning=learning, lm=ZenzConverter(model))
+                    ingest_plain(session, digit + "い", literals=digit)
+                    keys = Keys(session)
+                    self.assertEqual(keys.convert()["composition"], "3意")
+                    keys.tap(0x27)  # Right to い
+                    rows = keys.tap(VK_SPACE)["candidates"]
+                    self.assertLess(rows.index("井"), rows.index("胃"))
+
     def test_lm_context_matches_the_learned_display(self):
         for deferred in (False, True):
             with self.subTest(deferred=deferred), tempfile.TemporaryDirectory() as directory:

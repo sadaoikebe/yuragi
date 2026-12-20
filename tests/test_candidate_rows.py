@@ -51,6 +51,27 @@ class CandidateRowsTest(unittest.TestCase):
             keys.tap(vk)
         self.assertIn("十二", rows_of(keys))
 
+    def test_learned_grouping_keeps_input_and_partial_commit_boundaries(self):
+        lex = small_lex("えん 円 100 2011\nえん 縁 300")
+        with tempfile.TemporaryDirectory() as directory:
+            learning = LearningStore(Path(directory) / "learning.jsonl")
+
+            def enter(text):
+                s = ImeSession(_lex=lex, _learning=learning)
+                ingest_plain(s, text, literals="０１２３４５６７８９")
+                return Keys(s)
+
+            k = enter("１２３４えん")
+            k.convert()
+            self.choose_and_commit(k, "1,234円")
+            self.assertEqual(enter("００７えん").convert()["composition"], "００７円")
+
+            k = enter("５６７８えん")
+            self.assertEqual(k.s.composition, "５６７８えん")
+            self.assertEqual(k.convert()["composition"], "5,678円")
+            self.assertEqual(k.ctrl_down()["commit"], "5,678")
+            self.choose_and_commit(k, "縁")  # Both kana must still be available for conversion.
+
     def test_conversion_starts_on_the_leading_symbol_with_or_without_digits(self):
         for suffix in ("", "２"):
             with self.subTest(suffix=suffix):
