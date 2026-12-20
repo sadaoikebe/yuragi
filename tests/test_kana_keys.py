@@ -153,8 +153,9 @@ class JisKeyTest(unittest.TestCase):
         k.tap(VK_RIGHT)
         self.assertEqual(k.tap(VK_NONCONVERT, ["shift"])["composition"], "とうき12")
         opened = k.tap(VK_CONVERT, ["shift"])
-        self.assertGreaterEqual(opened["cand_index"], 0)
-        self.assertEqual(opened["candidates"][opened["cand_index"]], "12")
+        self.assertEqual(opened["phase"], "selecting")
+        self.assertEqual(opened["composition"], "とうき12")
+        self.assertEqual(k.tap(VK_RETURN)["commit"], "とうき12")
 
         # A clause that Backspace left as typed text, revisited: its own rows.
         s = kana_session(LEX)

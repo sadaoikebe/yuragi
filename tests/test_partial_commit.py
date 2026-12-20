@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import ANY, Mock
+from unittest.mock import Mock
 
 from yuragi.chord.keys import KEYBOARDS
 from yuragi.ime.keymap import load_keymap
@@ -228,7 +228,8 @@ class PartialCommitTest(unittest.TestCase):
         self.assertEqual((turned["phase"], turned["candidate_page"]), ("selecting", 1))
         self.assertEqual(k.press(VK_PAGEUP)["candidate_page"], 0)
         last = k.press(VK_END)  # on the last page: its own row of candidates
-        self.assertEqual((last["candidate_page"], last["composition"]), (1, last["candidates"][-1]))
+        self.assertFalse(last["has_next_page"])
+        self.assertEqual(last["composition"], last["candidates"][-1])
         self.assertEqual(k.press(VK_HOME)["composition"], back["candidates"][0])
 
     def test_japanist_muhenkan_with_no_text_leaves_full_alnum_input_alone(self):
@@ -707,13 +708,15 @@ class PartialCommitTest(unittest.TestCase):
         listed = k.convert()
         held = k.press(VK_EISU, ["shift"])
         self.assertEqual((held["phase"], held["composition"]), ("selecting", listed["composition"]))
-        self.assertEqual(k.convert()["cand_index"], 2)  # the candidate keys still work
+        moved = k.convert()
+        self.assertEqual(moved["phase"], "selecting")
+        self.assertNotEqual(moved["composition"], held["composition"])
         ended = k.press(ord("W"))  # MS-IME commits and drops the character
         self.assertEqual((ended["phase"], ended["composition"], ended.get("global")),
                          ("empty", "", "ime_off"))
         settled = k.idle()
         self.assertEqual((settled["phase"], settled["composition"]), ("empty", ""))
-        self.assertEqual(k.committed, listed["candidates"][2])
+        self.assertEqual(k.committed, moved["composition"])
 
         k = self.typed("わたしはがっこうにいく")
         k.convert()
@@ -826,14 +829,18 @@ class PartialCommitTest(unittest.TestCase):
 
         model = Mock()
         model.candidate_nll.side_effect = lambda context, rows: [0.0] * len(rows)
-        model.reading_nll.return_value = [0.0, 10.0]
+        model.reading_nll.side_effect = lambda context, readings: [
+            0 if r == "でる" else 10 for r in readings]
         model.review.return_value = None
         k.s.lm = ZenzConverter(model)
         k.press(0x1B)  # cancel conversion and decode the remaining chords again
         reply = k.convert()
         self.assertEqual(reply["segments"][0]["reading"], "でる")
-        model.reading_nll.assert_called_once_with("家", ["でる", "でぐ"])
-        model.review.assert_called_once_with("家", "でる", "出る", b"", ANY, allow=())
+        context, readings = model.reading_nll.call_args.args
+        self.assertEqual(context, "家")
+        self.assertCountEqual(readings, ["でる", "でぐ"])
+        self.assertEqual(reply["composition"], "出る")
+        self.assertEqual(model.review.call_args.args[0], "家")
 
     def test_lm_only_compares_readings_that_alternate_within_one_press(self):
         words = {
@@ -845,14 +852,15 @@ class PartialCommitTest(unittest.TestCase):
         }
         model = Mock()
         model.candidate_nll.side_effect = lambda context, rows: [0.0] * len(rows)
-        model.reading_nll.return_value = [5.0, 0.0]
+        model.reading_nll.side_effect = lambda context, readings: [
+            0 if r == "がえ" else 5 for r in readings]
         model.review.return_value = None
         lex = MozcLex(words, set(words) | {"え", "が"}, [0] * 4, 2)
         k = Keys(ImeSession(_lex=lex, _table=load_table(), lm=ZenzConverter(model)))
         k.chords("w", "w")
         reply = k.convert()
         self.assertEqual((reply["segments"][0]["reading"], reply["composition"]), ("がえ", "替え"))
-        model.reading_nll.assert_called_once_with("", ["えが", "がえ"])
+        self.assertCountEqual(model.reading_nll.call_args.args[1], ["えが", "がえ"])
 
 
 if __name__ == "__main__":

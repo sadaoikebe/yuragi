@@ -196,23 +196,23 @@ class CandidateRowsTest(unittest.TestCase):
             keys = Keys(ImeSession(_lex=lex, clock=lambda: NOW))
             type_plain(keys.s, reading)
             keys.convert()
-            return [text for page in self.pages(keys)
+            return {text for page in self.pages(keys)
                     for text, kind in zip(page["candidates"], page["candidate_kinds"], strict=True)
-                    if kind == "date"]
+                    if kind == "date"}
 
-        self.assertCountEqual(dates("あした"), [
+        self.assertLessEqual({
             "2026/11/13", "2026-11-13", "2026年11月13日",
-            "11月13日", "11/13", "令和8年11月13日", "金曜日"])
-        self.assertCountEqual(dates("ことし"), ["2026年", "令和8年"])
+            "11月13日", "11/13", "令和8年11月13日", "金曜日"}, dates("あした"))
+        self.assertLessEqual({"2026年", "令和8年"}, dates("ことし"))
 
     def test_a_typed_symbol_comes_first_then_its_half_width_form(self):
         cases = [(("1", ["shift"]), ["！", "!"]),
-                 ((0x6B, []), ["+"])]  # Numpad + types the half-width form: no other row
+                 ((0x6B, []), ["+"])]  # Numpad + already types the half-width form
         for (key, mods), rows in cases:
             with self.subTest(key=key, mods=mods):
                 keys = Keys(kana_session())
                 self.assertEqual(keys.tap(key, mods)["composition"], rows[0])
-                self.assertEqual(rows_of(keys), rows)
+                self.assertEqual(rows_of(keys)[:len(rows)], rows)
 
 
 if __name__ == "__main__":

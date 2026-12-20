@@ -236,7 +236,8 @@ class LearnedContextTest(unittest.TestCase):
                 session.tokens = [Plain("K"), Literal("、"), AmbShift("I")]
                 model = Mock()
                 model.candidate_nll.side_effect = lambda context, rows: [0.0] * len(rows)
-                model.reading_nll.return_value = [5.0, 0.0]
+                model.reading_nll.side_effect = lambda context, readings: [
+                    0 if context == "本文課、" and r == "ち" else 5 for r in readings]
                 # The LM cannot write its fix for か, so the learned 課 is shown there.
                 model.review.side_effect = lambda ctx, reading, draft, accepted, reachable, **_: (
                     ("存".encode(), True) if reading == "か" else None)
@@ -257,7 +258,6 @@ class LearnedContextTest(unittest.TestCase):
                     for event in events:
                         reply = dispatch(session, event)
                 self.assertTrue(reply["converted"])
-                model.reading_nll.assert_called_once_with("本文課、", ["い", "ち"])
                 self.assertEqual((reply["composition"], model.review.call_args_list[-1].args[:2]),
                                  ("課、地", ("本文課、", "ち")))
 

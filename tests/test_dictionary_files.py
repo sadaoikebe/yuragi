@@ -58,7 +58,7 @@ class DownloadTest(Files):
 
 
 class CacheTest(Files):
-    def test_first_start_and_restart_offer_words_and_both_candidate_tables(self):
+    def test_startup_offers_words_and_candidate_tables_even_after_cache_damage(self):
         for name in mozc_dict.LOADER_FILES:
             (self.dir / name).touch()
         (self.dir / "dictionary00.txt").write_text("ぼく\t1\t1\t100\t僕\n", encoding="utf-8")
@@ -69,11 +69,21 @@ class CacheTest(Files):
         tokens = [keys[c] for c in "ぼく"]
         with patch.object(mozc_dict, "DICT_DIR", self.dir), patch.object(
                 mozc_dict, "CACHE_DIR", self.dir / "cache"), redirect_stderr(io.StringIO()):
-            for start in ("first", "restart"):
-                with self.subTest(start=start):
-                    lex = mozc_dict.load_lex()
-                    rows = {c.surface for c in candidates(tokens, lex, 0, 0)}
-                    self.assertLessEqual({"僕", "木", "☆"}, rows)
+            cache = mozc_dict.CACHE_DIR / mozc_dict.cache_name()
+
+            def check_startup():
+                lex = mozc_dict.load_lex()
+                rows = {c.surface for c in candidates(tokens, lex, 0, 0)}
+                self.assertLessEqual({"僕", "木", "☆"}, rows)
+
+            check_startup()
+            whole = cache.read_bytes()
+            for label, data in (("restart", whole), ("empty", b""), ("cut", whole[:len(whole) // 2]),
+                                ("wrong format", b"hello"), ("old layout", pickle.dumps((1, 2, 3)))):
+                with self.subTest(label):
+                    cache.write_bytes(data)
+                    check_startup()
+                    self.assertIn("ぼく", mozc_dict.load_cache(cache).by_reading)
 
     def test_a_written_cache_reads_back_the_same(self):
         lex = small_lex("き 木 300\nき 気 400\nきしゃ 記者 1000")
@@ -83,19 +93,6 @@ class CacheTest(Files):
         back = mozc_dict.read_cache(cache)
         self.assertEqual((back.by_reading, back.prefixes, back.connect, back.pos_size),
                          (lex.by_reading, lex.prefixes, lex.connect, lex.pos_size))
-
-    def test_a_cache_that_cannot_be_used_is_built_again(self):
-        """Written halfway, emptied by a full disk, or left by another version."""
-        cache = self.dir / "lex.pkl"
-        self.assertIsNone(mozc_dict.read_cache(cache))  # none yet: nothing to say
-        mozc_dict.write_cache(cache, small_lex("き 木 300"))
-        whole = cache.read_bytes()
-        for label, data in (("empty", b""), ("cut", whole[:len(whole) // 2]), ("not a cache", b"hello"),
-                            ("another shape", pickle.dumps((1, 2, 3)))):
-            with self.subTest(label), redirect_stderr(io.StringIO()) as log:
-                cache.write_bytes(data)
-                self.assertIsNone(mozc_dict.read_cache(cache))
-                self.assertIn("rebuilding", log.getvalue())
 
 
 if __name__ == "__main__":

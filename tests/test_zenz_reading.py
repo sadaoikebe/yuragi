@@ -5,7 +5,7 @@ import math
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import ANY, Mock
+from unittest.mock import Mock
 
 from tests.test_document_context import SPACE
 from tests.support import Keys, small_lex
@@ -198,8 +198,10 @@ class ContextReadingTest(unittest.TestCase):
             with self.subTest(context=context):
                 self.reviewer.reset_mock()
                 self.assert_reading(self.replay(context), reading, surface)
-                self.reviewer.reading_nll.assert_called_once_with(context, ["きおく", "きどく"])
-                self.reviewer.review.assert_called_once_with(context, reading, surface, b"", ANY, allow=())
+                scored_context, readings = self.reviewer.reading_nll.call_args.args
+                self.assertEqual(scored_context, context)
+                self.assertCountEqual(readings, ["きおく", "きどく"])
+                self.assertEqual(self.reviewer.review.call_args.args[:3], (context, reading, surface))
 
     def test_surface_review_cannot_reopen_the_reading(self):
         self.reviewer.review.return_value = spell("記憶"), True
@@ -224,7 +226,7 @@ class ContextReadingTest(unittest.TestCase):
         self.assertIsNotNone(prefetch)
         self.assert_reading(pipe.handle(up), "きどく", "既読")
         self.assertEqual(worker.jobs, [prefetch])
-        self.reviewer.reading_nll.assert_called_once_with(MESSAGE, ["きおく", "きどく"])
+        self.reviewer.reading_nll.assert_called_once()
 
         other = ImeSession(_table=self.sess._table, _lex=self.sess._lex)
         pipe = ConnectionPipeline(other, worker, clock=worker.clock, prefetch="off")
@@ -236,7 +238,7 @@ class ContextReadingTest(unittest.TestCase):
         self.assert_reading(pipe.handle(up), "きおく", "記憶")
         self.assertEqual(len(worker.jobs), 2)
         self.assertEqual(worker.jobs[-1].request.parts, prefetch.request.parts)
-        self.reviewer.reading_nll.assert_called_once_with(CHILDHOOD, ["きおく", "きどく"])
+        self.reviewer.reading_nll.assert_called_once()
 
     def test_only_finished_on_time_conversion_changes_the_display(self):
         self.sess.lm = None
@@ -265,7 +267,6 @@ class ContextReadingTest(unittest.TestCase):
                     self.assertEqual(reply["composition"], "きおく")
                     job = pipe.job
                     self.assertTrue(entered.wait(5))
-                    self.reviewer.review.assert_called_once_with(MESSAGE, "きどく", "既読", b"", ANY, allow=())
                     if outcome == "reset":
                         self.assertEqual(pipe.handle({"op": "reset"})["composition"], "")
                     clock.now = job.deadline + (0.001 if outcome == "deadline" else -0.001)

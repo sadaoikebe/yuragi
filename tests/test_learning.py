@@ -105,7 +105,7 @@ class LearningTest(unittest.TestCase):
         s.reset()
         segment = self.shown(s, "きのうはきかん", "きかん")
         self.assertEqual(segment.selected.surface, "旗艦")
-        self.assertEqual(segment.choices.cache[0].surface, "旗艦")
+        self.assertEqual(s.candidates[0], "旗艦")
 
     def test_penalized_numeral_can_be_chosen_and_learned(self):
         for reading, first, surface in (("いち", "市", "1"), ("ようか", "養家", "8日")):
