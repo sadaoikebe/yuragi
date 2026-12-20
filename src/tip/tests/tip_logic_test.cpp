@@ -41,6 +41,11 @@ static void ReadingReplies() {
     assert((annotated.candidate_notes == std::vector<std::string>{"", "カタカナ", ""}));
 
     // DESIGN「互換の規則」: missing fields default, unknown ones are ignored.
+    // An older engine must not leave a previous shortcut on screen.
+    auto preview = Parse(R"({"suggesting":true,"suggestion_hint":"Ctrl+変換 で選択"})");
+    assert(preview.suggestion_hint == "Ctrl+変換 で選択");
+    assert(ParseMessage(R"({"suggesting":true})", preview));
+    assert(preview.suggestion_hint == "予測候補");
     Message sparse = Parse(R"({"seq":3,"new_field":{"x":[1]}})");
     assert(sparse.engine && sparse.composition.empty() && !sparse.has_timer);
     assert(sparse.focus == -1 && sparse.candidates.empty() && !sparse.error && sparse.fsm_idle);

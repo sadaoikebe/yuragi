@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from yuragi.chord.keys import CTRL, Chord
+from yuragi.chord.keys import CTRL, KEYBOARDS, VK_CONVERT, Chord
 from yuragi.ime import keymap, predict as P
 from yuragi.ime.learning import LearningStore
 from yuragi.ime.personal import PersonalLexicon, add_word, remove_word
@@ -184,6 +184,39 @@ class AutomaticPredictionTest(Fixture):
         committed = dispatch(self.s, {"op": "down", "vk": VK_RETURN, "t": due + 60})
         self.assertEqual((committed["phase"], committed["commit"]),
                          ("empty", preview["candidates"][0]))
+
+    def test_japanist_hint_opens_predictions_even_with_tab_bound_for_conversion(self):
+        preset = keymap._read_preset("japanist")
+        self.s.keyboard = KEYBOARDS["kb232"]
+        self.s.keymap = keymap.Keymap({**preset.bindings, ("converting", Chord("Tab")): "next_candidate"},
+                                      preset.unbound_input)
+        preview = self.suggest(self.type_prefix()["suggest_at"])
+        self.assertIn("Ctrl+変換", preview["suggestion_hint"].split())
+        opened = press(self.s, VK_CONVERT, ["ctrl"])
+        self.assertTrue(opened["eat"])
+        self.assertFalse(opened["commit"])
+        self.assertTrue(opened["predicting"])
+        self.assertIn(opened["composition"], preview["candidates"])
+
+    def test_preview_does_not_advertise_an_unbound_key_or_one_missing_on_us_keyboards(self):
+        self.s.keyboard = KEYBOARDS["ansi101"]
+        for bindings in ({}, {("composing", Chord("変換", CTRL)): "predict"}):
+            with self.subTest(bindings=bindings):
+                self.s.reset()
+                self.s.keymap = keymap.Keymap(bindings)
+                preview = self.suggest(self.type_prefix()["suggest_at"])
+                self.assertEqual(preview["suggestion_hint"], "予測候補")
+
+    def test_japanist_arrows_still_commit_the_reading_and_pass_through_during_preview(self):
+        preset = keymap._read_preset("japanist")
+        self.s.keymap = keymap.Keymap(preset.bindings, preset.unbound_input)
+        for vk in (0x26, VK_DOWN):
+            with self.subTest(vk=vk):
+                typed = self.type_prefix()
+                self.assertTrue(self.suggest(typed["suggest_at"])["suggesting"])
+                reply = press(self.s, vk)
+                self.assertEqual(reply["commit"], typed["composition"])
+                self.assertFalse(reply["eat"])
 
     def test_new_input_and_space_invalidate_the_earlier_preview(self):
         old_due = self.type_prefix()["suggest_at"]

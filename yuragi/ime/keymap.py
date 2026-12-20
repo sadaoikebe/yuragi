@@ -109,6 +109,10 @@ class Keymap:
     def lookup(self, phase: str, chord: Chord) -> Command | None:
         return self._rows[phase].get(chord) or self._rows["global"].get(chord)
 
+    def prediction_keys(self) -> list[Chord]:
+        # An unfocused preview still uses the composing bindings.
+        return [key for key, command in self._rows["composing"].items() if command.id == "predict"]
+
     def command_for(self, phase: str, chord: Chord) -> Command:
         command = self.lookup(phase, chord)
         if command is not None:

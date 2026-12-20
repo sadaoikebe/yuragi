@@ -53,6 +53,7 @@ typedef NS_ENUM(NSInteger, YRPhase) {
 @property(readonly) NSArray<NSValue *> *segments;  // NSRange of code points in composition
 // The candidate window: the focused clause's page, or predictions offered without the focus (suggesting).
 @property(readonly) BOOL showsCandidates, suggesting, hasNextPage;
+@property(readonly) NSString *suggestionHint;
 @property(readonly) NSArray<NSString *> *candidates, *candidateNotes;  // notes: empty, or one per candidate
 @property(readonly) NSInteger candIndex, page;
 @property(readonly) BOOL hasSuggestAt;  // when to send "suggest"

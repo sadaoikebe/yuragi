@@ -350,7 +350,7 @@ void Input::ShowCandidates(const tip_logic::Message& m) {
     ibus_engine_update_lookup_table(engine_, table, TRUE);
     std::string footer;
     if (m.suggesting) {
-        footer = "Tab で選択";
+        footer = m.suggestion_hint;
     } else if (m.page > 0 || m.has_next_page) {
         footer = std::to_string(std::max(0, m.page) + 1) + " ページ";
         if (m.has_next_page) footer += "  ▾";

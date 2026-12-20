@@ -117,6 +117,7 @@ static NSString *Text(const std::string &s) {
     out->_segments = segments;
     out->_showsCandidates = m.ShowsCandidates();
     out->_suggesting = m.suggesting;
+    out->_suggestionHint = Text(m.suggestion_hint);
     out->_hasNextPage = m.has_next_page;
     NSMutableArray *candidates = [NSMutableArray new], *notes = [NSMutableArray new];
     for (const auto &c : m.candidates) [candidates addObject:Text(c)];

@@ -294,7 +294,8 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         if Log.debug { Log.write("candidates \(m.candidates.count) selected \(m.candIndex) suggesting \(m.suggesting) at \(Int(caret.minX)),\(Int(caret.minY)) h \(Int(caret.height))") }
         CandidateWindow.shared.show(
             CandidateList(items: m.candidates, notes: m.candidateNotes, selected: m.candIndex, page: m.page,
-                          hasNextPage: m.hasNextPage, suggesting: m.suggesting), at: caret)
+                          hasNextPage: m.hasNextPage, suggesting: m.suggesting,
+                          suggestionHint: m.suggestionHint), at: caret)
     }
 
     /// A 「常時」 command the input program runs itself (KEYBIND §7.5): from the engine's reply, or

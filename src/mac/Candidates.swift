@@ -9,14 +9,15 @@ struct CandidateList: Equatable {
     var selected = -1
     var page = 0  // from 0
     var hasNextPage = false
-    /// Predictions offered without the focus: no numbers, no selected row, "Tab で選択" below.
+    /// Predictions offered without the focus: no numbers, no selected row, key hint below.
     var suggesting = false
+    var suggestionHint = ""
     /// One line of words for the user (DESIGN「小さな表示」): drawn like a prediction, with no footer.
     var notice = false
 
     var footer: String {
         if notice { return "" }
-        if suggesting { return "Tab で選択" }
+        if suggesting { return suggestionHint }
         if page > 0 || hasNextPage { return "\(page + 1)" + (hasNextPage ? " ▾" : "") }
         return ""
     }

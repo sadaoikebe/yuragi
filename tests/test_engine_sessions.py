@@ -205,6 +205,35 @@ class KeyDispatchTest(EngineCase):
             reply = self.request(engine, 1, {"op": "up", "vk": 32, "t": 150})
             self.assertEqual((reply["composition"], reply["phase"]), typed, wait)
 
+    def test_preview_survives_reload_and_advertises_the_new_key(self):
+        loaded = ImeSession(_lex=support.small_lex("とうきょう 東京 1000"), prediction="auto")
+        loaded.predict_index.keys(loaded._lex)
+        engine = self.engine(loaded, keyboard=KEYBOARDS["ansi101"])
+        self.open(engine, 1)
+        for i, key in enumerate("JAK"):  # とうき
+            self.request(engine, 1, {"op": "down", "vk": ord(key), "t": i * 50})
+            typed = self.request(engine, 1, {"op": "up", "vk": ord(key), "t": i * 50 + 20})
+        due = typed["suggest_at"]
+        with mock.patch("yuragi.ime.predict.perf_counter", return_value=0):
+            preview = self.request(engine, 1, {"op": "suggest", "t": due})
+        self.assertIn("Tab", preview["suggestion_hint"].split())
+
+        # Japanist's Ctrl+変換 is absent on this keyboard. Only F5 can open the list.
+        (self.dir / "keymap.json").write_text(json.dumps({
+            "use": "custom", "custom": {"base": "japanist", "overrides": [
+                ["composing", "Tab", "noop"], ["composing", "F5", "predict"]]},
+        }), encoding="utf-8")
+        self.request(engine, 1, {"op": "reload_keymap"})
+        updated = self.request(engine, 1, {"op": "down", "vk": 0x09, "t": due + 20})
+        self.request(engine, 1, {"op": "up", "vk": 0x09, "t": due + 40})
+        self.assertFalse(updated["commit"])
+        self.assertFalse(updated["predicting"])
+        self.assertNotIn("Tab", updated["suggestion_hint"].split())
+        self.assertIn("F5", updated["suggestion_hint"].split())
+        selected = self.request(engine, 1, {"op": "down", "vk": 0x74, "t": due + 60})
+        self.assertTrue(selected["predicting"])
+        self.assertIn(selected["composition"], preview["candidates"])
+
     def test_reload_changes_existing_sessions_and_keeps_other_input(self):
         engine = self.engine()
         self.open(engine, 1)

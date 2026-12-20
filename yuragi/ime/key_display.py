@@ -1,4 +1,4 @@
-"""Key labels for the settings window. The editor always saves the original chord."""
+"""Key labels for settings and candidate windows. The editor saves the original chord."""
 
 from collections.abc import Iterable
 
@@ -65,6 +65,12 @@ class KeyDisplay:
     def _visible(self, chord: Chord) -> bool:
         label = self._names.get(str(chord), self._names.get(chord.key, chord.key))
         return label is not None and self.keyboard.code(chord) is not None
+
+    def suggestion_hint(self, keys: Iterable[Chord]) -> str:
+        # Prefer Tab, then fewer modifiers, independent of the binding order.
+        key = min((k for k in keys if self._visible(k)),
+                  key=lambda k: (k != Chord("Tab"), k.mods.bit_count(), str(k)), default=None)
+        return f"{self.label(key)} で選択" if key else "予測候補"
 
     def label(self, chord: Chord) -> str:
         name = str(chord)

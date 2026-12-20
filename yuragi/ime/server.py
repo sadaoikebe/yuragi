@@ -22,7 +22,8 @@ One JSON object per line:
 Reply: {"composition":"...","commit":"...","phase":"composing","fsm":"S1","pending":false}
 eat: whether the down was consumed (present on down replies). While the LM
       is pending, a down that could be consumed is reserved for later dispatch.
-predicting: the candidates are predictions (Tab acted; the TIP eats that Tab).
+predicting: the candidates are predictions with focus.
+suggestion_hint: footer for predictions offered without focus.
 suggest_at: optional idle deadline for the TIP to send {"op":"suggest","t":...}.
 pending: the conversion awaits the LM (engine).
 """
@@ -37,6 +38,7 @@ import sys
 from pathlib import Path
 
 from yuragi.ime.candidates import candidate_note
+from yuragi.ime.key_display import KeyDisplay
 from yuragi.ime.session import ImeSession, Layout
 from yuragi.chord.fsm import ChordFsm
 from yuragi.chord.keys import Keyboard
@@ -102,6 +104,8 @@ def suggestion_fields(sess: ImeSession) -> dict:
         fields["suggest_at"] = sess.suggest_at
     if sess.suggestion is not None:
         rows = sess.suggestion.rows
+        display = KeyDisplay(sess.keyboard, sys.platform)
+        fields["suggestion_hint"] = display.suggestion_hint(sess.keymap.prediction_keys())
         fields.update(suggesting=True, candidates=[c.surface for c in rows], cand_index=-1,
                       candidate_kinds=[c.kind for c in rows])
         notes = [candidate_note(c) for c in rows]

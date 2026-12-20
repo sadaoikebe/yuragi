@@ -237,6 +237,7 @@ struct Message {
     std::string input_mode;
     bool predicting = false, error = false, has_next_page = false;
     bool suggesting = false, suggestion_only = false;
+    std::string suggestion_hint;
     bool fsm_idle = true;
     int n_tokens = 0, focus = -1, page = 0, cand_index = 0;
     int caret = -1, commit_caret = -1;
@@ -300,6 +301,10 @@ inline bool ParseMessage(const std::string& line, Message& m) {
     ReadText(v, "input_mode", m.input_mode);
     ReadBool(v, "predicting", m.predicting);
     ReadBool(v, "suggesting", m.suggesting);
+    if (m.suggesting) {
+        ReadText(v, "suggestion_hint", m.suggestion_hint);
+        if (m.suggestion_hint.empty()) m.suggestion_hint = "予測候補";
+    }
     ReadBool(v, "suggestion_only", m.suggestion_only);
     ReadBool(v, "error", m.error);
     ReadBool(v, "has_next_page", m.has_next_page);

@@ -2064,7 +2064,7 @@ private:
             }
             std::wstring footer;
             if (r.suggesting) {
-                footer = L"Tab で選択";
+                footer = Utf8ToWide(r.suggestion_hint);
             } else if (r.page > 0 || r.has_next_page) {
                 footer = std::to_wstring((long long)std::max(0, r.page) + 1) + L" ページ";
                 if (r.has_next_page) footer += L"  ▾";
