@@ -51,6 +51,14 @@ class CandidateRowsTest(unittest.TestCase):
             keys.tap(vk)
         self.assertIn("十二", rows_of(keys))
 
+    def test_conversion_starts_on_the_leading_symbol_with_or_without_digits(self):
+        for suffix in ("", "２"):
+            with self.subTest(suffix=suffix):
+                k = Keys(kana_session())
+                ingest_plain(k.s, "「か" + suffix, literals="「２")
+                k.convert()
+                self.choose_and_commit(k, "[か" + suffix)
+
     def test_digit_width_before_conversion_and_on_a_selected_number(self):
         k = Keys(kana_session())
         for d in "001":

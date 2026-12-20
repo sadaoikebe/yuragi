@@ -2184,9 +2184,9 @@ def apply_measure(store: LearningStore | None, need: dict) -> None:
 
 
 def _first_stop(segments: list[Segment], converted: bool) -> int:
-    """Start a conversion containing a number at the beginning. Before
-    conversion, kana commands still need the first kana interval."""
-    if converted and any(s.literal and any(map(is_digit, s.selected.reading)) for s in segments):
+    """Focus the first segment after conversion, the first kana run while typing."""
+    if not segments:
+        return -1
+    if converted:
         return 0
-    return next((i for i, s in enumerate(segments) if not s.literal),
-                0 if segments else -1)
+    return next((i for i, s in enumerate(segments) if not s.literal), 0)
