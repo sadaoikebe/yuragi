@@ -20,6 +20,12 @@
 同時打鍵の状態機械（S1〜S7）の仕様は [JIS-FSM.md](JIS-FSM.md) にあります。
 TIP は [`src/tip/README.md`](../src/tip/README.md)、ブローカーは [`src/broker/README.md`](../src/broker/README.md)、macOS の入力プログラムは [`src/mac/README.md`](../src/mac/README.md)。
 
+### 変換エンジンを変更するときの参照先
+
+- 責務の境界と共有するデータは [DESIGN.md](DESIGN.md) §5、変換時の処理順と利用者の操作に対する結果は [CONVERSION.md](CONVERSION.md) §5〜7・§9 に定める。
+- 候補を追加するときは、自動変換に使うか、どの読みからどこに加えるか、既出の表記と重なったときにどちらを残すか、確定と「忘れる」で何が変わるかを確認する。
+- 操作と変換結果を切り分けて確かめる方法は [EVALUATION.md](EVALUATION.md#変換結果と候補の検証) を参照する。
+
 ## 開発環境
 
 ### Linux（変換エンジン・ブローカー・TIP の判断の試験）

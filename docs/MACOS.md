@@ -327,7 +327,7 @@ Windows は、日本語キーボードの設定（`kbd101` か `kbd106`）が PC
 | 段 | すること |
 |---|---|
 | 1 | リリース版のスクリプトであることと、動作環境（Apple シリコン、macOS 13 以降、ディスクの空き）を確かめる |
-| 2 | `staging/<tag>/` に、ソースの zip と公証済みの入力プログラム（`Yuragi-macos-arm64.zip`）を取得して展開する。足りない共有物だけ `shared/` に作る。ランタイムは移動できる形の CPython（版と SHA-256 を `setup.sh` に固定）に、ロックファイル（`packaging/mac/requirements.txt`）のとおりに torch と依存を入れる。言語モデルは small を取る |
+| 2 | `staging/<tag>/` に、ソースの zip と公証済みの入力プログラム（`Yuragi-macos-arm64.zip`）を取得して展開する。足りない共有物だけ `shared/` に作る。辞書は上流コミットごとに置き、記号表と単漢字表を含めて不足するファイルだけを取得する。ランタイムは移動できる形の CPython（版と SHA-256 を `setup.sh` に固定）に、ロックファイル（`packaging/mac/requirements.txt`）のとおりに torch と依存を入れる。言語モデルは small を取る |
 | 3 | 本物の入力プログラムで試運転: `Yuragi --selftest <staging の engine.json>`。`--require-lm` 付きで、利用者のデータは使わない |
 | 4 | 有効なほかの入力ソースを選ぶ（`ctl leave`。ゆらぎ以外に選べる入力ソースが無ければ、追加を案内して止まる）。`staging/<tag>` を `versions/<tag>` へ改名し、入力プログラムを止め、`~/Library/Input Methods/Yuragi.app` を置き換えて、`Yuragi --register` を呼ぶ（§6.3）。ゆらぎを選んでいたなら選び直す |
 | 5 | 旧版と、使われていない共有物を片付ける。入力プログラムが無かったところに入れたなら、ログインし直し、入力ソースの追加、「入力監視」「アクセシビリティ」の 2 つの許可の手順を案内する（§6.2、§6.3）。置き換えたなら、そのまま使えると伝える |
