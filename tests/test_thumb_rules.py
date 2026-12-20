@@ -141,8 +141,15 @@ class AlternationTest(unittest.TestCase):
         keys = Keys(kana_session(lex))
         keys.chords("w", "w")
         self.assertEqual(keys.convert()["composition"], "絵蛾")
-        # The conversion's spelling first; 蛾絵 costs the same.
-        self.assertEqual(keys.tap(0x20)["candidates"], ["絵蛾", "蛾絵", "がえ", "ガエ", "えが", "エガ"])
+
+        def check_candidates(keys, readings, words):
+            keys.tap(0x20)
+            stream = keys.s.segments[keys.s.focus].choices
+            stream.last()
+            self.assertEqual({c.reading for c in stream.cache}, readings)
+            self.assertLessEqual(words, {c.surface for c in stream.cache})
+
+        check_candidates(keys, {"えが", "がえ"}, {"絵蛾", "蛾絵"})
 
         keys = Keys(kana_session(lex))
         keys.chords("w", "w")
@@ -151,7 +158,7 @@ class AlternationTest(unittest.TestCase):
         keys.tap(0x20)
         keys.tap(0x27)  # the second segment: its press is pinned by え
         keys.tap(0x20)
-        self.assertEqual(keys.tap(0x20)["candidates"], ["蛾", "が", "ガ"])
+        check_candidates(keys, {"が"}, {"蛾"})
 
 if __name__ == "__main__":
     unittest.main()

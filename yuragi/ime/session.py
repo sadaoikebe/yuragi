@@ -29,7 +29,7 @@ from yuragi.lattice.mozc_dict import MozcLex, left_id_after, load_lex
 from yuragi.lattice.table import load_table
 from yuragi.text import katakana, to_full_width, to_half_width
 from .bunsetsu import (BOS_ID, PAGE_SIZE, Candidate, CandidateOrder, CandidateStream,
-                       Segment, arranged_candidates, candidate_note, candidates, content,
+                       Segment, base_candidates, candidate_note, candidates, content,
                        dictionary_candidates, kana_readings, resize_segments, without_head)
 from .commands import CONVERTED, KANA, Command
 from .keymap import Keymap, default_keymap
@@ -38,7 +38,6 @@ from .zenz import CONTEXT_CHARS, KanaRun, ZenzConverter, conversion_picks, promp
 from .numbers import is_digit, number_candidates, number_context
 from .personal import PersonalLexicon
 from .symbols import symbol_spellings
-from .symbol_readings import load_symbols
 from .predict import (DEFAULT_MODE as DEFAULT_PREDICTION, HISTORY_MIN_KANA, MAX_TAILS,
                       PREVIEW_DELAY_MS, PREVIEW_TAIL_TOKENS, PreviewBudget, ReadingIndex,
                       predict)
@@ -380,7 +379,6 @@ class ImeSession:
     _last_commit: CommitContext | None = None
     _table: dict = field(default_factory=dict)
     _lex: MozcLex | None = None
-    _symbols: dict[str, tuple[str, ...]] | None = None  # reading → symbols, shared
     _modifiers: set[int] = field(default_factory=set)
     # A symbol chord inside a press splits it: the chords after it are another
     # press (no press crosses a literal, alternation.py). press → its alias.
@@ -439,8 +437,6 @@ class ImeSession:
             self._table = load_table(self.keyboard.kana)
         if self._lex is None:
             self._lex = load_lex()
-        if self._symbols is None:
-            self._symbols = load_symbols()
 
     def reset(self) -> None:
         """Discard composition and input state after focus loss/termination."""
@@ -1004,8 +1000,7 @@ class ImeSession:
         selected = segment.selected
         # A literal keeps its kind: a symbol or a run of digits has its own rows.
         kind = selected.kind if segment.literal else "alnum" if alnum else "kana"
-        self._set_selection(self.focus, Candidate(surface, selected.reading, selected.score,
-                                                  selected.lid, selected.rid, kind))
+        self._set_selection(self.focus, selected.spelling(surface, kind))
 
     def _cycle_kana_conversion(self) -> None:
         """Japanist 無変換: keep the displayed readings, including any manual correction."""
@@ -1033,8 +1028,7 @@ class ImeSession:
             if segment.literal or not (self._kana_all or i == self.focus):
                 continue
             c = segment.selected
-            segment.selected = Candidate(kana_script(c.reading, script), c.reading,
-                                         c.score, c.lid, c.rid, kind)
+            segment.selected = c.spelling(kana_script(c.reading, script), kind)
             segment.fixed, segment.raw, segment.index = True, False, -1
         self._update_composition()
 
@@ -1219,7 +1213,7 @@ class ImeSession:
         surface = alnum_spelling(keys, segment.selected.surface
                                  if segment.selected.kind == "alnum" else None,
                                  full=script == "full_alnum")
-        chosen = Candidate(surface, hira.reading, hira.score, hira.lid, hira.rid, "alnum")
+        chosen = hira.spelling(surface, "alnum")
         self._set_selection(self.focus, chosen)
         segment.fixed = True
         segment.raw = False
@@ -1245,10 +1239,11 @@ class ImeSession:
             c = stream.cache[i]
             return c.kind == "kana" and self._is_hiragana_row(c) == hiragana
 
-        # Kana rows close out the stream, so the search after the current row
-        # never generates dictionary rows; wrapping restarts at the first one.
+        # Dates and single kanji follow the kana rows.
         i = segment.index + 1
         while stream.ensure(i):
+            if stream.cache[i].kind in ("date", "kanji"):
+                break
             if matches(i):
                 return i
             i += 1
@@ -1261,7 +1256,7 @@ class ImeSession:
             return
         segment = self.segments[self.focus]
         c = segment.selected
-        if c.kind in ("literal", "date") or not c.reading:
+        if c.kind in ("literal", "date", "kanji") or not c.reading:
             return
         pairs = [(c.reading, c.surface)]
         if c.number_style:
@@ -1557,9 +1552,8 @@ class ImeSession:
         if segment.choices is None or segment.context != context:
             rows = candidates(
                 restrict(lattice, segment.start, segment.end, pins), self._lex, left, right,
-                learning=learning, now=self.clock())
-            segment.choices = CandidateStream(arranged_candidates(
-                rows, candidate_head(segment), order, self._symbols, learning))
+                learning=learning, now=self.clock(), head=candidate_head(segment), order=order)
+            segment.choices = CandidateStream(rows)
             segment.context = context
 
     def _set_selection(self, index: int, selected: Candidate) -> None:
@@ -1599,7 +1593,7 @@ class ImeSession:
         segment = self.segments[index]
         pins, left, right = candidate_inputs(lattice, self.segments, index, self._left_id, self._lex)
         learning = self._learning_view
-        selected = next(candidates(
+        selected = next(base_candidates(
             restrict(lattice, segment.start, segment.end, pins), self._lex, left, right,
             learning=learning))
         if learning is not None:

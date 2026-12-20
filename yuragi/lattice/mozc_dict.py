@@ -3,23 +3,26 @@
 from __future__ import annotations
 
 from array import array
+from collections.abc import Iterable
 from contextlib import suppress
 import os
 import pickle
 import re
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
 
+from . import symbol_readings
+
 ROOT = Path(__file__).resolve().parents[2]
-DICT_DIR = ROOT / "third_party" / "mozc_oss_dict"
 # The google/mozc commit the dictionary is fetched from (tools.eval.fetch_mozc_dict). The only
 # place it is written: to take a newer dictionary, change this line. It also names the
 # installer's shared copy of the dictionary (DESIGN「置き場所」) and the cache.
 UPSTREAM_COMMIT = "8be758dcc2330011d052a670b39cf8ffbaa1c253"
+DICT_DIR = ROOT / "third_party" / "mozc_oss_dict" / UPSTREAM_COMMIT
 CACHE_FORMAT = "mozc_lex_v6"
 
 
@@ -119,6 +122,10 @@ class MozcLex:
     pos_size: int
     numeral_pos: tuple[NumeralPos, ...] = ()  # IDs after the raw Mozc matrix
 
+    # Candidate-only tables, shared with the word dictionary but never lattice arcs.
+    symbols: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    single_kanji: dict[str, str] = field(default_factory=dict)
+
     def base_pos(self, pos: int) -> int:
         return self.numeral_pos[pos - self.pos_size][1] if pos >= self.pos_size else pos
 
@@ -161,10 +168,12 @@ def left_id_after(literal: str, lex: MozcLex | None) -> int:
 # skipping it would pickle an incomplete lexicon that is then trusted as is.
 LOADER_FILES = ([f"dictionary{i:02d}.txt" for i in range(10)]
                 + ["suffix.txt", "connection_single_column.txt"])
+TABLE_FILES = {"symbol.tsv": "symbol", "single_kanji.tsv": "single_kanji"}
+RUNTIME_FILES = [*LOADER_FILES, "id.def", *TABLE_FILES]
 FETCH_HINT = "Run: python -m tools.eval.fetch_mozc_dict"
 
 
-def require_dict_files(names: list[str], directory: Path | None = None) -> None:
+def require_dict_files(names: Iterable[str], directory: Path | None = None) -> None:
     """Raise FileNotFoundError naming every missing file and how to fetch it."""
     directory = DICT_DIR if directory is None else directory
     missing = [name for name in names if not (directory / name).exists()]
@@ -173,11 +182,11 @@ def require_dict_files(names: list[str], directory: Path | None = None) -> None:
             f"Mozc dict files missing in {directory}: {', '.join(missing)}. {FETCH_HINT}")
 
 
-def _parse_dict_files() -> tuple[dict[str, list[Entry]], set[str]]:
+def _parse_dict_files(directory: Path) -> tuple[dict[str, list[Entry]], set[str]]:
     by_reading: dict[str, list[Entry]] = {}
     prefixes: set[str] = set()
     # A glob's order is up to the OS: the same reading and cost would come out in another order.
-    files = sorted(DICT_DIR.glob("dictionary*.txt")) + [DICT_DIR / "suffix.txt"]
+    files = sorted(directory.glob("dictionary*.txt")) + [directory / "suffix.txt"]
     for path in files:
         with path.open(encoding="utf-8") as f:
             for number, line in enumerate(f, 1):
@@ -205,8 +214,8 @@ def _parse_dict_files() -> tuple[dict[str, list[Entry]], set[str]]:
     return by_reading, prefixes
 
 
-def _parse_connection() -> tuple[array, int]:
-    path = DICT_DIR / "connection_single_column.txt"
+def _parse_connection(directory: Path) -> tuple[array, int]:
+    path = directory / "connection_single_column.txt"
     with path.open(encoding="utf-8") as f:
         try:
             pos_size = int(f.readline().strip())
@@ -369,36 +378,38 @@ def write_cache(cache: Path, lex: MozcLex) -> None:
                 tmp.unlink(missing_ok=True)
 
 
+def read_text_lex(directory: Path) -> MozcLex:
+    """The same raw words and connection matrix as load_cache()."""
+    require_dict_files(LOADER_FILES, directory)
+    by_reading, prefixes = _parse_dict_files(directory)
+    connect, pos_size = _parse_connection(directory)
+    return MozcLex(by_reading, prefixes, connect, pos_size)
+
+
 def load_lex() -> MozcLex:
     """The lexicon from the cache, or parsed from the text."""
     cache = CACHE_DIR / cache_name()
     lex = read_cache(cache)
     if lex is None:
-        require_dict_files(LOADER_FILES)
         print("parsing Mozc OSS dictionary (first run)...", file=sys.stderr, flush=True)
-        by_reading, prefixes = _parse_dict_files()
-        connect, pos_size = _parse_connection()
-        lex = MozcLex(by_reading, prefixes, connect, pos_size)
+        lex = read_text_lex(DICT_DIR)
         try:
             write_cache(cache, lex)
         except OSError as exc:
             print(f"cannot write the dictionary cache {cache}: {exc}; using the loaded dictionary",
                   file=sys.stderr, flush=True)
-        else:
-            print(
-                f"  readings={len(by_reading)} prefixes={len(prefixes)} "
-                f"pos={pos_size} cache={cache}",
-                file=sys.stderr,
-            )
-    finish_lex(lex)
-    return lex
+    return finish_lex(lex, DICT_DIR)
 
 
-def finish_lex(lex: MozcLex) -> None:
-    """What every reader applies to the raw (cached) dictionary, in memory.
-
-    Numerals and the zero-row penalty. load_lex and the evaluation tools both use this one function.
-    """
+def finish_lex(lex: MozcLex, directory: Path | None = None) -> MozcLex:
+    """Complete the raw lexicon after caching. In-memory lexicons supply their own tables."""
+    if directory is not None:
+        require_dict_files(TABLE_FILES, directory)
+        lex.symbols = symbol_readings.parse((directory / "symbol.tsv").read_text(encoding="utf-8"))
+        lines = (directory / "single_kanji.tsv").read_text(encoding="utf-8").splitlines()
+        lex.single_kanji = dict(line.split("\t") for line in lines)
+        if not lex.symbols or not lex.single_kanji:
+            raise DictionaryFormatError(f"Empty Mozc candidate table in {directory}")
     apply_numeral_context(lex)
     apply_numerals(lex)
     # Apply only after saving/loading the raw cache. Include column 0 (EOS),
@@ -409,3 +420,4 @@ def finish_lex(lex: MozcLex) -> None:
             end = start + lex.pos_size
             if not any(lex.connect[start:end]):
                 lex.connect[start:end] = array("h", [penalty]) * lex.pos_size
+    return lex

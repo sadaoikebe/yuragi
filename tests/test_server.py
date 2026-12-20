@@ -100,7 +100,7 @@ class ServerTest(unittest.TestCase):
     def test_candidate_notes_follow_the_visible_rows_and_clear_on_commit(self):
         self.session._lex = MozcLex({"き": [Entry("木", "き", 1, 1, 100)]},
                                    {"き"}, [0] * 4, 2)
-        self.session._symbols = {"き": ("♩",)}
+        self.session._lex.symbols = {"き": ("♩",)}
         self.send("down", vk=ord("K"), t=0)
         self.send("up", vk=ord("K"), t=30)
         self.send("down", vk=0x20, t=100)
@@ -108,7 +108,8 @@ class ServerTest(unittest.TestCase):
         self.send("down", vk=0x20, t=200)
         converted = self.send("up", vk=0x20, t=230)
         notes = dict(zip(converted["candidates"], converted["candidate_notes"], strict=True))
-        self.assertEqual(notes, {"木": "", "き": "ひらがな", "キ": "カタカナ", "♩": "記号"})
+        self.assertEqual((notes["木"], notes["き"], notes["キ"], notes["♩"]),
+                         ("", "ひらがな", "カタカナ", "記号"))
         self.assertNotIn("candidate_notes", self.send("down", vk=13, t=270))
 
         self.send("down", vk=0x61, t=400)  # Numpad1

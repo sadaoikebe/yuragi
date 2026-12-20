@@ -146,7 +146,7 @@ def argument_parser() -> argparse.ArgumentParser:
                         help="the user's data: config.json, learning.jsonl, "
                              "personal_lexicon.jsonl (default ~/.yuragi-ime)")
     parser.add_argument("--dict-dir", type=Path, default=None,
-                        help="the Mozc dictionary files (default third_party/mozc_oss_dict)")
+                        help="the Mozc dictionary files (default third_party/mozc_oss_dict/<commit>)")
     parser.add_argument("--cache-dir", type=Path, default=None,
                         help="where the dictionary cache is kept (default data/cache)")
     parser.add_argument("--lm-model", default=None,
@@ -228,7 +228,7 @@ class Engine:
             log(where(exc))
             fatal("program-files-unreadable")
 
-        missing = [name for name in [*mozc_dict.LOADER_FILES, "id.def"] if not (mozc_dict.DICT_DIR / name).exists()]
+        missing = [name for name in mozc_dict.RUNTIME_FILES if not (mozc_dict.DICT_DIR / name).exists()]
         if missing:
             log(f"dictionary: missing {', '.join(missing)}")
             fatal("dictionary-missing")
@@ -350,7 +350,7 @@ class Engine:
         loaded = self.loaded
         from yuragi.ime.server import new_fsm
         sess = ImeSession(
-            fsm=new_fsm(self.settings), _lex=loaded._lex, _symbols=loaded._symbols,
+            fsm=new_fsm(self.settings), _lex=loaded._lex,
             _learning=loaded._learning, personal=loaded.personal,
             prediction=loaded.prediction, predict_index=loaded.predict_index, keymap=self.keymap,
             layouts=self.layouts, max_tokens=MAX_TOKENS)

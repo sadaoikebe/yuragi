@@ -4,7 +4,7 @@
 （LM を使う変換の時間は、下の「LM を使う変換の応答時間」のとおりエンジンで測る）。
 
 ```sh
-python3 -m tools.eval.fetch_mozc_dict          # 初回のみ。Mozc OSS 辞書（git には入れない）
+python3 -m tools.eval.fetch_mozc_dict          # 初回と辞書更新時。記号・単漢字を含む Mozc OSS 辞書（git には入れない）
 python3 -m tools.eval.run_regression           # 回帰ゲート
 python3 -m tools.eval.run_mozc_eval --details /tmp/mozc-results.jsonl
 python3 -m tools.eval.run_mozc_eval --unambiguous
@@ -12,9 +12,10 @@ python3 -m tools.eval.classify_mozc_errors --output /tmp/mozc-errors      # Mozc
 python3 -m tools.replay_stage1 <ログ>          # 実打鍵ログの再生と採点（下の「実打鍵の記録」）
 ```
 
-回帰ゲート（`run_regression`）は、変換を変えたら必ず通す 5 項目（amb の打鍵）: 「おはよう」と「どうぞ」の
+回帰ゲート（`run_regression`）は、変換を変えたら必ず通す（amb の打鍵）。「おはよう」と「どうぞ」の
 1-best がそのままの表記になる、「どうぞ」の n-best（k=8）に王族・翁が出ない、「きどく」の n-best（k=8）に
 既読と記憶の両方が残る、「きどくにない」の n-best（k=8）に既読にないと記憶にないの両方が残る。
+文節候補では「ぼく」から「木」、「かっこ」からかぎ括弧（`「」`）を選べることも確認する。
 
 条件の呼び方:
 

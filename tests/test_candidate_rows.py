@@ -10,7 +10,6 @@ import unittest
 from yuragi.ime.learning import LearningStore
 from yuragi.ime.session import ImeSession
 from yuragi.lattice.mozc_dict import Entry, MozcLex
-from yuragi.lattice.table import load_table
 from tests.support import Keys, ingest_plain, kana_session, small_lex, type_plain
 
 VK_SPACE, VK_NEXT = 0x20, 0x22
@@ -25,6 +24,17 @@ def rows_of(keys):
 
 
 class CandidateRowsTest(unittest.TestCase):
+    def pages(self, keys):
+        """Open the converted clause's candidates and page through them."""
+        page = keys.tap(VK_SPACE)
+        while True:
+            yield page
+            if not page["has_next_page"]:
+                return
+            previous = page["candidate_page"]
+            page = keys.tap(VK_NEXT)
+            self.assertGreater(page["candidate_page"], previous)
+
     def choose_and_commit(self, keys, target):
         """Cycle the focused clause without assuming candidate order."""
         seen = set()
@@ -82,20 +92,54 @@ class CandidateRowsTest(unittest.TestCase):
         self.assertEqual(convert("２０２７ねん"), "2027年")
         self.assertEqual(convert("２０２７えん"), "2027円")  # any counter shares the sentence choice
 
+    def test_single_kanji_for_alternate_reading_without_a_dictionary_word(self):
+        lex = small_lex("わく 枠 100")
+        lex.single_kanji = {"わく": "枠惑", "ぼく": "木"}
+        keys = Keys(kana_session(lex))
+        keys.down(VK_SPACE)
+        keys.tap(0xBE)  # period: ぼ or わ
+        keys.up(VK_SPACE)
+        keys.plain("i")  # く
+        self.assertEqual(keys.convert()["composition"], "枠")
+        for page in self.pages(keys):
+            if "木" in page["candidates"]:
+                row = page["candidates"].index("木")
+                self.assertEqual(page["candidate_notes"][row], "単漢字")
+                selected = keys.tap(str(row + 1))
+                break
+        else:
+            self.fail("木 is missing from the candidates for ぼく / わく")
+        self.assertEqual(selected["segments"][selected["focus"]]["reading"], "ぼく")
+        self.assertEqual(keys.tap(13)["commit"], "木")
+
+    def test_single_kanji_do_not_duplicate_words_or_offer_stray_hiragana(self):
+        lex = small_lex("めぐみ 恵み 100\nめぐみ 恵 200")
+        lex.single_kanji = {"めぐみ": "恵み恩"}
+        keys = Keys(kana_session(lex))
+        type_plain(keys.s, "めぐみ")
+        keys.convert()
+        rows = [text for page in self.pages(keys) for text in page["candidates"]]
+        self.assertIn("恩", rows)
+        self.assertEqual(rows.count("恵"), 1)
+        self.assertNotIn("み", rows)
+
     def test_relative_dates_follow_the_clock(self):
         lex = MozcLex({"あした": [Entry("明日", "あした", 1, 1, 100)],
                        "ことし": [Entry("今年", "ことし", 1, 1, 100)]},
                       {"あ", "あし", "あした", "こ", "こと", "ことし"}, [0] * 4, 2)
-        keys = Keys(ImeSession(_table=load_table(), _lex=lex, clock=lambda: NOW))
-        type_plain(keys.s, "あした")
-        self.assertEqual(rows_of(keys), [
-            "明日", "あした", "アシタ", "2026/11/13", "2026-11-13", "2026年11月13日",
-            "11月13日", "11/13", "令和8年11月13日"])
-        self.assertEqual(keys.tap(VK_NEXT)["candidates"], ["金曜日"])
 
-        keys = Keys(ImeSession(_table=load_table(), _lex=lex, clock=lambda: NOW))
-        type_plain(keys.s, "ことし")
-        self.assertEqual(rows_of(keys), ["今年", "ことし", "コトシ", "2026年", "令和8年"])
+        def dates(reading):
+            keys = Keys(ImeSession(_lex=lex, clock=lambda: NOW))
+            type_plain(keys.s, reading)
+            keys.convert()
+            return [text for page in self.pages(keys)
+                    for text, kind in zip(page["candidates"], page["candidate_kinds"], strict=True)
+                    if kind == "date"]
+
+        self.assertCountEqual(dates("あした"), [
+            "2026/11/13", "2026-11-13", "2026年11月13日",
+            "11月13日", "11/13", "令和8年11月13日", "金曜日"])
+        self.assertCountEqual(dates("ことし"), ["2026年", "令和8年"])
 
     def test_a_typed_symbol_comes_first_then_its_half_width_form(self):
         cases = [(("1", ["shift"]), ["！", "!"]),

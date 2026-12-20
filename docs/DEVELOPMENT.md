@@ -71,7 +71,7 @@ winget install --id Microsoft.VisualStudio.BuildTools -e --accept-package-agreem
 ## ビルドと試験
 
 ```sh
-python -m tools.eval.fetch_mozc_dict                 # Mozc OSS 辞書。初回と、辞書のコミット（UPSTREAM_COMMIT）を変えたとき
+python -m tools.eval.fetch_mozc_dict                 # Mozc OSS 辞書。初回と、上流の版や取得ファイルの一覧が変わったとき（記号・単漢字を含む）
 python -m unittest discover                   # 全試験（リポジトリの直下で）
 cmake -S src/broker -B build/broker -DCMAKE_BUILD_TYPE=Release && cmake --build build/broker && ctest --test-dir build/broker
 cmake -S src/tip -B build/tip -DCMAKE_BUILD_TYPE=Release && cmake --build build/tip && ctest --test-dir build/tip
@@ -136,6 +136,6 @@ macOS の配布物も同じワークフローが同じリリースに添えま�
 
 自前のコードは [MIT](../LICENSE)。Mozc の OSS 辞書（`suffix.txt`・`id.def`・README も含めて全部取得物で、git には無い）は
 Google の BSD-3-Clause に加え、IPAdic（NAIST / ICOT）と沖縄辞書の条件が付きます。
-条文は [NOTICE.md](../NOTICE.md) と、取得した `third_party/mozc_oss_dict/README.txt`。
+条文は [NOTICE.md](../NOTICE.md) と、取得した `third_party/mozc_oss_dict/<commit>/README.txt`。
 インストール時に取得する Python ランタイム・PyTorch などの依存・LM モデルのライセンスも NOTICE.md にまとめてあります。
 かな配列と同時打鍵の判定規則は NICOLA 配列規格書（日本語入力コンソーシアム、http://nicola.sunicom.co.jp/spec/kikaku.htm）に基づきます。

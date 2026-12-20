@@ -265,18 +265,15 @@ New-Shared $Runtime {
 }
 $script:Python = Join-Path $Runtime "python.exe"
 
-# 辞書の置き場所の名前は、取得元の google/mozc のコミット (yuragi\lattice\mozc_dict.py)。
+# 同じ Mozc コミットの辞書に不足しているファイルだけを取得する。
 Push-Location -LiteralPath $StageApp
 try {
     $dictId = & $script:Python -c "import os,sys; sys.path.insert(0, os.getcwd()); from yuragi.lattice.mozc_dict import UPSTREAM_COMMIT; print(UPSTREAM_COMMIT)"
 } finally { Pop-Location }
-if ($LASTEXITCODE -ne 0) { Fail "辞書のコミットを読めませんでした。" }
+if ($LASTEXITCODE -ne 0) { Fail "辞書の識別子を読めませんでした。" }
 $script:Dict = Join-Path $Shared "dict\$dictId"
-New-Shared $script:Dict {
-    param($dir)
-    Invoke-Checked "Mozc 辞書のダウンロード" {
-        Invoke-App $script:Python $StageApp @("tools.eval.fetch_mozc_dict", "--out", $dir)
-    }
+Invoke-Checked "Mozc 辞書の確認と取得" {
+    Invoke-App $script:Python $StageApp @("tools.eval.fetch_mozc_dict", "--out", $script:Dict)
 }
 # 言語モデル (CONVERSION「装置とモデル」): CPU 用の small は常に、GPU 版 PyTorch なら GPU 用の medium も。
 # どれを使うかは、エンジンが起動のたびに実測して決める。

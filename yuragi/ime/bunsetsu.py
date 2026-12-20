@@ -49,6 +49,10 @@ class Candidate:
     words: tuple[Piece, ...] = ()  # the dictionary path, in reading order
     number_style: str | None = None  # the format of a number candidate
 
+    def spelling(self, surface: str, kind: str) -> Candidate:
+        """A generated spelling shares the reading and context, never the word path."""
+        return Candidate(surface, self.reading, self.score, self.lid, self.rid, kind)
+
 
 def candidate_note(candidate: Candidate) -> str:
     """A spelling hint for generated rows in the candidate window."""
@@ -56,6 +60,8 @@ def candidate_note(candidate: Candidate) -> str:
         return "ひらがな" if candidate.surface == candidate.reading else "カタカナ"
     if candidate.kind == "symbol":
         return "記号"
+    if candidate.kind == "kanji":
+        return "単漢字"
     if candidate.kind in ("number", "literal", "alnum") and candidate.surface.isascii():
         return "半角"
     return ""
@@ -68,9 +74,8 @@ def word_piece(piece: Piece, lex: MozcLex) -> bool:
 
 def learnable(c: Candidate) -> bool:
     """A clause a commit can learn: not a literal, a generated spelling or F8's half width."""
-    return bool(c.reading and c.kind not in ("literal", "number", "date", "alnum", "symbol",
-                                             "half", "raw")
-                and (c.word_cost is not None or c.kind == "kana"))
+    return bool(c.reading and (c.kind == "kana" or (
+        c.kind in ("dictionary", "predict") and c.word_cost is not None)))
 
 
 def open_pieces(pieces) -> list[Piece]:
@@ -283,67 +288,36 @@ def kana_readings(tokens: list[dict], lex: MozcLex, left: int, right: int,
     return islice(_paths(tokens, lex, left, right, kana=True, learning=learning), KANA_READINGS)
 
 
-def candidates(tokens: list[dict], lex: MozcLex, left: int, right: int,
-               *, learning=None, now: datetime | None = None) -> Iterator[Candidate]:
-    """Dictionary rows, then kana rows, then date rows (with now). learning (a
-    LearningView) adds the learned arcs, at their learned cost."""
+def base_candidates(tokens: list[dict], lex: MozcLex, left: int, right: int,
+                    *, learning=None, now: datetime | None = None) -> Iterator[Candidate]:
+    """Dictionary paths, kana, dates and finally missing single kanji."""
     dictionary = []
     for c in dictionary_candidates(tokens, lex, left, right, learning=learning):
         dictionary.append(c)
         yield c
     # Even a reading absent from every dictionary prefix remains reachable.
+    readings = []
     for c in kana_readings(tokens, lex, left, right, learning=learning):
-        hira = c.reading
-        kata = katakana(hira)
-        yield Candidate(hira, hira, c.score, c.lid, c.rid, "kana")
-        yield Candidate(kata, hira, c.score, c.lid, c.rid, "kana")
-    # Last, so every existing row keeps its place (and its number key).
+        readings.append(c)
+        yield c.spelling(c.reading, "kana")
+        yield c.spelling(katakana(c.reading), "kana")
     if now is not None:
         yield from _date_rows(dictionary, now)
+    yield from _kanji_rows(readings, lex.single_kanji)
+
+
+def _kanji_rows(readings: list[Candidate], table: dict[str, str]) -> Iterator[Candidate]:
+    """Reuse the kana readings in cost order, including alternate thumbs."""
+    for c in readings:
+        for char in table.get(c.reading, ""):
+            # Some entries include hiragana (e.g. 姉さん).
+            if not "ぁ" <= char <= "ゖ":
+                yield c.spelling(char, "kanji")
 
 
 def dictionary_candidates(tokens: list[dict], lex: MozcLex, left: int, right: int,
                           *, learning=None) -> Iterator[Candidate]:
     return _paths(tokens, lex, left, right, kana=False, learning=learning)
-
-
-def with_symbols(rows: Iterator[Candidate],
-                 symbols: dict[str, tuple[str, ...]] | None,
-                 learning=None, *, anchor: Candidate | None = None) -> Iterator[Candidate]:
-    """A clause's rows (candidates()) with the symbols of its reading.
-
-    The anchor (by default the first row) supplies the lookup reading
-    (symbol_readings.load_symbols). At most SYMBOL_HEAD of them come after the
-    first SYMBOL_OFFSET rows; the rest come last. The symbol last chosen from
-    the reading (learning, a LearningView) comes first overall; the others keep
-    the file's order. A later row with a symbol's spelling is dropped.
-    """
-    first = None
-    found: tuple[str, ...] = ()
-    shown: set[str] = set()
-    inserted: set[str] = set()
-
-    def symbol_rows(surfaces) -> Iterator[Candidate]:
-        for surface in surfaces:
-            if surface not in shown and surface not in inserted:
-                inserted.add(surface)
-                yield Candidate(surface, first.reading, first.score, first.lid, first.rid,
-                                "symbol")
-
-    for n, c in enumerate(rows):
-        if first is None:
-            first = anchor if anchor is not None else c
-            found = symbols.get(first.reading, ()) if symbols else ()
-            chosen = learning.symbol(first.reading) if learning is not None else None
-            if chosen in found:
-                yield from symbol_rows((chosen,))
-        if c.surface in inserted:
-            continue
-        shown.add(c.surface)
-        yield c
-        if n + 1 == SYMBOL_OFFSET:
-            yield from symbol_rows(found[:SYMBOL_HEAD])
-    yield from symbol_rows(found)
 
 
 def without_head(rows: Iterator[Candidate], head: Candidate | None) -> Iterator[Candidate]:
@@ -355,37 +329,59 @@ def without_head(rows: Iterator[Candidate], head: Candidate | None) -> Iterator[
         yield c
 
 
-def arranged_candidates(rows: Iterator[Candidate], head: Candidate | None,
-                        order: CandidateOrder | None, symbols, learning) -> Iterator[Candidate]:
-    """The conversion's spelling (head), then the rows; keep the pre-LM symbol
-    lookup and leave the tail of the list lazy."""
-    anchor = head
-    if anchor is None:
+def candidates(tokens: list[dict], lex: MozcLex, left: int, right: int, *,
+               learning=None, now: datetime | None = None, head: Candidate | None = None,
+               order: CandidateOrder | None = None) -> Iterator[Candidate]:
+    """The visible rows of a clause. Keep symbol lookup independent of LM ranking."""
+    rows = base_candidates(tokens, lex, left, right, learning=learning, now=now)
+    if head is None:
         anchor = next(rows, None)
-        if anchor is not None:
-            rows = chain((anchor,), rows)
-    rows = without_head(rows, head)
+        if anchor is None:
+            return
+        rows = chain((anchor,), rows)
+    else:
+        anchor = head
+        rows = without_head(rows, head)
     if order is not None:
         prefix = tuple(islice(rows, len(order.original)))
         if prefix == order.original:
             prefix = tuple(prefix[i] for i in order.permutation)
         rows = chain(prefix, rows)
-    fixed = (head,) if head is not None else ()
-    yield from with_symbols(chain(fixed, rows), symbols, learning, anchor=anchor)
+    if head is not None:
+        rows = chain((head,), rows)
+
+    symbols = lex.symbols.get(anchor.reading, ())
+    chosen = learning.symbol(anchor.reading) if symbols and learning is not None else None
+    seen: set[str] = set()
+
+    def symbol_rows(surfaces) -> Iterator[Candidate]:
+        for surface in surfaces:
+            if surface not in seen:
+                seen.add(surface)
+                yield anchor.spelling(surface, "symbol")
+
+    if chosen in symbols:
+        yield from symbol_rows((chosen,))
+    for n, c in enumerate(rows, 1):
+        # The first spelling wins across sources. F6/F7 need their own kana rows.
+        if c.surface in seen and c.kind != "kana":
+            continue
+        seen.add(c.surface)
+        yield c
+        if n == SYMBOL_OFFSET:
+            yield from symbol_rows(symbols[:SYMBOL_HEAD])
+    yield from symbol_rows(symbols)
 
 
 def _date_rows(dictionary: list[Candidate], now: datetime) -> Iterator[Candidate]:
     """きょう → 2026/11/12 …; a kana tail (きょうは → 今日は) is kept as typed."""
-    seen = {c.surface for c in dictionary}
     for c in dictionary:
         for cut in range(len(c.reading), 0, -1):
             tail = c.reading[cut:]
             spellings = date_spellings(c.reading[:cut], now)
             if spellings and c.surface.endswith(tail):
                 for text in spellings:
-                    if text + tail not in seen:
-                        seen.add(text + tail)
-                        yield Candidate(text + tail, c.reading, c.score, c.lid, c.rid, "date")
+                    yield c.spelling(text + tail, "date")
                 break
 
 

@@ -79,8 +79,7 @@ def small_lex(words: str) -> MozcLex:
         pos = int(pos[0]) if pos else pos_ids().noun
         lex.by_reading.setdefault(reading, []).append(Entry(surface, reading, pos, pos, int(cost)))
         lex.prefixes.update(reading[:i] for i in range(1, len(reading) + 1))
-    finish_lex(lex)
-    return lex
+    return finish_lex(lex)
 
 
 class Keys:

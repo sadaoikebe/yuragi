@@ -119,13 +119,10 @@ build_runtime() {
 new_shared "$RUNTIME" build_runtime
 PYTHON="$RUNTIME/bin/python3"
 
-# 辞書の置き場所の名前は、取得元の google/mozc のコミット (yuragi/lattice/mozc_dict.py)。
+# 同じ Mozc コミットの辞書に不足しているファイルだけを取得する。
 DICT="$SHARED/dict/$(cd "$STAGE_APP" && "$PYTHON" -c "from yuragi.lattice.mozc_dict import UPSTREAM_COMMIT; print(UPSTREAM_COMMIT)")"
-build_dict() {
-    say "== Mozc 辞書のダウンロード"
-    (cd "$STAGE_APP" && "$PYTHON" -m tools.eval.fetch_mozc_dict --out "$1")
-}
-new_shared "$DICT" build_dict
+say "== Mozc 辞書の確認と取得"
+(cd "$STAGE_APP" && "$PYTHON" -m tools.eval.fetch_mozc_dict --out "$DICT")
 # 言語モデル (CONVERSION「装置とモデル」): CPU 用の small。Mac の GPU は使わない。
 # 使うかどうかは、エンジンが起動のたびに実測して決める。
 get_model() {  # <名前>: 置き場所を MODEL_DIR に入れる

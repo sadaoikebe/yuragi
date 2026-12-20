@@ -10,10 +10,6 @@ user's PC from the source named below. The one exception is the settings
 window's runtime ("Settings window runtime" below), which the release
 attaches inside `yuragi-settings.zip`.
 
-One thing that is stored in this repository (and so is in the release's
-source zip) is also not MIT: Mozc's symbol data (`data/symbol.tsv`, under
-Mozc's BSD-3-Clause license; "Mozc symbol data" below).
-
 The kana layout and the rules for telling simultaneous key presses from
 sequential ones follow the NICOLA layout specification published by the
 Japanese input consortium: NICOLA 配列規格書（日本語入力コンソーシアム）
@@ -24,15 +20,14 @@ project (MIT).
 
 ## Mozc open-source dictionary
 
-Location: `%LOCALAPPDATA%\yuragi-ime\shared\dict\<id>\` when installed;
-`third_party/mozc_oss_dict/` in a development checkout.
+Location: `%LOCALAPPDATA%\yuragi-ime\shared\dict\<commit>\` when installed;
+`third_party/mozc_oss_dict/<commit>/` in a development checkout.
 
 All files (`dictionary*.txt`, `connection_single_column.txt`, `suffix.txt`,
 `id.def`, `evaluation.tsv`, `README.txt`, `README.md`) are fetched from
 `src/data/dictionary_oss/` at the upstream commit pinned in
 `yuragi/lattice/mozc_dict.py` by `python -m tools.eval.fetch_mozc_dict`.
-None of these files is
-stored in git. Runtime conversion uses this dictionary.
+Runtime conversion uses this dictionary.
 
 Upstream: https://github.com/google/mozc  
 The Mozc project itself is BSD-3-Clause (Google Inc.). Dictionary sources
@@ -42,18 +37,12 @@ fetched `README.txt` (kept next to the dictionary). The Google
 BSD-3-Clause text is Mozc's own license, not part of the fetched files.
 All of them are reproduced below as required.
 
-### Mozc symbol data
+### Mozc symbol and single-kanji data
 
-Location: `data/symbol.tsv` (in the release's source zip and the installed
-application).
-
-`src/data/symbol/symbol.tsv` of Mozc at the same upstream commit as the
-dictionary (pinned in `yuragi/lattice/mozc_dict.py`), stored in git
-without changes.
-Conversion uses it to offer symbols for their readings (きごう, やじるし).
-It is not part of `src/data/dictionary*`, so the IPAdic / ICOT and Okinawa
-terms do not apply to it: only Mozc's BSD-3-Clause license below
-(Copyright 2010-2018, Google Inc.) does.
+The same fetch command downloads `src/data/symbol/symbol.tsv` and
+`src/data/single_kanji/single_kanji.tsv` from the pinned Mozc commit
+into the dictionary directory. These tables are covered by Mozc's
+BSD-3-Clause license below.
 
 ### Google / Mozc (BSD-3-Clause)
 

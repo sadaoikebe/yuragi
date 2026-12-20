@@ -38,7 +38,7 @@ from yuragi.lattice import mozc_dict
 from yuragi.lattice.decode import DecodeResult, Piece
 from yuragi.lattice.expand import is_literal_face
 from yuragi.lattice.mozc_dict import (BOS_ID, CACHE_DIR, DICT_DIR, MAX_WORD_MORA, POS_KEEP, ROOT,
-                                       UNK_COST, Entry, MozcLex, finish_lex, pos_ids)
+                                       UNK_COST, Entry, MozcLex, pos_ids)
 from yuragi.lattice.table import DATA, load_table
 from yuragi.lattice.token_viterbi import (BOUNDARY_RID, Word, decode_tokens, end_cost,
                                            nbest_tokens, word_cost)
@@ -101,20 +101,9 @@ def read_rows(path: Path) -> list[dict]:
 
 
 def load_snapshot(dictionary_dir: Path, cache: Path | None):
-    """The engine's lexicon (finish_lex), without load_lex's cache-writing side effect."""
-    if cache is not None:
-        lex = mozc_dict.load_cache(cache)
-    else:
-        # These existing parsers use a module path. Restore it even on failure.
-        original = mozc_dict.DICT_DIR
-        mozc_dict.DICT_DIR = dictionary_dir
-        try:
-            by_reading, prefixes = mozc_dict._parse_dict_files()
-            connect, size = mozc_dict._parse_connection()
-        finally:
-            mozc_dict.DICT_DIR = original
-        lex = MozcLex(by_reading, prefixes, connect, size)
-    finish_lex(lex)
+    """Load the engine's dictionary without writing a cache."""
+    raw = mozc_dict.load_cache(cache) if cache is not None else mozc_dict.read_text_lex(dictionary_dir)
+    lex = mozc_dict.finish_lex(raw, dictionary_dir)
     names = {int(i): name for line in (dictionary_dir / "id.def").read_text(
         encoding="utf-8").splitlines() for i, name in [line.split(None, 1)]}
     names.update({i: names[base] for i, (_, base) in enumerate(lex.numeral_pos, lex.pos_size)})
@@ -673,13 +662,15 @@ def main():
         cache = CACHE_DIR / mozc_dict.cache_name()
         cache = cache if cache.exists() else None
     inputs = [tsv, args.table, args.dictionary_dir / "id.def"]
+    inputs.extend(args.dictionary_dir / name for name in mozc_dict.TABLE_FILES)
     if cache is not None:
         inputs.append(cache)
     else:
         inputs.extend(args.dictionary_dir / name for name in mozc_dict.LOADER_FILES)
     hashes = {str(path.resolve()): sha256(path) for path in inputs}
     engine_files = [Path(__file__), ROOT / "yuragi/lattice/mozc_dict.py",
-                    ROOT / "yuragi/lattice/token_viterbi.py", ROOT / "tools/eval/run_mozc_eval.py",
+                    ROOT / "yuragi/lattice/symbol_readings.py", ROOT / "yuragi/lattice/token_viterbi.py",
+                    ROOT / "tools/eval/run_mozc_eval.py",
                     ROOT / "yuragi/lattice/expand.py", ROOT / "yuragi/lattice/decode.py",
                     ROOT / "yuragi/lattice/table.py", ROOT / "yuragi/ime/bunsetsu.py",
                     ROOT / "yuragi/text.py"]

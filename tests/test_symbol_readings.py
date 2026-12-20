@@ -9,7 +9,7 @@ import unittest
 from yuragi.ime.learning import LearningStore
 from yuragi.ime.server import dispatch
 from yuragi.ime.session import ImeSession
-from yuragi.ime.symbol_readings import load_symbols, parse
+from yuragi.lattice.symbol_readings import parse
 from tests.support import small_lex, type_plain
 
 VK_RETURN, VK_DELETE = 0x0D, 0x2E
@@ -40,7 +40,7 @@ class SymbolConversionTest(unittest.TestCase):
 かっこ 括弧 1000
 かっこ 各個 2000
 かっこ 格好 2000""")
-        cls.symbols = load_symbols()
+        cls.lex.symbols = {"きごう": ("※", "゛"), "かっこ": ("（）", "「」")}
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -49,7 +49,7 @@ class SymbolConversionTest(unittest.TestCase):
         self.path.touch()
 
     def session(self, reading, *, learning=False):
-        s = ImeSession(_lex=self.lex, _symbols=self.symbols,
+        s = ImeSession(_lex=self.lex,
                        _learning=LearningStore(self.path) if learning else None)
         type_plain(s, reading)
         return s

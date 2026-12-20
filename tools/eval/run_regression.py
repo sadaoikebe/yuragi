@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from yuragi.lattice.mozc_dict import load_lex
+from yuragi.ime import bunsetsu
+from yuragi.lattice.mozc_dict import BOS_ID, load_lex
 from yuragi.lattice.table import load_table, reverse_table
 from yuragi.lattice.token_viterbi import decode_tokens, nbest_tokens
 
@@ -14,6 +15,8 @@ def main() -> int:
         "どうぞ n-best excludes 王族 and 翁",
         "きどく n-best includes 既読 and 記憶",
         "きどくにない n-best includes 既読にない and 記憶にない",
+        "ぼく offers 木",
+        "かっこ offers 「」",
     )
     try:
         reverse = reverse_table(load_table())
@@ -37,6 +40,12 @@ def main() -> int:
         passed = not matches if exclude else matches == expected
         return passed, f"surfaces={[result.surface for result in results]!r}"
 
+    def offers(reading: str, spelling: str) -> tuple[bool, str]:
+        for row in bunsetsu.candidates(tokens(reading), lex, BOS_ID, BOS_ID):
+            if row.surface == spelling and row.reading == reading:
+                return True, f"{reading} → {spelling}"
+        return False, f"missing {spelling} for {reading}"
+
     gates = (
         lambda: best("おはよう"),
         lambda: best("どうぞ"),
@@ -44,6 +53,8 @@ def main() -> int:
         lambda: candidates("きどく", {"既読", "記憶"}, exclude=False),
         # RID pruning loses 既読 before the rest of the phrase.
         lambda: candidates("きどくにない", {"既読にない", "記憶にない"}, exclude=False),
+        lambda: offers("ぼく", "木"),
+        lambda: offers("かっこ", "「」"),
     )
     all_passed = True
     for name, gate in zip(names, gates):

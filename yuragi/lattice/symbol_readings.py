@@ -1,8 +1,6 @@
 """Symbols from their readings (きごう → ※ ☆ …).
 
-The data is Mozc's src/data/symbol/symbol.tsv, committed unchanged as
-data/symbol.tsv (not in the dictionary manifest: it travels with the code).
-Like Mozc, the symbols are not dictionary words: bunsetsu.with_symbols()
+Like Mozc, the symbols are not dictionary words: bunsetsu.candidates()
 inserts them among a clause's rows when the clause's reading is one of
 theirs, in the file's row order (the one last chosen from that reading
 comes first overall: learning.py records it).
@@ -14,12 +12,6 @@ character (は → ㇵ would crowd a particle's rows); the other readings of tha
 row still give it.
 """
 from __future__ import annotations
-
-from pathlib import Path
-
-from yuragi.lattice.mozc_dict import ROOT
-
-SYMBOL_TSV = ROOT / "data" / "symbol.tsv"
 
 
 def parse(text: str) -> dict[str, tuple[str, ...]]:
@@ -42,7 +34,3 @@ def parse(text: str) -> dict[str, tuple[str, ...]]:
             if symbol not in symbols:
                 symbols.append(symbol)
     return {r: tuple(s) for r, s in by_reading.items()}
-
-
-def load_symbols(path: Path = SYMBOL_TSV) -> dict[str, tuple[str, ...]]:
-    return parse(Path(path).read_text(encoding="utf-8"))
