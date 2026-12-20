@@ -1,13 +1,14 @@
 """F7 (katakana) and F10 (the typed keys as alphanumerics) on the input."""
 from __future__ import annotations
 
+from itertools import islice
 import unittest
 
-from yuragi.chord.fsm import Plain
-from yuragi.chord.keys import VK_CONVERT, VK_ESCAPE, VK_NONCONVERT, VK_SPACE
-from yuragi.ime.bunsetsu import KANA_READINGS
+from yuragi.chord.fsm import AmbShift, Plain
+from yuragi.chord.keys import VK_CONVERT, VK_ESCAPE, VK_NONCONVERT, VK_RETURN, VK_SPACE
+from yuragi.ime.bunsetsu import KANA_READINGS, kana_readings
 from yuragi.ime.server import dispatch
-from yuragi.ime.session import ImeSession
+from yuragi.ime.session import ImeSession, to_lattice_token
 from yuragi.lattice.table import load_table
 from tests.support import Keys, ingest_plain, kana_session, small_lex, type_plain
 
@@ -57,28 +58,44 @@ class KanaKeyTest(unittest.TestCase):
         self.assertEqual(reply["composition"], "キョウ")
         self.assertTrue(s.converted)
 
-    def test_f7_again_steps_to_the_next_reading_the_thumb_keys_allow(self):
-        # く, あ/じ, ん, ば/み: one thumb key leaves each of the two ambiguous.
-        k = Keys(kana_session(self.lex))
-        k.plain("i")
-        k.chords("s")
-        k.tap(VK_SEMICOLON)
-        k.chords("h")
-        k.idle()
-        self.assertEqual([k.tap(VK_F7)["composition"] for _ in range(5)],
-                         ["クジンバ", "クジンミ", "クアンバ", "クアンミ", "クジンバ"])
-        self.assertEqual([k.tap(VK_F6)["composition"] for _ in range(2)], ["くじんば", "くじんみ"])
+    def test_f6_and_f7_cycle_and_commit_even_with_extra_candidates(self):
+        # Two independent thumb presses allow あ/じ and ば/み. A dictionary
+        # spelling overlaps a kana candidate, and single kanji are optional.
+        lex = small_lex("くじんば くじんば 100\nくあんば 区案場 200")
 
-    def test_the_kana_rows_stay_few_however_many_thumb_presses_are_open(self):
-        # 14 presses allow 16384 readings; walking to the last row would take them all.
-        k = Keys(kana_session(self.lex))
-        for _ in range(14):
+        def cycle_and_commit(key, readings, extra):
+            lex.single_kanji = extra
+            k = Keys(kana_session(lex))
+            k.plain("i")
             k.chords("s")
-        k.idle()
-        k.tap(VK_F7)
-        [clause] = k.s.segments
-        rows = clause.choices.cache[:clause.choices.last() + 1]
-        self.assertLessEqual(len([c for c in rows if c.kind == "kana"]), 2 * KANA_READINGS)
+            k.tap(VK_SEMICOLON)
+            k.chords("h")
+            k.idle()
+
+            cycle = [k.tap(key)["composition"] for _ in readings]
+            self.assertEqual(set(cycle), readings)
+            self.assertEqual(k.tap(key)["composition"], cycle[0])
+            corrected = k.tap(key)["composition"]
+            self.assertEqual(corrected, cycle[1])
+            page = k.tap(VK_CONVERT, ["shift"])
+            self.assertEqual(page["phase"], "selecting")
+            self.assertEqual(page["composition"], corrected)
+            self.assertEqual(k.tap(VK_RETURN)["commit"], corrected)
+            return cycle
+
+        for key, readings in ((VK_F7, {"クジンバ", "クジンミ", "クアンバ", "クアンミ"}),
+                              (VK_F6, {"くじんば", "くじんみ", "くあんば", "くあんみ"})):
+            plain = cycle_and_commit(key, readings, {})
+            self.assertEqual(cycle_and_commit(key, readings, {"くじんば": "場", "くあんば": "案"}), plain)
+
+    def test_many_independent_thumb_presses_have_a_bounded_reading_search(self):
+        # 14 independent presses allow 16384 readings.
+        table = load_table()
+        tokens = [to_lattice_token(AmbShift("s", press, 1), table) for press in range(1, 15)]
+        readings = kana_readings(tokens, self.lex, 0, 0)
+        sample = list(islice(readings, KANA_READINGS + 1))
+        self.assertTrue(sample)
+        self.assertLessEqual(len(sample), KANA_READINGS)
 
     def test_f10_gives_the_typed_keys_and_cycles_case(self):
         s = self.session()

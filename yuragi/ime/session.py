@@ -1003,6 +1003,23 @@ class ImeSession:
             segment.fixed, segment.raw, segment.index = True, False, -1
         self._update_composition()
 
+    def _focused_reading(self, after: str | None = None) -> Candidate | None:
+        """Best reading, or the one after a given reading, wrapping to the best."""
+        segment = self.segments[self.focus]
+        lattice = self._lattice()
+        pins, left, right = candidate_inputs(lattice, self.segments, self.focus, self._left_id, self._lex)
+        rows = kana_readings(restrict(lattice, segment.start, segment.end, pins),
+                             self._lex, left, right, learning=self._learning_view)
+        first = None
+        for row in rows:
+            if after is None:
+                return row
+            if first is None:
+                first = row
+            if row.reading == after:
+                return next(rows, first)
+        return first  # The previous reading may now fall outside the search limit.
+
     def _next_kana_reading(self) -> None:
         """Shift+無変換: only search for alternative readings on request."""
         if self.predicting:
@@ -1011,18 +1028,7 @@ class ImeSession:
             return
         segment = self.segments[self.focus]
         current = segment.selected
-        lattice = self._lattice()
-        pins, left, right = candidate_inputs(lattice, self.segments, self.focus, self._left_id, self._lex)
-        rows = kana_readings(restrict(lattice, segment.start, segment.end, pins),
-                             self._lex, left, right, learning=self._learning_view)
-        # Wrap to the first reading even if the current one fell outside the search limit.
-        following = None
-        for row in rows:
-            if following is None:
-                following = row
-            if row.reading == current.reading:
-                following = next(rows, following)
-                break
+        following = self._focused_reading(after=current.reading)
         if following is None or following.reading == current.reading:
             return
         script = next((s for s in KANA_SCRIPTS if kana_script(current.reading, s) == current.surface),
@@ -1052,15 +1058,8 @@ class ImeSession:
         """F6, F7, F9, F10: give the focused clause one fixed spelling (MS-IME's
         gestures). F8 is _to_half.
 
-        F6 hiragana, F7 katakana: the kana rows that close out every clause's
-        candidate stream, one hiragana/katakana pair per reading the typed
-        chords allow (the cheapest KANA_READINGS of them); selecting one is an ordinary candidate pick, so a later
-        commit learns it like any other selection. Pressed again while a row
-        of that script is selected, F6/F7 step to the next reading's row,
-        wrapping to the first: a single thumb key leaves left/right faces
-        ambiguous, and the decoder's reading need not be the one meant
-        (クアンバ: あ/じ and ば/み share keys, so F7 goes
-        クジンバ → クジンミ → クアンミ → クアンバ).
+        F6/F7 cycle the readings allowed by the thumb keys in hiragana/katakana.
+        Committing one learns it like selecting the corresponding kana candidate.
         F9/F10 the typed keys as full-/half-width alphanumerics (the kana-input
         convention: what the keys would have typed with the IME off); pressed
         again they cycle lower → UPPER → Capitalized. Only digit runs learn the width.
@@ -1160,65 +1159,25 @@ class ImeSession:
             return
         self.editing = False
         self._cursor = None
-        self._prepare_cands(self.focus)
-        stream = segment.choices
-        assert stream is not None
-        rows: list[int] = []
-        i = 0
-        while len(rows) < 2 and stream.ensure(i):
-            if stream.cache[i].kind == "kana":
-                rows.append(i)
-            i += 1
-        if not rows:
-            return
-        if script in ("hiragana", "katakana"):
-            hiragana = script == "hiragana"
-            default = rows[0] if hiragana or len(rows) == 1 else rows[1]
-            self._select(self._next_kana_row(segment, hiragana=hiragana, default=default),
-                         show=show)
-            return
-        hira = (segment.selected if segment.selected.kind == "kana"
-                else stream.cache[rows[0]])
-        keys = [self.keyboard.key_alnum(t["key"]) for t in self._lattice()[segment.start:segment.end]
-                if t.get("key")]
-        surface = alnum_spelling(keys, segment.selected.surface
-                                 if segment.selected.kind == "alnum" else None,
-                                 full=script == "full_alnum")
-        chosen = hira.spelling(surface, "alnum")
-        self._set_selection(self.focus, chosen)
-        segment.fixed = True
-        segment.raw = False
-        segment.index = stream.find(chosen)  # -1: shown with no highlighted row
-        if show:
-            self._show_page()
-
-    @staticmethod
-    def _is_hiragana_row(c: Candidate) -> bool:
-        return c.surface == c.reading  # the katakana row of the same reading differs
-
-    def _next_kana_row(self, segment: Segment, *, hiragana: bool, default: int) -> int:
-        """The kana row F6/F7 selects: the next one of that script after the
-        current selection when one is already selected, else ``default``."""
-        stream = segment.choices
-        assert stream is not None
         current = segment.selected
-        if (current.kind != "kana" or segment.index < 0
-                or self._is_hiragana_row(current) != hiragana):
-            return default
-
-        def matches(i: int) -> bool:
-            c = stream.cache[i]
-            return c.kind == "kana" and self._is_hiragana_row(c) == hiragana
-
-        # Dates and single kanji follow the kana rows.
-        i = segment.index + 1
-        while stream.ensure(i):
-            if stream.cache[i].kind in ("date", "kanji"):
-                break
-            if matches(i):
-                return i
-            i += 1
-        return default
+        if script in ("hiragana", "katakana"):
+            repeat = current.kind == "kana" and current.surface == kana_script(current.reading, script)
+            reading = self._focused_reading(after=current.reading if repeat else None)
+            if reading is None:
+                return
+            chosen = reading.spelling(kana_script(reading.reading, script), "kana")
+        else:
+            reading = current if current.kind == "kana" else self._focused_reading()
+            if reading is None:
+                return
+            keys = [self.keyboard.key_alnum(t.key) for t in self.tokens[segment.start:segment.end]]
+            surface = alnum_spelling(keys, current.surface if current.kind == "alnum" else None,
+                                     full=script == "full_alnum")
+            chosen = reading.spelling(surface, "alnum")
+        self._set_selection(self.focus, chosen)
+        segment.fixed, segment.raw, segment.index = True, False, -1
+        if show:
+            self._open_cands()
 
     def forget_candidate(self) -> None:
         """Suppress the highlighted pair, then choose the newly ranked first row."""
