@@ -13,7 +13,7 @@ from yuragi.lattice.mozc_dict import Entry, MozcLex
 from tests.support import Keys, ingest_plain, kana_session, small_lex, type_plain
 
 VK_SPACE, VK_NEXT = 0x20, 0x22
-VK_F9, VK_F10 = 0x78, 0x79
+VK_F6, VK_F9, VK_F10 = 0x75, 0x78, 0x79
 NOW = datetime(2026, 11, 12, 9, 30)  # a Thursday
 
 
@@ -97,6 +97,15 @@ class CandidateRowsTest(unittest.TestCase):
         self.assertEqual(k.tap(13)["commit"], "1234～5678")
         self.assertEqual(convert("２３４５えん").s.composition, "2345円")
 
+    def test_digit_keys_offer_formats_for_the_whole_number(self):
+        for text in ("１２３４", "1234", "1,234", "千二百三十四", "１，２３４", "一二三四"):
+            with self.subTest(text=text):
+                k = Keys(kana_session())
+                for digit in "1234":
+                    k.tap(digit)
+                k.convert()
+                self.choose_and_commit(k, text)
+
     def test_numpad_digits_offer_spellings_of_the_whole_number(self):
         keys = Keys(kana_session())
         for vk in (0x61, 0x62):  # Numpad 1, 2
@@ -144,6 +153,7 @@ class CandidateRowsTest(unittest.TestCase):
         k.convert()
         self.assertEqual(k.tap(VK_F10)["composition"], "1234か")
         self.assertEqual(k.tap(VK_F9)["composition"], "１２３４か")
+        self.choose_and_commit(k, "1,234か")
 
     def test_standalone_number_and_number_in_a_sentence_remember_different_choices(self):
         convert = self.conversions(small_lex("ねん 年 100 2011\nえん 円 100 2011"))
@@ -158,34 +168,41 @@ class CandidateRowsTest(unittest.TestCase):
 
     def test_single_kanji_for_alternate_reading_without_a_dictionary_word(self):
         lex = small_lex("わく 枠 100")
-        lex.single_kanji = {"わく": "枠惑", "ぼく": "木"}
+        lex.single_kanji = {"わく": "枠惑", "ぼく": "木惑"}
         keys = Keys(kana_session(lex))
         keys.down(VK_SPACE)
         keys.tap(0xBE)  # period: ぼ or わ
         keys.up(VK_SPACE)
         keys.plain("i")  # く
         self.assertEqual(keys.convert()["composition"], "枠")
+        rows = []
         for page in self.pages(keys):
+            rows.extend(page["candidates"])
             if "木" in page["candidates"]:
                 row = page["candidates"].index("木")
                 self.assertEqual(page["candidate_notes"][row], "単漢字")
-                selected = keys.tap(str(row + 1))
-                break
-        else:
-            self.fail("木 is missing from the candidates for ぼく / わく")
-        self.assertEqual(selected["segments"][selected["focus"]]["reading"], "ぼく")
+        self.assertEqual(rows.count("惑"), 1)  # shared by both readings
+        self.choose(keys, "木")
+        self.assertEqual(keys.s.segments[keys.s.focus].selected.reading, "ぼく")
         self.assertEqual(keys.tap(13)["commit"], "木")
 
-    def test_single_kanji_do_not_duplicate_words_or_offer_stray_hiragana(self):
-        lex = small_lex("めぐみ 恵み 100\nめぐみ 恵 200")
+    def test_merged_candidates_keep_dictionary_learning(self):
+        lex = small_lex("めぐみ 恵み 100\nめぐみ 恵 200\nめぐみ めぐみ 300")
         lex.single_kanji = {"めぐみ": "恵み恩"}
-        keys = Keys(kana_session(lex))
-        type_plain(keys.s, "めぐみ")
-        keys.convert()
+        convert = self.conversions(lex)
+        keys = convert("めぐみ")
+        self.assertEqual(keys.s.composition, "恵み")
         rows = [text for page in self.pages(keys) for text in page["candidates"]]
         self.assertIn("恩", rows)
-        self.assertEqual(rows.count("恵"), 1)
+        self.assertEqual(rows.count("恵"), 1)  # dictionary and single kanji
+        self.assertEqual(rows.count("めぐみ"), 1)  # dictionary and kana
         self.assertNotIn("み", rows)
+        self.choose_and_commit(keys, "恵")
+        keys = convert("めぐみ")
+        self.assertEqual(keys.s.composition, "恵")
+        keys.tap(VK_F6)
+        self.assertEqual(keys.tap(13)["commit"], "めぐみ")
+        self.assertEqual(convert("めぐみ").s.composition, "めぐみ")
 
     def test_relative_dates_follow_the_clock(self):
         lex = MozcLex({"あした": [Entry("明日", "あした", 1, 1, 100)],

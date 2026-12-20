@@ -33,7 +33,8 @@ import time
 import traceback
 import unicodedata
 
-from yuragi.ime.bunsetsu import PAGE_SIZE, candidates, segments_from
+from yuragi.ime.bunsetsu import segments_from
+from yuragi.ime.candidates import PAGE_SIZE, candidates
 from yuragi.lattice import mozc_dict
 from yuragi.lattice.decode import DecodeResult, Piece
 from yuragi.lattice.expand import is_literal_face
@@ -673,7 +674,7 @@ def main():
                     ROOT / "tools/eval/run_mozc_eval.py",
                     ROOT / "yuragi/lattice/expand.py", ROOT / "yuragi/lattice/decode.py",
                     ROOT / "yuragi/lattice/table.py", ROOT / "yuragi/ime/bunsetsu.py",
-                    ROOT / "yuragi/text.py"]
+                    ROOT / "yuragi/ime/candidates.py", ROOT / "yuragi/text.py"]
     git = lambda *parts: subprocess.check_output(["git", *parts], cwd=ROOT, stderr=subprocess.DEVNULL)
     try:  # Outside a git work tree (an installed copy) there is no code record.
         code = {"code_head": git("rev-parse", "HEAD").decode().strip(),

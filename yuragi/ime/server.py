@@ -36,7 +36,7 @@ import json
 import sys
 from pathlib import Path
 
-from yuragi.ime.bunsetsu import candidate_note
+from yuragi.ime.candidates import candidate_note
 from yuragi.ime.session import ImeSession, Layout
 from yuragi.chord.fsm import ChordFsm
 from yuragi.chord.keys import Keyboard

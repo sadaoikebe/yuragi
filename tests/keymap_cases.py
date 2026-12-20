@@ -42,7 +42,7 @@ def key_cases():
                         dispatch(session, {"op": "down", "vk": 0x1B})
                 if phase == "predicting":
                     with patch("yuragi.ime.session.predict", return_value=[
-                            Candidate("キーワード", "きーわーど", 0, 1, 1, "predict")]):
+                            Candidate("キーワード", "きーわーど", 1, 1, "predict")]):
                         dispatch(session, {"op": "down", "vk": 9})
                 assert session.phase == phase
                 reply = dispatch(session, {"op": "down", "vk": vk, "mods": mods, "t": 100})

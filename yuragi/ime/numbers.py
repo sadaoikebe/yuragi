@@ -63,5 +63,5 @@ def number_candidates(digits: str, preferred: str | None = None):
     for style in (preferred, typed_style, *forms):
         text = forms.get(style)
         if text and text not in seen:
-            yield Candidate(text, typed, 0, BOS_ID, BOS_ID, "number", number_style=style)
+            yield Candidate(text, typed, BOS_ID, BOS_ID, "number", number_style=style)
             seen.add(text)

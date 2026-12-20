@@ -291,7 +291,7 @@ class LearningView:
                 words[i] = replace(piece, surface=spelling)
         if words == list(c.words):
             return c
-        return replace(from_words(tuple(words), lex, c.score), kind=c.kind)
+        return replace(from_words(tuple(words), lex), kind=c.kind)
 
     def symbol(self, reading: str) -> str | None:
         """The symbol last chosen from this reading, if any."""

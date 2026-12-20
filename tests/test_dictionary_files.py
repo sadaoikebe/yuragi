@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.eval import fetch_mozc_dict
-from yuragi.ime.bunsetsu import candidates
+from yuragi.ime.candidates import candidates
 from yuragi.lattice import mozc_dict
 from yuragi.lattice.table import load_table, reverse_table
 from tests.support import small_lex

@@ -113,8 +113,8 @@ class CandidateLikelihoodTest(unittest.TestCase):
         model = ZenzModel.__new__(ZenzModel)
         model.torch, model.device, model.eos, model.model = torch, "cpu", 0, forward
         model.tok = SimpleNamespace(encode=lambda text, *, add_special_tokens: ids[text])
-        scores = model.candidate_nll("前", (Candidate("会", "あ", 0, 0, 0),
-                                           Candidate("会 議", "あい", 0, 0, 0)))
+        scores = model.candidate_nll("前", (Candidate("会", "あ", 0, 0),
+                                           Candidate("会 議", "あい", 0, 0)))
         nll = [math.log1p(5 * math.exp(-boost)) for boost in (1, 2, 3, 4)]
         self.assertAlmostEqual(scores[0], nll[0] + nll[1], places=6)
         self.assertAlmostEqual(scores[1], math.log(6) + nll[2] + nll[3], places=6)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from yuragi.ime import bunsetsu
+from yuragi.ime.candidates import candidates
 from yuragi.lattice.mozc_dict import BOS_ID, load_lex
 from yuragi.lattice.table import load_table, reverse_table
 from yuragi.lattice.token_viterbi import decode_tokens, nbest_tokens
@@ -33,7 +33,7 @@ def main() -> int:
         result = decode_tokens(tokens(reading), lex)
         return result.surface == reading, f"surface={result.surface!r}"
 
-    def candidates(reading: str, expected: set[str], *, exclude: bool) -> tuple[bool, str]:
+    def check_nbest(reading: str, expected: set[str], *, exclude: bool) -> tuple[bool, str]:
         results, _ = nbest_tokens(tokens(reading), lex, k=8)
         surfaces = {result.surface for result in results}
         matches = expected & surfaces
@@ -41,7 +41,7 @@ def main() -> int:
         return passed, f"surfaces={[result.surface for result in results]!r}"
 
     def offers(reading: str, spelling: str) -> tuple[bool, str]:
-        for row in bunsetsu.candidates(tokens(reading), lex, BOS_ID, BOS_ID):
+        for row in candidates(tokens(reading), lex, BOS_ID, BOS_ID):
             if row.surface == spelling and row.reading == reading:
                 return True, f"{reading} → {spelling}"
         return False, f"missing {spelling} for {reading}"
@@ -49,10 +49,10 @@ def main() -> int:
     gates = (
         lambda: best("おはよう"),
         lambda: best("どうぞ"),
-        lambda: candidates("どうぞ", {"王族", "翁"}, exclude=True),
-        lambda: candidates("きどく", {"既読", "記憶"}, exclude=False),
+        lambda: check_nbest("どうぞ", {"王族", "翁"}, exclude=True),
+        lambda: check_nbest("きどく", {"既読", "記憶"}, exclude=False),
         # RID pruning loses 既読 before the rest of the phrase.
-        lambda: candidates("きどくにない", {"既読にない", "記憶にない"}, exclude=False),
+        lambda: check_nbest("きどくにない", {"既読にない", "記憶にない"}, exclude=False),
         lambda: offers("ぼく", "木"),
         lambda: offers("かっこ", "「」"),
     )

@@ -1,30 +1,23 @@
 """Segment boundaries and exact, lazy candidate search, independent of 1-best pruning."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 from heapq import heappop, heappush
-from itertools import chain, count, islice
-from typing import Iterator
+from itertools import count, islice
+from typing import TYPE_CHECKING, Iterator
 
 from yuragi.lattice.alternation import Plan, admits, after
 from yuragi.lattice.decode import Piece
 from yuragi.lattice import mozc_dict
 from yuragi.lattice.mozc_dict import BOS_ID, UNK_COST, MozcLex
 from yuragi.lattice.token_viterbi import BOUNDARY_RID, end_cost, spans_from, word_cost
-from yuragi.text import katakana
 
-from .dates import date_spellings
+if TYPE_CHECKING:
+    from .candidates import CandidateOrder, CandidateStream
 
 # Half a single unknown-character penalty. This bounds implausible dictionary
 # analyses, not the number of homonyms, and never limits the kana escape route.
 COST_WINDOW = UNK_COST // 2
-PAGE_SIZE = 9
-# Symbols from the reading (Mozc's symbol rewriter simplified):
-# at most SYMBOL_HEAD symbols after SYMBOL_OFFSET ordinary rows; the rest
-# last. The learned symbol comes first overall.
-SYMBOL_OFFSET = 3
-SYMBOL_HEAD = 6
 # The kana rows of a clause: its cheapest readings. Each thumb press that leaves the
 # face open doubles the readings the keys allow.
 KANA_READINGS = 64
@@ -41,7 +34,6 @@ def content(lid: int) -> bool:
 class Candidate:
     surface: str
     reading: str
-    score: int
     lid: int
     rid: int
     kind: str = "dictionary"
@@ -51,20 +43,7 @@ class Candidate:
 
     def spelling(self, surface: str, kind: str) -> Candidate:
         """A generated spelling shares the reading and context, never the word path."""
-        return Candidate(surface, self.reading, self.score, self.lid, self.rid, kind)
-
-
-def candidate_note(candidate: Candidate) -> str:
-    """A spelling hint for generated rows in the candidate window."""
-    if candidate.kind == "kana":
-        return "ひらがな" if candidate.surface == candidate.reading else "カタカナ"
-    if candidate.kind == "symbol":
-        return "記号"
-    if candidate.kind == "kanji":
-        return "単漢字"
-    if candidate.kind in ("number", "literal", "alnum") and candidate.surface.isascii():
-        return "半角"
-    return ""
+        return Candidate(surface, self.reading, self.lid, self.rid, kind)
 
 
 def word_piece(piece: Piece, lex: MozcLex) -> bool:
@@ -94,13 +73,6 @@ def open_pieces(pieces) -> list[Piece]:
     return out
 
 
-@dataclass(frozen=True)
-class CandidateOrder:
-    context: tuple
-    original: tuple[Candidate, ...]
-    permutation: tuple[int, ...]
-
-
 @dataclass
 class Segment:
     start: int
@@ -119,7 +91,7 @@ class Segment:
 
     @classmethod
     def from_reading(cls, start: int, end: int, reading: str, *, literal: bool = False) -> Segment:
-        candidate = Candidate(reading, reading, 0, BOS_ID, BOS_ID, "raw")
+        candidate = Candidate(reading, reading, BOS_ID, BOS_ID, "raw")
         return cls(start, end, candidate, literal=literal, raw=True)
 
     def chosen(self) -> bool:
@@ -174,12 +146,12 @@ def _joins(previous: Piece, current: Piece, lex: MozcLex | None) -> bool:
     return False
 
 
-def from_words(words: tuple[Piece, ...], lex: MozcLex | None, score: int = 0) -> Candidate:
+def from_words(words: tuple[Piece, ...], lex: MozcLex | None) -> Candidate:
     cost = sum(p.cost for p in words)
     if lex is not None:
         cost += sum(lex.transition(a.rid, b.lid) for a, b in zip(words, words[1:]))
     return Candidate("".join(p.surface for p in words), "".join(p.reading for p in words),
-                     score, words[0].lid, words[-1].rid, word_cost=cost, words=words)
+                     words[0].lid, words[-1].rid, word_cost=cost, words=words)
 
 
 def segments_from(pieces: list[Piece], offset: int, lex: MozcLex | None = None) -> list[Segment]:
@@ -250,11 +222,13 @@ def _paths(tokens: list[dict], lex: MozcLex, left: int, right: int,
             key = reading if kana else surface
             if key not in seen:
                 seen.add(key)
-                yield Candidate(surface, reading, int(bound), lid,
-                                BOS_ID if rid == BOUNDARY_RID else rid, "dictionary",
-                                cost - lex.transition(BOS_ID if initial[0] == BOUNDARY_RID
-                                                      else initial[0], lid),
-                                tuple(open_pieces(words)))
+                right_id = BOS_ID if rid == BOUNDARY_RID else rid
+                if kana:
+                    yield Candidate(reading, reading, lid, right_id, "kana")
+                else:
+                    yield Candidate(surface, reading, lid, right_id,
+                                    word_cost=cost - lex.transition(left, lid),
+                                    words=tuple(open_pieces(words)))
             continue
         for w in arcs[pos]:
             if not admits(w.sides, side):
@@ -263,7 +237,7 @@ def _paths(tokens: list[dict], lex: MozcLex, left: int, right: int,
             out = after(w.sides, side)
             nc = cost + word_cost(lex, rid, w)
             nr = reading + e.reading
-            ns = surface + e.surface
+            ns = "" if kana else surface + e.surface
             bound = nc + suffix[w.end][(w.rid, out)]
             if bound > limit:
                 continue
@@ -282,131 +256,15 @@ def kana_readings(tokens: list[dict], lex: MozcLex, left: int, right: int,
     return islice(_paths(tokens, lex, left, right, kana=True, learning=learning), KANA_READINGS)
 
 
-def base_candidates(tokens: list[dict], lex: MozcLex, left: int, right: int,
-                    *, learning=None, now: datetime | None = None) -> Iterator[Candidate]:
-    """Dictionary paths, kana, dates and finally missing single kanji."""
-    dictionary = []
-    for c in dictionary_candidates(tokens, lex, left, right, learning=learning):
-        dictionary.append(c)
-        yield c
-    # Even a reading absent from every dictionary prefix remains reachable.
-    readings = []
-    for c in kana_readings(tokens, lex, left, right, learning=learning):
-        readings.append(c)
-        yield c.spelling(c.reading, "kana")
-        yield c.spelling(katakana(c.reading), "kana")
-    if now is not None:
-        yield from _date_rows(dictionary, now)
-    yield from _kanji_rows(readings, lex.single_kanji)
-
-
-def _kanji_rows(readings: list[Candidate], table: dict[str, str]) -> Iterator[Candidate]:
-    """Reuse the kana readings in cost order, including alternate thumbs."""
-    for c in readings:
-        for char in table.get(c.reading, ""):
-            # Some entries include hiragana (e.g. 姉さん).
-            if not "ぁ" <= char <= "ゖ":
-                yield c.spelling(char, "kanji")
-
-
 def dictionary_candidates(tokens: list[dict], lex: MozcLex, left: int, right: int,
                           *, learning=None) -> Iterator[Candidate]:
     return _paths(tokens, lex, left, right, kana=False, learning=learning)
 
 
-def without_head(rows: Iterator[Candidate], head: Candidate | None) -> Iterator[Candidate]:
-    for c in rows:
-        if head is not None and c.surface == head.surface:
-            # F6/F7 need the kana row unless the head is already that row.
-            if c.kind != "kana" or (head.kind == "kana" and c.reading == head.reading):
-                continue
-        yield c
-
-
-def candidates(tokens: list[dict], lex: MozcLex, left: int, right: int, *,
-               learning=None, now: datetime | None = None, head: Candidate | None = None,
-               order: CandidateOrder | None = None) -> Iterator[Candidate]:
-    """The visible rows of a clause. Keep symbol lookup independent of LM ranking."""
-    rows = base_candidates(tokens, lex, left, right, learning=learning, now=now)
-    if head is None:
-        anchor = next(rows, None)
-        if anchor is None:
-            return
-        rows = chain((anchor,), rows)
-    else:
-        anchor = head
-        rows = without_head(rows, head)
-    if order is not None:
-        prefix = tuple(islice(rows, len(order.original)))
-        if prefix == order.original:
-            prefix = tuple(prefix[i] for i in order.permutation)
-        rows = chain(prefix, rows)
-    if head is not None:
-        rows = chain((head,), rows)
-
-    symbols = lex.symbols.get(anchor.reading, ())
-    chosen = learning.symbol(anchor.reading) if symbols and learning is not None else None
-    seen: set[str] = set()
-
-    def symbol_rows(surfaces) -> Iterator[Candidate]:
-        for surface in surfaces:
-            if surface not in seen:
-                seen.add(surface)
-                yield anchor.spelling(surface, "symbol")
-
-    if chosen in symbols:
-        yield from symbol_rows((chosen,))
-    for n, c in enumerate(rows, 1):
-        # The first spelling wins across sources. F6/F7 need their own kana rows.
-        if c.surface in seen and c.kind != "kana":
-            continue
-        seen.add(c.surface)
-        yield c
-        if n == SYMBOL_OFFSET:
-            yield from symbol_rows(symbols[:SYMBOL_HEAD])
-    yield from symbol_rows(symbols)
-
-
-def _date_rows(dictionary: list[Candidate], now: datetime) -> Iterator[Candidate]:
-    """きょう → 2026/11/12 …; a kana tail (きょうは → 今日は) is kept as typed."""
-    for c in dictionary:
-        for cut in range(len(c.reading), 0, -1):
-            tail = c.reading[cut:]
-            spellings = date_spellings(c.reading[:cut], now)
-            if spellings and c.surface.endswith(tail):
-                for text in spellings:
-                    yield c.spelling(text + tail, "date")
-                break
-
-
-@dataclass
-class CandidateStream:
-    source: Iterator[Candidate]
-    cache: list[Candidate] = field(default_factory=list)
-    exhausted: bool = False
-
-    def ensure(self, index: int) -> bool:
-        while len(self.cache) <= index and not self.exhausted:
-            c = next(self.source, None)
-            if c is None:
-                self.exhausted = True
-            else:
-                self.cache.append(c)
-        return index < len(self.cache)
-
-    def last(self) -> int:
-        while not self.exhausted:
-            self.ensure(len(self.cache) + PAGE_SIZE)
-        return len(self.cache) - 1
-
-    def find(self, selected: Candidate) -> int:
-        i = 0
-        while self.ensure(i):
-            if self.cache[i].surface == selected.surface and (
-                    selected.kind not in ("kana", "literal")
-                    or self.cache[i].kind == selected.kind):
-                return i
-            i += 1
-        # A fixed spelling can fall outside the band after a neighbor changes.
-        # Keep its display, with no highlighted row, until explicitly selected.
-        return -1
+def best_candidate(tokens: list[dict], lex: MozcLex, left: int, right: int,
+                   *, learning=None) -> Candidate:
+    """Convert a resized clause, falling back to its best reading for unknown words."""
+    best = next(dictionary_candidates(tokens, lex, left, right, learning=learning), None)
+    if best is not None:
+        return best
+    return next(kana_readings(tokens, lex, left, right, learning=learning))

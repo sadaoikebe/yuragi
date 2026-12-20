@@ -28,9 +28,10 @@ from yuragi.lattice.expand import is_literal_face
 from yuragi.lattice.mozc_dict import MozcLex, left_id_after, load_lex
 from yuragi.lattice.table import load_table
 from yuragi.text import katakana, to_full_width, to_half_width
-from .bunsetsu import (BOS_ID, PAGE_SIZE, Candidate, CandidateOrder, CandidateStream,
-                       Segment, base_candidates, candidate_note, candidates, content,
-                       dictionary_candidates, kana_readings, resize_segments, without_head)
+from .bunsetsu import (BOS_ID, Candidate, Segment, best_candidate, content,
+                       dictionary_candidates, kana_readings, resize_segments)
+from .candidates import (PAGE_SIZE, CandidateOrder, CandidateStream, candidate_note,
+                         candidates, without_head)
 from .commands import CONVERTED, KANA, Command
 from .keymap import Keymap, default_keymap
 from .learning import LearningStore, LearningView, Measure, Run
@@ -1118,7 +1119,7 @@ class ImeSession:
             if surface == original:
                 return  # nothing to make half-width: the input stays, 英数の続き goes on
             literal = any(isinstance(t, Literal) for t in self.tokens)
-            self.segments = [Segment(0, end, Candidate(original, original, 0, BOS_ID, BOS_ID,
+            self.segments = [Segment(0, end, Candidate(original, original, BOS_ID, BOS_ID,
                                                        "half"), literal=literal)]
             self.segments[0].mark_shown()
             self.converted = True
@@ -1134,8 +1135,7 @@ class ImeSession:
         selected = segment.selected
         # A digit or symbol run keeps its kind: it has its own rows.
         kind = selected.kind if segment.literal and selected.kind in ("number", "literal") else "half"
-        self._set_selection(self.focus, Candidate(surface, original, selected.score,
-                                                  selected.lid, selected.rid, kind))
+        self._set_selection(self.focus, selected.spelling(surface, kind))
 
     def _respell(self, script: str, *, show: bool) -> None:
         """F6, F7, F9, F10 on the focused clause (_to_script)."""
@@ -1146,7 +1146,7 @@ class ImeSession:
             if script in ("half_alnum", "full_alnum") and not segment.raw:
                 # Use the original keys, even when a grouped or kanji number is selected.
                 surface = "".join(self._script_units(segment, script))
-                selected = replace(segment.selected, surface=surface, number_style=None)
+                selected = segment.selected.spelling(surface, segment.selected.kind)
                 if selected.kind == "number" and segment.choices is None:
                     self._prepare_cands(self.focus)
                 row = segment.choices.find(selected) if segment.choices else -1
@@ -1456,7 +1456,7 @@ class ImeSession:
         elif segment.selected.kind == "literal":
             if segment.choices is None:
                 typed = segment.selected.reading
-                segment.choices = CandidateStream(Candidate(text, typed, 0, BOS_ID, BOS_ID, "literal")
+                segment.choices = CandidateStream(Candidate(text, typed, BOS_ID, BOS_ID, "literal")
                                                   for text in symbol_spellings(typed))
         else:
             self._prepare_dictionary(index)
@@ -1524,9 +1524,9 @@ class ImeSession:
         segment = self.segments[index]
         pins, left, right = candidate_inputs(lattice, self.segments, index, self._left_id, self._lex)
         learning = self._learning_view
-        selected = next(base_candidates(
+        selected = best_candidate(
             restrict(lattice, segment.start, segment.end, pins), self._lex, left, right,
-            learning=learning))
+            learning=learning)
         if learning is not None:
             selected = learning.kana(selected, self._lex)
         self.segments[index] = replace(segment, selected=selected, source=selected, raw=False)
@@ -1888,7 +1888,7 @@ class ImeSession:
                 selected = next(number_candidates(text, preferred))
             else:
                 kind = "number" if number else "literal"
-                selected = Candidate(text, text, 0, BOS_ID, BOS_ID, kind)
+                selected = Candidate(text, text, BOS_ID, BOS_ID, kind)
             parts.append(Segment(start, i, selected, literal=True))
         return parts
 
@@ -1921,7 +1921,7 @@ class ImeSession:
                 self.segments[index] = segment
             if self._input_script is not None or not segment.literal:
                 surface = "".join(self._script_units(segment, script))
-                segment.selected = replace(segment.selected, surface=surface)
+                segment.selected = segment.selected.spelling(surface, segment.selected.kind)
         self._display_key = None  # conversion must compute the regular candidates
 
     def _sync_personal(self) -> None:

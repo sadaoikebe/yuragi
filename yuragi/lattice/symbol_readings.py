@@ -1,6 +1,6 @@
 """Symbols from their readings (きごう → ※ ☆ …).
 
-Like Mozc, the symbols are not dictionary words: bunsetsu.candidates()
+Like Mozc, the symbols are not dictionary words: ime.candidates
 inserts them among a clause's rows when the clause's reading is one of
 theirs, in the file's row order (the one last chosen from that reading
 comes first overall: learning.py records it).
