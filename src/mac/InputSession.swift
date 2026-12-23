@@ -2,12 +2,15 @@
 import Cocoa
 
 enum InputClient {
-    case standard, terminal, chromium, finder
+    case standard, terminal, chromium, finder, excel
+
+    static let excelID = "com.microsoft.Excel"
 
     // Classify once per client. Empty documents occur in every kind of application.
     static func running(_ id: String?) -> Self {
         guard let id = id else { return .standard }
         switch id {
+        case excelID: return .excel
         case "com.apple.finder": return .finder
         case "com.apple.Terminal": return .terminal
         case "com.google.Chrome", "com.microsoft.edgemac", "com.microsoft.VSCode": return .chromium
@@ -19,6 +22,10 @@ enum InputClient {
             let chromium = ["Electron", "Chromium", "Google Chrome", "Microsoft Edge", "Brave Browser"]
             return chromium.contains { names.contains($0 + " Framework.framework") } ? .chromium : .standard
         }
+    }
+
+    static func opensEditor(_ vk: UInt32) -> Bool {
+        vk == 0x20 || (0x30...0x39).contains(vk) || (0x41...0x5A).contains(vk) || (0xBA...0xE2).contains(vk)
     }
 
     // A missing selection only has a special meaning here. In other clients it may
@@ -58,6 +65,9 @@ final class InputSession {
 
     // A visible composition and a key whose outcome is still unknown are different.
     private var unsettled: Bool { judging || pending || deadline != nil || !waiting.isEmpty }
+    var judgingFirstKey: Bool {
+        phase == .empty && marked == .none && judging && !pending && waiting.isEmpty && depth == 0
+    }
     var needsReset: Bool { phase != .empty || unsettled }
     private var empty: Bool { !needsReset && marked == .none }
     var quiet: Bool { depth == 0 && empty }
@@ -117,11 +127,20 @@ final class InputSession {
         return true
     }
 
-    // Capture before dispatch. A commit, reset or newer mark while we wait cancels it.
-    var placeholderTicket: Int? { client == .chromium && marked == .none ? revision : nil }
+    // Capture before dispatch. Chromium also needs a mark for send commands.
+    // Excel needs one only while judging the first printable key or Space.
+    func placeholderTicket(for route: KeyRoute, flags: NSEvent.ModifierFlags) -> Int? {
+        guard marked == .none else { return nil }
+        switch (client, route) {
+        case (.chromium, .engine), (.chromium, .command): return revision
+        case (.excel, .engine(let vk, _)) where phase == .empty && InputClient.opensEditor(vk)
+            && flags.intersection([.command, .control, .option]).isEmpty: return revision
+        default: return nil
+        }
+    }
 
     func beginPlaceholder(_ ticket: Int) -> Bool {
-        guard placeholderTicket == ticket else { return false }
+        guard marked == .none, revision == ticket, client != .excel || judging else { return false }
         revision += 1
         marked = .waiting
         return true

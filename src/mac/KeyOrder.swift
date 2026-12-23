@@ -33,6 +33,7 @@ struct KeyOrder {
         weak var receiver: KeyReceiver?
         let vk: UInt32
         var flags: UInt = 0
+        var takenAt: UInt64?
     }
 
     private struct Entry {
@@ -40,7 +41,7 @@ struct KeyOrder {
         let t: UInt64
         let down: Bool
         let keyboard: Int  // a down: the keyboard type of its event
-        let taken: Held?  // a down the tap took: who gets it
+        var taken: Held?  // a down the tap took: who gets it
         let made: Bool  // a down made by this input program (SentKeys.swift)
         var arrived = false  // a down handle() has got, until settle()
         var settled = false  // a down: handle() has sent it on (or it was given up, or the tap took it)
@@ -49,9 +50,51 @@ struct KeyOrder {
     private var queue: [Entry] = []
     private var held: [UInt16: Held] = [:]  // downs sent to the engine or taken, until their up
 
-    /// No input field has this input method in its kana mode: what is on its way is forgotten.
+    // Keep the start of the queue in place until the next client confirms its
+    // first down. Later events always follow it, even if confirmation fails.
+    private var carried = 0
+    var awaitingClient: Bool { carried > 0 }
+
     mutating func clear() {
+        carried = 0
         queue.removeAll()
+    }
+
+    mutating func leaveField(thumbOwner: KeyReceiver?, canStart: (UInt16, Int) -> Bool) {
+        guard !awaitingClient, let first = queue.first, onItsWay(first),
+              canStart(first.code, first.keyboard), queue.allSatisfy({ !$0.arrived && !$0.made })
+        else { clear(); return }
+
+        // A still-held thumb was already sent to the session being reset.
+        // Put its down back before the letter, with its original time.
+        if let owner = thumbOwner {
+            guard held.count == 1, let (code, thumb) = held.first, thumb.receiver === owner,
+                  thumb.vk == 0x1D || thumb.vk == 0x1C, let t = thumb.takenAt,
+                  t <= first.t, first.t - t < Self.transitMs else { clear(); return }
+            held.removeValue(forKey: code)
+            queue.insert(Entry(code: code, t: t, down: true, keyboard: 0, taken: thumb,
+                               made: false, settled: true), at: 0)
+        }
+        carried = queue.count
+    }
+
+    // During the gap accept just the other half of a chord, or a matching up.
+    mutating func betweenClients(_ code: UInt16, t: UInt64, down: Bool, keyboard: Int,
+                                 thumb: Held?, space: UInt16) -> Bool {
+        guard awaitingClient, let first = queue.first, t < first.t + Self.transitMs else { return false }
+        if down {
+            guard queue.count == 1, (first.code == space) != (code == space || thumb != nil) else { return false }
+        } else {
+            guard queue.contains(where: { $0.down && $0.code == code }) else { return false }
+        }
+        _ = seen(code, t: t, down: down, keyboard: keyboard, taken: thumb)
+        carried = queue.count
+        return true
+    }
+
+    mutating func discardCarried() {
+        queue.removeFirst(carried)
+        carried = 0
     }
 
     /// The tap saw a key at t. taken: a down it took from the OS, and who gets it. made: a down
@@ -66,9 +109,21 @@ struct KeyOrder {
     /// handle() has a key down. The keys that happened before it go to the engine first; t is
     /// the time the key really went down and keyboard its keyboard type, or nil when the tap has
     /// not seen it. made: the down was made by this input program.
-    mutating func arrive(_ code: UInt16) -> (t: UInt64?, keyboard: Int?, made: Bool, keys: [Event]) {
+    mutating func arrive(_ code: UInt16, receiver: KeyReceiver? = nil, time: UInt64 = 0,
+                         now: UInt64 = 0) -> (t: UInt64?, keyboard: Int?, made: Bool, keys: [Event]) {
+        if awaitingClient {
+            // IMK's time can lag the tap. Prefer a fresh down of the same code.
+            if let receiver = receiver, let first = queue.first(where: onItsWay),
+               first.code == code, first.t <= time, max(time, now) < first.t + Self.transitMs,
+               !queue.dropFirst(carried).contains(where: { $0.down && $0.code == code }) {
+                for i in 0..<carried { queue[i].taken?.receiver = receiver }
+                carried = 0
+            } else {
+                discardCarried()
+            }
+        }
         guard let index = queue.firstIndex(where: { onItsWay($0) && $0.code == code }) else {
-            return (nil, nil, false, [])
+            return (nil, nil, false, flush())
         }
         // Downs before it that handle() never got were not for this input method. One handle() has
         // got is not: handle() may be called again for the next key before it settles the first.
@@ -90,6 +145,9 @@ struct KeyOrder {
 
     /// Gives up the downs handle() has not got in transitMs. more: some are still on their way.
     mutating func sweep(now: UInt64) -> (keys: [Event], more: Bool) {
+        if awaitingClient, let first = queue.first(where: onItsWay), now >= first.t + Self.transitMs {
+            discardCarried()
+        }
         for i in queue.indices where onItsWay(queue[i]) && now >= queue[i].t + KeyOrder.transitMs {
             queue[i].settled = true
         }
@@ -107,10 +165,14 @@ struct KeyOrder {
 
     /// Takes what is at the head of the queue, up to the first down not yet settled.
     private mutating func flush() -> [Event] {
+        guard !awaitingClient else { return [] }
         var keys: [Event] = []
         while let first = queue.first, !first.down || first.settled {
             queue.removeFirst()
-            if let taken = first.taken { held[first.code] = taken }
+            if var taken = first.taken {
+                taken.takenAt = first.t
+                held[first.code] = taken
+            }
             let key = first.down ? first.taken : held.removeValue(forKey: first.code)
             if let key = key, let receiver = key.receiver {
                 keys.append(Event(receiver: receiver, code: first.code, vk: key.vk, flags: key.flags, t: first.t, down: first.down))

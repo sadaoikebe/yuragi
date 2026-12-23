@@ -60,7 +60,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         guard let event = event, event.type == .keyDown else { return false }
         return input.perform {
             let tap = KeyTap.shared
-            let real = tap.arrive(event.keyCode)
+            let real = tap.arrive(event.keyCode, time: UInt64(max(0, event.timestamp) * 1000), receiver: self)
             // The OS already handled 英数・かな. Passing them types a space in some clients.
             if real?.made == true || Keys.thumbs[event.keyCode] != nil {
                 tap.settle(event.keyCode, vk: 0, sentTo: nil)
@@ -96,7 +96,9 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
 
     // Settle the physical down exactly once, before waiting. Its up may already be queued.
     private func decide(_ key: Down, settle: (Bool) -> Void) -> Bool {
-        switch route(key) {
+        let target = route(key)
+        let ticket = input.placeholderTicket(for: target, flags: key.flags)
+        switch target {
         case .pass:
             settle(false)
             notice(key)
@@ -107,11 +109,10 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
             let sent = YRKeyTable.sentVk(command)
             if sent != 0 {
                 guard Keys.canSend(sent) else { return false }
-                if let ticket = input.placeholderTicket { mark(field, ticket) }
+                if let ticket = ticket { mark(field, ticket) }
             }
             return run(command, field)
         case .engine(let vk, let time):
-            let ticket = input.placeholderTicket
             let seq = send(key, vk, time)
             settle(true)
             var answer = self.answer(to: seq)
@@ -487,13 +488,13 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         noticed = false
         Engine.shared.start()
         KeyTap.shared.start(ask: true)
-        KeyTap.shared.listen(self, active: true, kana: !roman, quiet: input.quiet)
+        KeyTap.shared.listen(self, input, active: true, kana: !roman)
         super.activateServer(sender)
     }
 
     override func deactivateServer(_ sender: Any!) {
         if Log.debug { Log.write("deactivate sid \(sid)") }
-        KeyTap.shared.listen(self, active: false, kana: false, quiet: false)
+        KeyTap.shared.listen(self, input, active: false, kana: false)
         commitComposition(sender)
         super.deactivateServer(sender)
     }
@@ -504,7 +505,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
             let nowRoman = mode == "com.apple.inputmethod.Roman"
             if nowRoman && !roman { commitComposition(sender) }
             roman = nowRoman
-            KeyTap.shared.listen(self, active: true, kana: !roman, quiet: input.quiet)
+            KeyTap.shared.listen(self, input, active: true, kana: !roman)
         }
         super.setValue(value, forTag: tag, client: sender)
     }

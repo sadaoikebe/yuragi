@@ -36,6 +36,75 @@ func press(_ order: inout KeyOrder, _ code: UInt16, vk: UInt32, t: UInt64, to fi
 }
 
 func tests() {
+    // A opens the editor. While IMK is dispatching it, B and a thumb are
+    // pressed and released. The thumb belongs after B even if A never arrives.
+    enum FirstKey { case delivered, skipped, expired }
+    for first in [FirstKey.delivered, .skipped, .expired] {
+        var order = KeyOrder()
+        let editor = Field()
+        deliver(order.seen(A, t: 100, down: true))
+        order.leaveField(thumbOwner: nil) { _, _ in true }
+        deliver(order.seen(B, t: 120, down: true))
+        deliver(order.seen(eisu, t: 130, down: true, taken: .init(receiver: editor, vk: vkLeft)))
+        deliver(order.seen(eisu, t: 140, down: false))
+        deliver(order.seen(B, t: 150, down: false))
+        let now: UInt64 = first == .expired ? 100 + KeyOrder.transitMs : 160
+        if first == .expired { deliver(order.sweep(now: now).keys) }
+        if first != .skipped {
+            let a = order.arrive(A, receiver: editor, time: now, now: now)
+            deliver(a.keys)
+            check(a.t, first == .expired ? nil : 100, "late A must not start a chord")
+            if a.t != nil { deliver(order.settle(A, vk: vkA, sentTo: editor)) }
+        }
+        let b = order.arrive(B, receiver: editor, time: now, now: now)
+        deliver(b.keys)
+        check(b.t, 120, "B must survive the switch")
+        check(editor.ups, [], "thumb cannot overtake B")
+        deliver(order.settle(B, vk: vkB, sentTo: editor))
+        check(editor.ups, ["down 102/29@130", "102/29@140", "11/66@150"], "intact chord after B")
+    }
+
+    for thumbFirst in [true, false] {
+        var order = KeyOrder()
+        let sheet = Field(), editor = Field()
+        let thumb = KeyOrder.Held(receiver: sheet, vk: vkLeft)
+        if thumbFirst { deliver(order.seen(eisu, t: 90, down: true, taken: thumb)) }
+        deliver(order.seen(A, t: 100, down: true, keyboard: 42))
+        order.leaveField(thumbOwner: thumbFirst ? sheet : nil) { _, _ in true }
+        if !thumbFirst {
+            _ = order.betweenClients(eisu, t: 105, down: true, keyboard: 42, thumb: thumb, space: 49)
+        }
+        _ = order.betweenClients(A, t: 110, down: false, keyboard: 42, thumb: nil, space: 49)
+        deliver(order.seen(eisu, t: 120, down: false))
+        let key = order.arrive(A, receiver: editor, time: 125, now: 130)
+        deliver(key.keys)
+        check(key.t, 100, "letter timestamp")
+        check(key.keyboard, 42, "original keyboard")
+        check(editor.ups, thumbFirst ? ["down 102/29@90"] : [], "only preceding thumb before letter")
+        deliver(order.settle(A, vk: vkA, sentTo: editor))
+        check(editor.ups, [thumbFirst ? "down 102/29@90" : "down 102/29@105", "0/65@110", "102/29@120"],
+              "one chord in editor")
+        check(sheet.ups, thumbFirst ? ["down 102/29@90"] : [], "nothing sent to old field after reset")
+    }
+    do {
+        var order = KeyOrder()
+        let editor = Field()
+        deliver(order.seen(49, t: 100, down: true))
+        order.leaveField(thumbOwner: nil) { _, _ in true }
+        _ = order.betweenClients(A, t: 107, down: true, keyboard: 91, thumb: nil, space: 49)
+        let space = order.arrive(49, receiver: editor, time: 112, now: 113)
+        check(space.t, 100, "Space opens the editor")
+        deliver(order.settle(49, vk: 32, sentTo: editor))
+        check(order.arrive(A).t, 107, "Space and letter overlap during switch")
+    }
+    do {
+        var order = KeyOrder()
+        let editor = Field()
+        deliver(order.seen(A, t: 100, down: true))
+        order.leaveField(thumbOwner: nil) { _, _ in true }
+        deliver(order.seen(A, t: 120, down: true))
+        check(order.arrive(A, receiver: editor, time: 130, now: 130).t, 120, "new down wins")
+    }
     do {  // the down's real time; its up goes to the field it was sent to
         var order = KeyOrder()
         let field = Field()

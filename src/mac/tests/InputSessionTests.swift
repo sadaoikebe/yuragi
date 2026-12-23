@@ -9,6 +9,7 @@ enum InputSessionTests {
         let table = read().keymap!
         let space = read(), unboundUp = read(), boundDown = read(), boundUp = read()
         let thumb = read(), letter = read(), released = read(), kana = read()
+        let sDown = read(), sUp = read()
         let finder = InputClient.running("com.apple.finder")
         var published: [Bool] = []
         let session = InputSession(finder) { published.append($0) }
@@ -57,14 +58,14 @@ enum InputSessionTests {
 
         // Observe requests to display or clear a mark, without requiring a particular
         // point at which the session decides whether a placeholder is needed.
-        func down(_ input: InputSession, _ message: YRMessage) -> Bool {
-            let ticket = input.placeholderTicket
+        func down(_ input: InputSession, _ message: YRMessage, vk: UInt32 = 32) -> Bool {
+            let ticket = input.placeholderTicket(for: .engine(vk, 1), flags: [])
             if input.apply(message, answeringDown: true) { return true }
             return ticket.map(input.beginPlaceholder) ?? false
         }
         for (id, needsMark) in [
             ("com.apple.finder", false), ("com.apple.TextEdit", false),
-            ("com.google.Chrome", true), ("com.microsoft.edgemac", true), ("com.microsoft.VSCode", true)
+            ("com.microsoft.Excel", true), ("com.google.Chrome", true), ("com.microsoft.edgemac", true), ("com.microsoft.VSCode", true)
         ] {
             let input = InputSession(.running(id)) { _ in }
             if id != "com.apple.finder" {
@@ -75,21 +76,45 @@ enum InputSessionTests {
             precondition(input.takeMarkedText() == .none, "unbound Space left text in \(id)")
         }
 
+        for id in ["com.microsoft.Excel", "com.google.Chrome"] {
+            let input = InputSession(.running(id)) { _ in }
+            let stale = input.placeholderTicket(for: .engine(0x53, 1), flags: [])
+            input.reset()
+            // A new chord is being judged when an old reply arrives. The old
+            // mark must not overwrite it, even when the field is empty again.
+            let current = input.placeholderTicket(for: .engine(0x53, 2), flags: [])
+            _ = input.apply(sDown, answeringDown: true)
+            precondition(!(stale.map(input.beginPlaceholder) ?? false), "late mark in \(id)")
+            precondition(current.map(input.beginPlaceholder) == true, "literal s would leak in \(id)")
+            precondition(input.apply(sUp, answeringDown: false))
+            precondition(input.takeMarkedText() == .text(sUp.composition) && !sUp.composition.isEmpty,
+                         "replace the mark with kana in \(id)")
+        }
+
+        let excel = InputSession(.running("com.microsoft.Excel")) { _ in }
+        precondition(!down(excel, thumb, vk: 0x1D), "a JIS thumb alone must not open the cell")
+        excel.reset()
+        for route in [KeyRoute.command("send_right"), .engine(0x53, 1)] {
+            let ticket = excel.placeholderTicket(for: route, flags: .command)
+            _ = excel.apply(sDown, answeringDown: true)
+            precondition(!(ticket.map(excel.beginPlaceholder) ?? false), "shortcut started editing")
+            excel.reset()
+        }
+
         let browser = InputSession(.chromium) { _ in }
-        let stale = browser.placeholderTicket
-        browser.reset()
-        precondition(!(stale.map(browser.beginPlaceholder) ?? false), "late mark after focus change")
         precondition(down(browser, boundDown))
         precondition(!browser.apply(boundUp, answeringDown: false) && !boundUp.commit.isEmpty)
         precondition(browser.takeMarkedText() == .none, "committed text must not be inserted twice")
 
-        precondition(down(browser, thumb))
-        let redraw = browser.apply(letter, answeringDown: true)
-        precondition(!redraw || !letter.composition.isEmpty, "do not clear the mark during a chord")
-        _ = browser.apply(released, answeringDown: false)
-        _ = browser.apply(kana, answeringDown: false)
-        precondition(browser.takeMarkedText() == .text(kana.composition), "chord must replace the mark")
-        browser.reset()
+        for input in [browser, excel] {
+            precondition(down(input, thumb))
+            let redraw = input.apply(letter, answeringDown: true)
+            precondition(!redraw || !letter.composition.isEmpty, "do not clear the mark during a chord")
+            _ = input.apply(released, answeringDown: false)
+            _ = input.apply(kana, answeringDown: false)
+            precondition(input.takeMarkedText() == .text(kana.composition), "chord must replace the mark")
+            input.reset()
+        }
 
         // Ctrl+D mapped to send_right must wait behind earlier keys.
         func controlD() -> KeyRoute {

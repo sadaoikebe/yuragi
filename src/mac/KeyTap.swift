@@ -41,22 +41,36 @@ final class KeyTap {
     private var replaced: [UInt16: UInt32] = [:]  // the keys sent in place of the pressed ones, until their up
     private var settingsInFront = false  // the settings window is the frontmost application
 
-    /// Keys are tracked only while an input field has this input method in its kana mode. The
-    /// field that was activated last owns it: when the focus moves, the new field may be activated
+    private var excelPID: pid_t?
+
+    private func opensEditor(_ code: UInt16, _ keyboard: Int) -> Bool {
+        guard let vk = Keys.vk(code, on: Keys.keyboard(keyboard)) else { return false }
+        return InputClient.opensEditor(vk)
+    }
+
+    /// The field that was activated last owns it: when the focus moves, the new field may be activated
     /// before the old one is deactivated, and the old one's "off" must not undo the new one's "on".
-    func listen(_ field: KeyReceiver, active: Bool, kana: Bool, quiet: Bool) {
+    func listen(_ field: KeyReceiver, _ input: InputSession, active: Bool, kana: Bool) {
         state.lock()
         defer { state.unlock() }
         if active {
-            self.quiet = quiet
+            if !kana { order.clear() }
+            else if input.client != .excel || (owner != nil && owner !== field) { order.discardCarried() }
+            quiet = input.quiet
+            tracked = kana
             owner = field
-        } else if owner == nil || owner === field {
-            owner = nil
-        } else {
             return
         }
-        tracked = active && kana
-        if !tracked { order.clear() }
+        guard owner == nil || owner === field else { return }
+        // Excel opens an editor between the tap and handle() for the first key.
+        if tracked, input.client == .excel, excelPID != nil, input.quiet || input.judgingFirstKey,
+           !IsSecureEventInputEnabled() {
+            order.leaveField(thumbOwner: input.judgingFirstKey ? field : nil, canStart: opensEditor)
+        } else {
+            order.clear()
+        }
+        tracked = false
+        owner = nil
     }
 
     /// The active field has no input and awaits no reply, or not (InputSession.perform).
@@ -88,6 +102,9 @@ final class KeyTap {
 
     private func front(_ application: NSRunningApplication?) {
         state.lock()
+        let pid = application?.bundleIdentifier == InputClient.excelID ? application?.processIdentifier : nil
+        if pid != excelPID { order.discardCarried() }
+        excelPID = pid
         settingsInFront = application?.bundleIdentifier == Keys.settingsID
         state.unlock()
     }
@@ -235,20 +252,28 @@ final class KeyTap {
                 return false
             }
         }
-        guard tracked || made else {
+        guard tracked || made || order.awaitingClient else {
             state.unlock()
             return true
         }
-        // A thumb key of a JIS keyboard with no modifier is taken: the OS would change the input
-        // source for it.
+        let plain = event.flags.isDisjoint(with: [.maskShift, .maskControl, .maskAlternate, .maskCommand])
+        // A plain JIS thumb would change the OS input source if passed through.
         var take: KeyOrder.Held?
-        if down, !made, let vk = Keys.thumbs[code], let owner = owner, Keys.keyboard(keyboard) == "jis106",
-           event.flags.isDisjoint(with: [.maskShift, .maskControl, .maskAlternate, .maskCommand]) {
+        if down, !made, plain, let vk = Keys.thumbs[code], Keys.keyboard(keyboard) == "jis106" {
             take = KeyOrder.Held(receiver: owner, vk: vk)
-            taken.insert(code)
         }
+        if tracked || made {
+            outgoing.append(contentsOf: order.seen(code, t: t, down: down, keyboard: keyboard, taken: take, made: made))
+        } else {
+            guard !IsSecureEventInputEnabled(), !down || (plain && (take != nil || opensEditor(code, keyboard))),
+                  order.betweenClients(code, t: t, down: down, keyboard: keyboard, thumb: take, space: Keys.space)
+            else {
+                state.unlock()
+                return true
+            }
+        }
+        if take != nil { taken.insert(code) }
         let kept = take != nil || (!down && taken.remove(code) != nil)
-        outgoing.append(contentsOf: order.seen(code, t: t, down: down, keyboard: keyboard, taken: take, made: made))
         state.unlock()
         if Log.debug { Log.write("tap \(down ? "down" : "up") \(code) t \(t) keyboard \(keyboard)\(kept ? " taken" : "")\(made ? " made" : "")") }
         sendSoon(down)
@@ -324,9 +349,10 @@ final class KeyTap {
     /// handle() has a key down. The keys that happened before it go to the engine first; the
     /// result is the time the key really went down, its keyboard type and whether it was made here,
     /// or nil when the tap has not seen it (one the OS kept from the tap: secure input).
-    func arrive(_ code: UInt16) -> (t: UInt64, keyboard: Int, made: Bool)? {
+    func arrive(_ code: UInt16, time: UInt64, receiver: KeyReceiver) -> (t: UInt64, keyboard: Int, made: Bool)? {
         state.lock()
-        let found = order.arrive(code)
+        let resume = order.awaitingClient && owner === receiver && !IsSecureEventInputEnabled()
+        let found = order.arrive(code, receiver: resume ? receiver : nil, time: time, now: nowMs())
         let keys = pending(found.keys)
         state.unlock()
         send(keys)

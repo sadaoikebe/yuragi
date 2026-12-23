@@ -30,3 +30,8 @@ emit("down", VK_SPACE, step=250)
 emit("down", ord("W"))
 emit("up", ord("W"))
 emit("up", VK_SPACE)
+
+# First letter before and after the chord is decided.
+keys = Keys(kana_session())
+emit("down", ord("S"))
+emit("up", ord("S"))
