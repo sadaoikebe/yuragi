@@ -372,6 +372,7 @@ static bool ServedByBroker(HANDLE pipe) {
 // to appear (Open). Each line read is queued and the TIP's window is told;
 // writes come from the UI thread.
 class BrokerLink {
+    friend struct TipFocusTest;
 public:
     struct Item {
         enum Kind { Line, Connected, Lost, Unreachable, NotAllowed, Connecting } kind;
@@ -762,6 +763,35 @@ static tip_logic::Scope SelectionScope(ITfContext* ctx, TfEditCookie ec) {
 
 // -- composition and its edits ------------------------------------------------------
 
+static bool SameObject(IUnknown* a, IUnknown* b) {
+    if (!a || !b) return false;
+    if (a == b) return true;
+    IUnknown *x = nullptr, *y = nullptr;
+    bool same = SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&x))) &&
+                SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(&y))) && x && x == y;
+    if (x) x->Release();
+    if (y) y->Release();
+    return same;
+}
+
+struct ReleaseContext {
+    void operator()(ITfContext* ctx) const { ctx->Release(); }
+};
+using ContextPtr = std::unique_ptr<ITfContext, ReleaseContext>;
+
+// The host may move the range twice before the next message. Even cleanup
+// needs the edit cookie of its current owner, which need not have focus.
+static ContextPtr CompositionOwner(ITfComposition* composition) {
+    if (!composition) return {};
+    ITfRange* range = nullptr;
+    ITfContext* owner = nullptr;
+    composition->AddRef();
+    if (SUCCEEDED(composition->GetRange(&range)) && range) range->GetContext(&owner);
+    if (range) range->Release();
+    composition->Release();
+    return ContextPtr(owner);
+}
+
 struct CompositionState {
     // What the last preedit write left on screen (Write): a reply that shows the same is
     // not written again (the engine answers up and timeout with the same text).
@@ -783,6 +813,7 @@ struct CompositionState {
     bool track_commit;
     bool disconnected = false;
     bool active = true, ending = false, position_pending = false, show_candidates = false;
+    bool suspended = false, writing = false;
     std::optional<Shown> shown;  // while composition is set
     std::vector<Message> pending;
     CompositionState(ITfContext* c, bool track)
@@ -797,6 +828,18 @@ struct CompositionState {
         commit_end = nullptr;
         commit_seq = 0;
         disconnected = true;
+    }
+    // Outstanding requests retain their original context and must never
+    // receive the new editor's range or edit cookie.
+    std::shared_ptr<CompositionState> Transfer(ITfContext* dest, bool track) {
+        auto next = std::make_shared<CompositionState>(dest, track);
+        active = false;
+        std::swap(next->composition, composition);
+        next->pending.swap(pending);
+        next->applied_seq = applied_seq;
+        next->show_candidates = show_candidates;
+        next->disconnected = true;
+        return next;
     }
 };
 
@@ -862,6 +905,7 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie ec) override {
+        if (state_->suspended && kind_ != Finalize) return S_OK;
         if (kind_ == Position) {
             state_->position_pending = false;
             if (!state_->active || !state_->composition || !state_->show_candidates ||
@@ -897,13 +941,30 @@ public:
             retired_->end());
         std::vector<Message> pending;
         pending.swap(state_->pending);
-        for (const auto& r : pending) {
+        for (auto it = pending.begin(); it != pending.end(); ++it) {
             if (!state_->active) break;
+            if (state_->suspended) {
+                state_->pending.insert(state_->pending.begin(), it, pending.end());
+                break;
+            }
+            const auto& r = *it;
             // A converted phrase can commit and start the next composition in
             // the same reply. Apply both in order under the same edit cookie.
             HRESULT hr = S_OK;
+            state_->writing = true;
             if (!r.commit.empty()) hr = Write(ec, Utf8ToWide(r.commit), true, r);
-            if (SUCCEEDED(hr)) hr = Write(ec, Utf8ToWide(r.composition), false, r);
+            if (SUCCEEDED(hr) && state_->active) {
+                if (state_->suspended) defer_preedit_ = true;
+                else hr = Write(ec, Utf8ToWide(r.composition), false, r);
+            }
+            state_->writing = false;
+            if (defer_preedit_) {
+                // A commit in this reply already ran. Retry only the preedit
+                // with an edit cookie from the confirmed destination.
+                it->commit.clear();
+                state_->pending.insert(state_->pending.begin(), it, pending.end());
+                break;
+            }
             // A failure leaves the rest of the batch unwritten. It counts as applied, as
             // when the application refuses the session, so the keys waiting on those
             // replies still go out (KEYBIND §7.6: no silent way out).
@@ -982,8 +1043,9 @@ private:
                     hr = cc->StartComposition(ec, range, sink_, &state_->composition);
                     cc->Release();
                     if (SUCCEEDED(hr)) {
-                        hr = state_->composition ?
-                            range->SetText(ec, 0, text.data(), (LONG)text.size()) : E_FAIL;
+                        if (!state_->composition) hr = E_FAIL;
+                        else if (state_->suspended) defer_preedit_ = true;
+                        else hr = range->SetText(ec, 0, text.data(), (LONG)text.size());
                     }
                 }
             }
@@ -991,6 +1053,12 @@ private:
         if (FAILED(hr) || !range) {
             if (range) range->Release();
             return commit && SUCCEEDED(hr) ? E_FAIL : hr;
+        }
+        // SetText can also reenter the focus sink. Do not move the selection
+        // in the old field after the host has handed off the range.
+        if (!commit && !text.empty() && (state_->suspended || !state_->active)) {
+            range->Release();
+            return hr;
         }
         ITfProperty* prop = nullptr;
         if (!unchanged && SUCCEEDED(ctx->GetProperty(GUID_PROP_ATTRIBUTE, &prop))) {
@@ -1071,6 +1139,7 @@ private:
 
     LONG refs_ = 1;
     Kind kind_;
+    bool defer_preedit_ = false;
     std::shared_ptr<CompositionState> state_;
     ITfCompositionSink* sink_;
     TfGuidAtom atoms_[kAttributeCount];
@@ -1261,6 +1330,7 @@ public:
         return ActivateEx(ptim, tid, 0);
     }
     HRESULT STDMETHODCALLTYPE ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD) override {
+        foreground_ = true;
         tm_ = ptim;
         tm_->AddRef();
         client_ = tid;
@@ -1352,9 +1422,9 @@ public:
     }
 
     // -- focus ------------------------------------------------------------------------
-    HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override {
+    HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr* next, ITfDocumentMgr*) override {
         Budget budget(this);
-        FocusMoved();
+        FocusNotice(next ? L"document" : L"none");
         return S_OK;
     }
     // The application or Windows opened or closed the keyboard (DESIGN「オンとオフ」). A switch
@@ -1368,30 +1438,35 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext*) override {
+    HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext* ctx) override {
         Budget budget(this);
-        FocusMoved();
+        if (ctx == scope_ctx_ || FocusChanged()) FocusNotice(L"push");
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnPopContext(ITfContext*) override {
+    HRESULT STDMETHODCALLTYPE OnPopContext(ITfContext* ctx) override {
         Budget budget(this);
-        FocusMoved();
+        if (ctx == scope_ctx_ || FocusChanged()) FocusNotice(L"pop");
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL) override {
+    HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
         Budget budget(this);
-        FocusMoved();
+        foreground_ = foreground != FALSE;
+        FocusNotice(foreground ? L"foreground" : L"background");
         return S_OK;
     }
 
     // The application ended the composition (focus moved, etc.): its text is the app's now.
     HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie, ITfComposition* c) override {
-        if (state_ && !state_->ending && state_->composition == c) {
+        if (state_ && !state_->ending && SameObject(state_->composition, c)) {
             Budget budget(this);
+            Log(L"composition terminated by host");
             state_->composition->Release();
             state_->composition = nullptr;
-            FinishLocal();
-            SendRequest("reset");
+            if (focus_timer_) FocusMoved();
+            else {
+                FinishLocal();
+                SendRequest("reset");
+            }
         }
         return S_OK;
     }
@@ -1460,6 +1535,11 @@ public:
         auto tested = SameTest(key) ? tested_ : std::nullopt;
         tested_.reset();
         if (tested) key = tested->key; // the modifier snapshot of this event
+        if (AwaitFocus(FocusEvent::Key)) {
+            *e = (tested ? tested->decision : Decide(key)).Eats();
+            if (*e) Buffer(key);
+            return S_OK;
+        }
         const bool moved = FocusChanged();
         if (moved) FocusMoved();
         Decision decision = tested ? tested->decision : Decide(key);
@@ -1522,7 +1602,7 @@ public:
             const unsigned mods = key.code >> 8;
             event.chord = {key.code & 0xFF, {bool(mods & 1), bool(mods & 2), bool(mods & 4), false}};
             if (IsReplay(event)) return S_OK;
-            if (FocusChanged()) FocusMoved();
+            if (!AwaitFocus(FocusEvent::Key) && FocusChanged()) FocusMoved();
             auto decision = Decide(event);
             if (decision.action == Action::Buffer) {
                 Buffer(event);
@@ -1665,7 +1745,7 @@ public:
     void ScopeChecked(ITfContext* ctx, uint64_t generation, tip_logic::Scope scope) {
         if (ctx != scope_ctx_ || generation != focus_generation_) return;
         scope_ = scope;
-        if (carry_.Active()) PostMessageW(hwnd_, kKeysMessage, 0, 0);
+        if (carry_.Active() || focus_timer_) PostMessageW(hwnd_, kKeysMessage, 0, 0);
     }
     void PlaceNotice(TfEditCookie ec, ITfContext* ctx, ITfRange* caret) {
         if (notice_ != Notice::None) PlacePopup(ec, ctx, caret, notice_popup_);
@@ -1674,6 +1754,7 @@ public:
 
 private:
     friend class ReadSession;
+    friend struct TipFocusTest;
     using Scope = tip_logic::Scope;
     static const UINT kLinkMessage = WM_APP + 1;
     static const UINT kMenuMessage = WM_APP + 3;
@@ -1721,8 +1802,14 @@ private:
     }
 
     void OnTimer(UINT_PTR id) {
-        if (id != 0 && id == reply_timer_) {
+        if (id && id == focus_timer_) {
+            AwaitFocus(FocusEvent::Timer);
+        } else if (id != 0 && id == reply_timer_) {
             reply_timer_ = 0;
+            if (AwaitFocus()) {
+                timeout_due_ = timer_pending_;
+                return;
+            }
             if (FocusChanged()) {
                 FocusMoved();
                 return;
@@ -1827,7 +1914,8 @@ private:
         bool found = false;
         BrokerLink::Item item;
         Mode before = CurrentMode();
-        while (link_.Pop(item)) {
+        // Keep replies in their original order until the destination is known.
+        while (!AwaitFocus() && link_.Pop(item)) {
             switch (item.kind) {
                 case BrokerLink::Item::Connected:
                     link_state_ = Link::Connected;
@@ -1996,7 +2084,7 @@ private:
         sent_key_ = SentKey{seq, key, held};
         if (key.down && held) down_sent_[key.raw] = key.chord;
         if (sync) {
-            while (in_flight_.Waiting(seq) && !Drain(true, seq)) {
+            while (in_flight_.Waiting(seq) && !Drain(true, seq) && !focus_timer_) {
                 const DWORD left = Remaining();
                 if (!left || !in_flight_.Waiting(seq)) break;
                 WaitForSingleObject(link_.Arrived(), left);
@@ -2086,7 +2174,7 @@ private:
             if (state_) state_->BreakContinuity();
             return;
         }
-        if (ctx != scope_ctx_ || (state_ && state_->ctx != ctx)) {
+        if (!SameObject(ctx, scope_ctx_) || (state_ && !SameObject(state_->ctx, ctx))) {
             ctx->Release();
             FocusMoved();
             return;
@@ -2138,6 +2226,7 @@ private:
 
     // DESIGN「見えている文字の確定」: the conversion ends with its text on screen; local state starts over.
     void FinishLocal(bool invalidate_replies = true) {
+        CancelFocusCheck();
         // The FIFO and any Windows replay belong to the input, which can
         // continue even when the engine's session is reset.
         if (invalidate_replies) {
@@ -2158,6 +2247,11 @@ private:
         }
         UnadviseLayout();
         if (old) {
+            auto owner = CompositionOwner(old->composition);
+            if (owner && !SameObject(owner.get(), old->ctx)) {
+                old = old->Transfer(owner.get(), false);
+                old->active = false;
+            }
             retired_.push_back(old);
             if (old->composition && client_ != TF_CLIENTID_NULL) RequestEdit(EditSession::Finalize, old, true);
         }
@@ -2169,6 +2263,100 @@ private:
         for (auto& sent : down_sent_) sent.reset();
         HideCands();
         if (!buffered_.empty()) PostMessageW(hwnd_, kKeysMessage, 0, 0);
+    }
+
+    bool HasInput() const {
+        return (state_ && (state_->composition || state_->writing)) || !fsm_idle_ || sent_key_;
+    }
+
+    // A cell editor can be created during StartComposition/SetText. Wait until
+    // the host finishes its focus notifications before inspecting the range.
+    void FocusNotice(const wchar_t* reason) {
+        Log(L"focus %ls composition=%d writing=%d judging=%d", reason,
+            state_ && state_->composition, state_ && state_->writing, !fsm_idle_);
+        if (focus_timer_) return;
+        if (!hwnd_ || direct_ || replay_ || retry_replay_ || carry_.Active() || !HasInput()) {
+            FocusMoved();
+            return;
+        }
+        if (state_) state_->suspended = true;
+        focus_phase_ = FocusPhase::Moving;
+        focus_deadline_ = NowMs() + tip_logic::KEY_BUDGET_MS;
+        focus_timer_ = ++next_reply_timer_;
+        if (!SetTimer(hwnd_, focus_timer_, 0, nullptr)) FocusMoved();
+    }
+
+    void CancelFocusCheck() {
+        if (!focus_timer_) return;
+        KillTimer(hwnd_, focus_timer_);
+        focus_timer_ = 0;
+        PostMessageW(hwnd_, kLinkMessage, 0, 0);
+    }
+
+    enum class FocusEvent { Work, Key, Timer };
+    enum class FocusPhase { Moving, Checking, AwaitingScope };
+
+    // A key can arrive during the NULL gap. Only the focus timer can decide
+    // that no document came back. Until then leave replies and keys queued.
+    bool AwaitFocus(FocusEvent event = FocusEvent::Work) {
+        if (!focus_timer_ && HasInput() && FocusChanged()) FocusNotice(L"observed");
+        const auto id = focus_timer_;
+        if (!id) return false;
+        if (event == FocusEvent::Work && focus_phase_ == FocusPhase::Moving) return true;
+        auto old = state_;
+        if (focus_phase_ == FocusPhase::Checking || (old && old->writing)) {
+            if (event == FocusEvent::Timer) ArmTimer(id, NowMs());
+            return true;
+        }
+        const auto phase = focus_phase_;
+        focus_phase_ = FocusPhase::Checking;
+        ContextPtr top(FocusContext());
+        if (!top && event != FocusEvent::Timer && NowMs() < focus_deadline_) {
+            focus_phase_ = phase;
+            return true;
+        }
+
+        // GetTop is taken from the focused document. Before a range exists
+        // the original context is the only place we can continue a chord.
+        const bool same = SameObject(top.get(), scope_ctx_);
+        const bool live = old && old->composition;
+        const bool owns = live ? SameObject(top.get(), CompositionOwner(old->composition).get()) : same;
+        if (id != focus_timer_) return focus_timer_ != 0;
+        if (!foreground_ || !owns) {
+            FocusMoved();
+            return false;
+        }
+        if (phase == FocusPhase::Moving || !same) {
+            CheckScope();
+            if (id != focus_timer_) return focus_timer_ != 0;
+            if (!SameObject(top.get(), scope_ctx_)) {
+                FocusMoved();
+                return false;
+            }
+            if (!same) {
+                state_ = old->Transfer(scope_ctx_, edit_cookie_ != TF_INVALID_COOKIE);
+                state_->suspended = true;
+                AdviseLayout(scope_ctx_);
+            }
+        }
+        if (scope_ == Scope::Unknown && NowMs() < focus_deadline_) {
+            focus_phase_ = FocusPhase::AwaitingScope;
+            if (event == FocusEvent::Timer) ArmTimer(id, focus_deadline_);
+            return true;
+        }
+        if (scope_ != Scope::Allowed || FocusChanged() || !Eligible()) {
+            FocusMoved();
+            return false;
+        }
+        Log(L"focus resumed transferred=%d composition=%d", !same, live);
+        CancelFocusCheck();
+        if (state_) {
+            state_->suspended = false;
+            if (!state_->pending.empty()) RequestEdit(EditSession::Apply, state_, false);
+            else if (state_->show_candidates) RequestCandidatePosition();
+        }
+        PostMessageW(hwnd_, kKeysMessage, 0, 0);
+        return focus_timer_ != 0;
     }
 
     // A new field: what was being converted is kept as typed, the engine
@@ -2197,7 +2385,7 @@ private:
     }
     bool FocusChanged() {
         ITfContext* ctx = FocusContext();
-        bool changed = ctx != scope_ctx_;
+        bool changed = ctx != scope_ctx_ && !SameObject(ctx, scope_ctx_);
         if (ctx) ctx->Release();
         return changed;
     }
@@ -2281,7 +2469,7 @@ private:
                key.message_time == event->message_time;
     }
     bool KeysWaiting() const {
-        return sent_key_ || pending_mode_seq_ || mode_edit_seq_ || replay_ || retry_replay_ ||
+        return focus_timer_ || sent_key_ || pending_mode_seq_ || mode_edit_seq_ || replay_ || retry_replay_ ||
                menu_generation_;
     }
     tip_logic::GlobalCommand GlobalFor(unsigned code, bool closed = false) const {
@@ -2300,6 +2488,7 @@ private:
         const bool closed = KeyboardClosed(tm_);
         const bool can_hold = HoldDuringCarry(key.chord, key.raw, (uint32_t)key.flags,
                                               keymap_.global.count(key.chord.Code()) != 0);
+        if (focus_timer_) return {can_hold ? Action::Buffer : Action::Pass};
         // The keys held go first, also once the keyboard is closed (KEYBIND §7.6).
         if (buffer && carry_.Active()) return {can_hold ? Action::Buffer : Action::Pass};
         if (buffer && (!buffered_.empty() || retry_replay_) && can_hold) return {Action::Buffer};
@@ -2356,8 +2545,10 @@ private:
         auto stroke = std::find_if(buffered_.rbegin(), buffered_.rend(),
                                   [&](const Stroke& queued) { return queued.raw == key.raw; });
         // In the same queue as the downs, so that no event overtakes another (KEYBIND §7.6).
-        if ((stroke != buffered_.rend() && stroke->down) ||
-            (down_sent_[key.raw] && Eligible() && ScopeAllowsInput() && !FocusChanged()))
+        if (stroke != buffered_.rend() && stroke->down) return Buffer(key);
+        if (!down_sent_[key.raw]) return;
+        // PumpKeys validates the destination before sending a queued release.
+        if (focus_timer_ || (FocusChanged() ? HasInput() : Eligible() && ScopeAllowsInput()))
             Buffer(key);
     }
     void KeyResult(long long seq, bool eat, std::optional<tip_logic::GlobalCommand> global,
@@ -2373,6 +2564,7 @@ private:
     }
     void PumpKeys() {
         if (!tm_ || menu_generation_) return;
+        if (AwaitFocus()) return;
         if (FocusChanged() || (carry_.Active() && !carry_.SameRoot(RootOwner()))) {
             FocusMoved();
             return;
@@ -2766,6 +2958,10 @@ private:
     tip_logic::InFlight in_flight_;
     long long stale_upto_ = 0;  // last sequence issued before local composition was retired
     UINT_PTR reply_timer_ = 0, next_reply_timer_ = kTimerCarry;
+    UINT_PTR focus_timer_ = 0;
+    ULONGLONG focus_deadline_ = 0;
+    bool foreground_ = true;
+    FocusPhase focus_phase_ = FocusPhase::Moving;
     tip_logic::ConnectGate connect_gate_;
     HWND hwnd_ = nullptr;
     TipPopup candidate_, notice_popup_{true};

@@ -89,19 +89,23 @@ if(TIP_BUILD_TESTS)
   set_tests_properties(tip_keymap_roundtrip PROPERTIES WORKING_DIRECTORY "${YURAGI_ROOT}")
 
   if(WIN32)
-    # The connection to the broker: yuragi_tip.cpp itself, compiled into the test.
-    add_executable(tip_link_test tests/tip_link_test.cpp)
-    add_dependencies(tip_link_test tip_key_table)
-    target_include_directories(tip_link_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-    target_compile_features(tip_link_test PRIVATE cxx_std_17)
-    target_compile_definitions(tip_link_test PRIVATE
-      UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00
-      YURAGI_TAG="${YURAGI_TAG}")
-    if(MSVC)
-      target_compile_options(tip_link_test PRIVATE /utf-8)
-    endif()
-    target_link_libraries(tip_link_test PRIVATE ole32 oleaut32 uuid advapi32 user32 gdi32 userenv dwmapi)
-    add_test(NAME tip_link COMMAND tip_link_test)
+    # Compile the TIP into each test, without registering or activating it.
+    foreach(test IN ITEMS tip_link tip_focus)
+      add_executable(${test}_test tests/${test}_test.cpp)
+      add_dependencies(${test}_test tip_key_table)
+      target_include_directories(${test}_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+      target_compile_features(${test}_test PRIVATE cxx_std_17)
+      target_compile_definitions(${test}_test PRIVATE
+        UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00
+        YURAGI_TAG="${YURAGI_TAG}")
+      if(MSVC)
+        target_compile_options(${test}_test PRIVATE /utf-8 /UNDEBUG)
+      else()
+        target_compile_options(${test}_test PRIVATE -UNDEBUG)
+      endif()
+      target_link_libraries(${test}_test PRIVATE ole32 oleaut32 uuid advapi32 user32 gdi32 userenv dwmapi)
+      add_test(NAME ${test} COMMAND ${test}_test)
+    endforeach()
   endif()
 
 endif()
