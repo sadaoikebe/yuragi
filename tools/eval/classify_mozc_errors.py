@@ -18,7 +18,7 @@ import csv
 from dataclasses import asdict
 import difflib
 import hashlib
-from itertools import groupby
+from itertools import groupby, islice
 import json
 import multiprocessing as mp
 from pathlib import Path
@@ -42,7 +42,7 @@ from yuragi.lattice.mozc_dict import (BOS_ID, CACHE_DIR, DICT_DIR, MAX_WORD_MORA
                                        UNK_COST, Entry, MozcLex, pos_ids)
 from yuragi.lattice.table import DATA, load_table
 from yuragi.lattice.token_viterbi import (BOUNDARY_RID, Word, decode_tokens, end_cost,
-                                           nbest_tokens, word_cost)
+                                           paths, word_cost)
 from .run_mozc_eval import criterion_passes, parse_criterion, typed_tokens, typing_table
 
 
@@ -174,8 +174,7 @@ def constrained_path(reading: str, surface: str, lex: MozcLex,
             if any(is_literal_face(c) for c in part):
                 break  # Dictionary arcs cannot cross a literal boundary.
             for e in lex.by_reading.get(part, ()):
-                if policy != "nbest" or e.cost < UNK_COST:
-                    arcs.append(Word(i, end, e))
+                arcs.append(Word(i, end, e))
         if policy == "backoff" and not is_literal_face(ch) and not lex.by_reading.get(ch):
             unknown = pos_ids().unknown
             arcs.append(Word(i, i + 1, Entry(ch, ch, unknown, unknown, UNK_COST), unknown=True))
@@ -324,9 +323,9 @@ def diagnose_condition(row: dict, mode: str, reverse: dict, lex: MozcLex,
         result.update(command_pass=criterion_passes(criterion, row["argument"], best.surface, [best.surface]),
                       command_status="evaluated")
     emit(mode, result)
-    exact, stats = nbest_tokens(tokens, lex, k=30)
-    result["nbest"] = {"policy": "exact_distinct_surfaces_unknown_and_cost_ge_12000_excluded",
-                       "limit": 30, "stats": stats,
+    exact = list(islice(paths(tokens, lex), 30))
+    result["nbest"] = {"policy": "exact_distinct_surfaces_unknown_excluded",
+                       "limit": 30,
                        "candidates": [{"surface": d.surface, "reading": d.reading, "score": d.score}
                                       for d in exact]}
     evaluation_candidates = list(dict.fromkeys([best.surface] + [d.surface for d in exact]))
@@ -348,7 +347,7 @@ def diagnose_condition(row: dict, mode: str, reverse: dict, lex: MozcLex,
     if criterion is not None and result["command_pass"] is None:
         # Evaluation's Expected 99/999 must not silently become Expected 30.
         # Only this command check expands further, within the same row budget.
-        extended, _ = nbest_tokens(tokens, lex, k=criterion[2])
+        extended = islice(paths(tokens, lex), criterion[2])
         evaluation_candidates = list(dict.fromkeys([best.surface] + [d.surface for d in extended]))
         result.update(command_pass=criterion_passes(criterion, row["argument"], best.surface,
                                                    evaluation_candidates), command_status="evaluated")

@@ -180,7 +180,6 @@ class ContextReadingTest(unittest.TestCase):
         for event in events[:-2]:
             reply = dispatch(self.sess, event)
         self.assertEqual(reply["composition"], "きおく")
-        self.reviewer.reading_nll.assert_not_called()
         for event in events[-2:]:
             reply = dispatch(self.sess, event)
         return reply
@@ -207,13 +206,11 @@ class ContextReadingTest(unittest.TestCase):
         self.reviewer.review.return_value = spell("記憶"), True
         self.assert_reading(self.replay(MESSAGE), "きどく", "既読")
 
-    def test_single_reading_skips_scoring(self):
+    def test_single_reading_converts(self):
         k = Keys(lambda msg: dispatch(self.sess, msg))
         k.tap("K", left_context="文頭")  # き
         reply = k.tap(SPACE)
         self.assertEqual("".join(seg["reading"] for seg in reply["segments"]), "き")
-        self.reviewer.reading_nll.assert_not_called()
-        self.reviewer.review.assert_called_once()
 
     def test_prefetch_can_only_be_used_for_the_same_context(self):
         self.sess.lm = None

@@ -8,12 +8,11 @@ direction of the press open at its end, if any.
 
 from __future__ import annotations
 
-import time
 from collections import Counter
 from dataclasses import dataclass
 from heapq import heappop, heappush
 from itertools import count
-from typing import Literal
+from typing import Iterator
 
 from .alternation import FREE, Plan, Sides, admits, after
 from .decode import DecodeResult, Piece
@@ -22,6 +21,7 @@ from .mozc_dict import BOS_ID, MAX_WORD_MORA, POS_KEEP, UNK_COST, Entry, MozcLex
 # Distinguish an empty run after a literal from a real dictionary RID=0.
 # Empty runs have no BOS->EOS cost, like a run split at a literal.
 BOUNDARY_RID = -1
+INF = float("inf")
 
 
 @dataclass(slots=True)
@@ -57,15 +57,6 @@ def end_cost(lex: MozcLex, rid: int, right: int = BOS_ID) -> int:
     return lex.transition(rid, right)
 
 
-@dataclass(slots=True)
-class _St:
-    score: int
-    rid: int
-    word_i: int
-    prev: int  # index in states[word.start]
-    side: str | None = None  # direction of the press open here (alternation.py)
-
-
 def spans_from(tokens: list[dict], i: int, lex: MozcLex, learning, plan: Plan) -> list[Word]:
     out: list[Word] = []
     # A word may only traverse the reading side of a token.
@@ -88,292 +79,154 @@ def spans_from(tokens: list[dict], i: int, lex: MozcLex, learning, plan: Plan) -
     return out
 
 
-def _prune(sts: list[_St]) -> list[_St]:
-    """Keep the cheapest path per RID and side, capped at POS_KEEP per side."""
-    sts.sort(key=lambda s: s.score)
-    best: dict[tuple[int, str | None], _St] = {}
-    kept: Counter[str | None] = Counter()  # the cap applies per open-press direction
-    for s in sts:
-        key = (s.rid, s.side)
-        if key not in best and kept[s.side] < POS_KEEP:
-            best[key] = s
-            kept[s.side] += 1
-    return list(best.values())
+def _result(score: int, words: list[Word]) -> DecodeResult:
+    return DecodeResult("".join(w.entry.reading for w in words),
+                        "".join(w.entry.surface for w in words), score,
+                        [w.piece() for w in words])
 
 
-def decode_tokens(tokens: list[dict], lex: MozcLex, *, learning=None,
-                  left_id: int = BOS_ID) -> DecodeResult:
-    """Decode 1-best using RID pruning for accuracy without rescoring.
+def _prune(states: dict) -> list[tuple]:
+    """Cheapest first, at most POS_KEEP per open-press direction and matched length."""
+    kept: Counter[tuple[str | None, int]] = Counter()
+    out = []
+    for (rid, side, used), (score, path) in sorted(states.items(), key=lambda s: s[1][0]):
+        if kept[side, used] < POS_KEEP:
+            kept[side, used] += 1
+            out.append((rid, side, used, score, path))
+    return out
+
+
+def decode_tokens(tokens: list[dict], lex: MozcLex, prefix: bytes = b"", *, exact: bool = False,
+                  spell=str.encode, learning=None, left_id: int = BOS_ID) -> DecodeResult | None:
+    """The 1-best, using RID pruning for accuracy without rescoring.
 
     learning (a LearningView) adds the learned rows as arcs, at their learned
-    cost (CONVERSION「学習」). left_id is the POS to the left of the run (BOS_ID: a sentence/literal
-    boundary).
-    """
-    n = len(tokens)
-    plan = Plan(tokens)
-    states: list[list[_St]] = [[] for _ in range(n + 1)]
-    states[0] = [_St(0, BOUNDARY_RID if left_id == BOS_ID else left_id, -1, -1)]
-    words: list[Word] = []
+    cost (CONVERSION「学習」). left_id is the POS to the left of the run (BOS_ID:
+    a sentence/literal boundary).
 
-    for i in range(n):
-        if not states[i]:
-            continue
-        if len(states[i]) > POS_KEEP:
-            states[i] = _prune(states[i])
-        spans = spans_from(tokens, i, lex, learning, plan)
-        predecessors: dict[tuple[int, Sides], list[tuple[int, int, str | None]]] = {}
-        for w in spans:
-            wi = len(words)
-            words.append(w)
-            target = states[w.end]
-            rid = w.rid
-            bound, enter, exit = w.sides.bound, w.sides.enter, w.sides.exit
-            # Leave small lists intact, as they may bypass pruning. Once the
-            # target will be pruned, only the best path per outgoing side matters.
-            if len(target) <= POS_KEEP:
-                for si, st in enumerate(states[i]):
-                    if bound and enter is not None and enter != st.side:
-                        continue
-                    score = st.score + word_cost(lex, st.rid, w)
-                    side = exit if bound else st.side
-                    target.append(_St(score, rid, wi, si, side))
-                continue
-            # Words with the same left POS and sides share the search.
-            cost = w.entry.cost
-            key = (BOUNDARY_RID if w.literal else w.entry.lid, w.sides)
-            if key not in predecessors:
-                best: dict[str | None, tuple[int, int]] = {}
-                for si, st in enumerate(states[i]):
-                    if bound and enter is not None and enter != st.side:
-                        continue
-                    score = st.score + word_cost(lex, st.rid, w) - cost
-                    side = exit if bound else st.side
-                    previous = best.get(side)
-                    if previous is None or score < previous[1]:
-                        best[side] = (si, score)
-                # Preserve the arrival order of equal scores across distinct sides.
-                predecessors[key] = sorted((si, score, side)
-                                           for side, (si, score) in best.items())
-            for si, score, side in predecessors[key]:
-                target.append(_St(score + cost, rid, wi, si, side))
-
-    if not states[n]:
-        raise RuntimeError("no path")
-    states[n] = _prune(states[n])
-
-    best_i = 0
-    best_score = 10**18
-    for i, st in enumerate(states[n]):
-        sc = st.score + end_cost(lex, st.rid)
-        if sc < best_score:
-            best_score = sc
-            best_i = i
-
-    path: list[Word] = []
-    pos, idx = n, best_i
-    while pos > 0:
-        st = states[pos][idx]
-        w = words[st.word_i]
-        path.append(w)
-        pos, idx = w.start, st.prev
-    path.reverse()
-
-    reading = "".join(w.entry.reading for w in path)
-    surface = "".join(w.entry.surface for w in path)
-    return DecodeResult(reading=reading, surface=surface, score=best_score,
-                        pieces=[w.piece() for w in path])
-
-
-@dataclass(slots=True)
-class _PrefixSt:
-    score: int
-    rid: int
-    side: str | None
-    used: int  # bytes of the prefix the surface so far has matched
-    word: Word | None
-    prev: _PrefixSt | None
-
-
-def decode_prefix(tokens: list[dict], lex: MozcLex, prefix: bytes, *, exact: bool = False,
-                  spell=str.encode, learning=None,
-                  left_id: int = BOS_ID) -> DecodeResult | None:
-    """decode_tokens' 1-best among the paths whose surface starts with prefix.
-
-    Zenzai's prefix constraint: spell(surface) must start with prefix (equal
-    it when exact). It is compared in bytes, so it may end inside a character
-    or a word; a word may run past its end. The same arcs, costs and pruning
-    as decode_tokens, kept per number of matched bytes. None when no path
-    satisfies it.
+    prefix is Zenzai's constraint: spell(surface) must start with it (equal it
+    when exact). It is compared in bytes, so it may end inside a character or a
+    word; a word may run past its end. None when no path satisfies it.
     """
     n = len(tokens)
     plan = Plan(tokens)
     full = len(prefix)
-    states: list[list[_PrefixSt]] = [[] for _ in range(n + 1)]
-    states[0] = [_PrefixSt(0, BOUNDARY_RID if left_id == BOS_ID else left_id, None, 0,
-                           None, None)]
+    constrained = exact or full > 0
+    # states[i][(rid, open-press side, matched bytes)] = (score, linked path)
+    states: list[dict] = [{} for _ in range(n + 1)]
+    states[0][BOUNDARY_RID if left_id == BOS_ID else left_id, None, 0] = (0, None)
     for i in range(n):
         if not states[i]:
             continue
-        states[i] = _prune_prefix(states[i])
+        here = _prune(states[i])
+        entering: dict[tuple, dict] = {}  # words with the same left POS and sides share it
         for w in spans_from(tokens, i, lex, learning, plan):
-            spelling = spell(w.entry.surface)
-            bound, enter, exit = w.sides.bound, w.sides.enter, w.sides.exit
-            for st in states[i]:
-                if bound and enter is not None and enter != st.side:
-                    continue
-                rest = prefix[st.used:]
+            group = (w.literal, w.entry.lid, w.sides)
+            if group not in entering:
+                best: dict[tuple[str | None, int], tuple] = {}
+                for rid, side, used, score, path in here:
+                    if admits(w.sides, side):
+                        score += word_cost(lex, rid, w) - w.entry.cost
+                        key = (after(w.sides, side), used)
+                        if key not in best or score < best[key][0]:
+                            best[key] = (score, path)
+                entering[group] = best
+            spelling = spell(w.entry.surface) if constrained else b""
+            for (side, used), (score, path) in entering[group].items():
+                rest = prefix[used:]
                 if not (rest.startswith(spelling) if exact or len(spelling) <= len(rest)
                         else spelling.startswith(rest)):
                     continue
-                states[w.end].append(_PrefixSt(
-                    st.score + word_cost(lex, st.rid, w), w.rid, exit if bound else st.side,
-                    min(full, st.used + len(spelling)), w, st))
-    ends = [(st.score + end_cost(lex, st.rid), st) for st in states[n] if st.used == full]
+                key = (w.rid, side, min(full, used + len(spelling)))
+                score += w.entry.cost
+                target = states[w.end]
+                if key not in target or score < target[key][0]:
+                    target[key] = (score, (path, w))
+    ends = [(score + end_cost(lex, rid), path)
+            for (rid, _, used), (score, path) in states[n].items() if used == full]
     if not ends:
         return None
-    score, st = min(ends, key=lambda e: e[0])
-    path: list[Word] = []
-    while st.word is not None:
-        path.append(st.word)
-        st = st.prev
-    path.reverse()
-    return DecodeResult("".join(w.entry.reading for w in path),
-                        "".join(w.entry.surface for w in path), score,
-                        [w.piece() for w in path])
+    score, path = min(ends, key=lambda e: e[0])
+    return _result(score, _words(path))
 
 
-def _prune_prefix(sts: list[_PrefixSt]) -> list[_PrefixSt]:
-    """_prune separately for each number of matched bytes."""
-    sts.sort(key=lambda s: s.score)
-    best: set[tuple[int, int, str | None]] = set()
-    kept: Counter[tuple[int, str | None]] = Counter()
-    out = []
-    for s in sts:
-        key = (s.used, s.rid, s.side)
-        if key not in best and kept[s.used, s.side] < POS_KEEP:
-            best.add(key)
-            kept[s.used, s.side] += 1
-            out.append(s)
-    return out
+def _words(path: tuple | None) -> list[Word]:
+    """The words of a linked path, in reading order."""
+    words = []
+    while path is not None:
+        path, word = path
+        words.append(word)
+    return words[::-1]
 
 
-def nbest_tokens(
-    tokens: list[dict],
-    lex: MozcLex,
-    k: int = 8,
-    *,
-    left_id: int = BOS_ID,
-    distinct: Literal["surface", "reading"] = "surface",
-    learning=None,
-) -> tuple[list[DecodeResult], dict]:
-    """Return the cheapest k distinct surfaces (or readings), in nondecreasing cost order.
+def paths(tokens: list[dict], lex: MozcLex, *, left_id: int = BOS_ID, right_id: int = BOS_ID,
+          by_reading: bool = False, unknown: bool = False, window: float = INF,
+          learning=None) -> Iterator[DecodeResult]:
+    """The paths with distinct surfaces (or readings), cheapest first, computed as they are taken.
 
-    Exact forward Viterbi supplies the potential for backward A*. All eligible
-    word arcs and RID states survive that pass; there is no beam, score window
-    or pop cap.
-    Unknown/high-cost (>= UNK_COST) pieces are ineligible. learning (a
-    LearningView) adds the learned arcs; the evaluation passes none. Literal arcs reset both sides to BOS/EOS.
-    Each surface (reading) retains its cheapest path; ties are
-    deterministic but have no linguistic preference.
-    Chords of one press alternate: forward states are (RID, open-press
-    direction), and a backward suffix carries the direction it needs.
+    A* on the full word DAG with an exact reverse-DP potential: no pruning, so
+    every homonym is reachable. unknown admits characters no dictionary word
+    covers; window stops at that much above the best cost. Each surface
+    (reading) keeps its cheapest path. A state is (RID, direction of the press
+    open there), as in decode_tokens.
     """
     n = len(tokens)
-    t0 = time.perf_counter()
     plan = Plan(tokens)
-    out: list[DecodeResult] = []
-    pops = 0
-
-    def stats() -> dict:
-        return {"ms": round((time.perf_counter() - t0) * 1000, 3),
-                "n_tokens": n, "nbest": len(out), "n_pops": pops}
-
-    if k <= 0:
-        return out, stats()
-
-    def connection(rid: int, lid: int) -> int:
-        # A right-hand literal (or EOS) closes the current kana run. Using
-        # BOUNDARY_RID, rather than LID=0, preserves real dictionary POS=0.
-        if lid == BOUNDARY_RID:
-            return end_cost(lex, rid)
-        return lex.transition(BOS_ID if rid == BOUNDARY_RID else rid, lid)
-
-    incoming: list[list[Word]] = [[] for _ in range(n + 1)]
-    # forward[i][(rid, side)]: side is the direction of the press open at i.
-    forward: list[dict[tuple[int, str | None], int]] = [{} for _ in range(n + 1)]
-    forward[0][(BOUNDARY_RID if left_id == BOS_ID else left_id, None)] = 0
-    # prefix[i][(lid, side)] includes the connection into the next word, but
-    # not its word cost. It is an exact completion cost for a backward suffix
-    # that needs that side at i.
-    prefix: list[dict[tuple[int, str | None], int]] = [{} for _ in range(n + 1)]
+    arcs = [[w for w in spans_from(tokens, i, lex, learning, plan) if unknown or not w.unknown]
+            for i in range(n)]
+    start = (BOUNDARY_RID if left_id == BOS_ID else left_id, None)
+    states: list[set[tuple[int, str | None]]] = [set() for _ in range(n + 1)]
+    states[0].add(start)
     for i in range(n):
-        if not forward[i]:
-            continue
-        present = list(dict.fromkeys(side for _, side in forward[i]))
-        for w in spans_from(tokens, i, lex, learning, plan):
-            if w.unknown or w.entry.cost >= UNK_COST:
-                continue  # Apply the existing output policy before searching.
-            lid = BOUNDARY_RID if w.literal else w.entry.lid
-            reached = False
-            for side in present:
-                if not admits(w.sides, side):
-                    continue
-                reached = True
-                key = (lid, side)
-                if key not in prefix[i]:
-                    prefix[i][key] = min(cost + connection(rid, lid)
-                                         for (rid, s), cost in forward[i].items() if s == side)
-                score = prefix[i][key] + w.entry.cost
-                target = forward[w.end]
-                state = (w.rid, after(w.sides, side))
-                if state not in target or score < target[state]:
-                    target[state] = score
-            if reached:
-                incoming[w.end].append(w)
-    if not forward[n]:
-        return out, stats()  # No dictionary/literal-only covering path.
-
-    best = min(cost + end_cost(lex, rid) for (rid, _), cost in forward[n].items())
+        for side in {side for _, side in states[i]}:
+            for w in arcs[i]:
+                if admits(w.sides, side):
+                    states[w.end].add((w.rid, after(w.sides, side)))
+    # rest[i][state]: the cheapest completion from there.
+    rest: list[dict[tuple[int, str | None], float]] = [{} for _ in range(n + 1)]
+    rest[n] = {state: end_cost(lex, state[0], right_id) for state in states[n]}
+    for i in range(n - 1, -1, -1):
+        for side in {side for _, side in states[i]}:
+            # Only the cheapest word of each left POS matters.
+            best: dict[tuple[bool, int], tuple[float, Word]] = {}
+            for w in arcs[i]:
+                if admits(w.sides, side):
+                    cost = w.entry.cost + rest[w.end][w.rid, after(w.sides, side)]
+                    key = (w.literal, w.entry.lid)
+                    if key not in best or cost < best[key][0]:
+                        best[key] = (cost, w)
+            for rid, open_side in states[i]:
+                if open_side == side:
+                    rest[i][rid, side] = min((
+                        word_cost(lex, rid, w) - w.entry.cost + cost
+                        for cost, w in best.values()), default=INF)
+    if rest[0][start] == INF:
+        return
+    limit = rest[0][start] + window
     serial = count()
-    # bound, tie-breaker, suffix cost, start, first LID, side needed at start,
-    # surface (reading) of the suffix, linked path
-    heap = [(best, next(serial), 0, n, BOUNDARY_RID, None, "", None)]
-    # Equal (start, first LID, side, surface or reading) suffixes admit exactly
-    # the same prefixes. Only their cheapest path matters for distinct k-best.
-    suffix_cost = {(n, BOUNDARY_RID, None, ""): 0}
-    by_reading = distinct == "reading"
+    # bound, tie break, cost so far, position, state, surface (reading) so far, linked path
+    heap = [(rest[0][start], next(serial), 0, 0, start, "", None)]
+    cheapest = {(0, start, ""): 0}
     seen = set()
-    while heap and len(out) < k:
-        bound, _, cost, pos, next_lid, need, text, path = heappop(heap)
-        pops += 1
-        if cost != suffix_cost[(pos, next_lid, need, text)]:
+    while heap:
+        bound, _, cost, pos, state, text, path = heappop(heap)
+        if cost != cheapest[pos, state, text]:
             continue
-        if pos == 0:
-            if text in seen:
-                continue
-            seen.add(text)
-            pieces = []
-            while path is not None:
-                w, path = path
-                pieces.append(w.piece())
-            out.append(DecodeResult("".join(p.reading for p in pieces),
-                                    "".join(p.surface for p in pieces), bound, pieces))
+        if pos == n:
+            if text not in seen:
+                seen.add(text)
+                yield _result(bound, _words(path))
             continue
-        for w in incoming[pos]:
-            if w.sides.bound and w.sides.exit != need:
+        rid, side = state
+        for w in arcs[pos]:
+            if not admits(w.sides, side):
                 continue
-            e = w.entry
-            lid = BOUNDARY_RID if w.literal else e.lid
-            needed = w.sides.enter if w.sides.bound else need
-            potential = prefix[w.start].get((lid, needed))
-            if potential is None:
-                continue  # no prefix reaches w.start with that side
-            nc = cost + connection(w.rid, next_lid) + e.cost
-            ns = (e.reading if by_reading else e.surface) + text
-            key = (w.start, lid, needed, ns)
-            if key in suffix_cost and nc >= suffix_cost[key]:
+            following = (w.rid, after(w.sides, side))
+            total = cost + word_cost(lex, rid, w)
+            bound = total + rest[w.end][following]
+            if bound > limit or bound == INF:
                 continue
-            suffix_cost[key] = nc
-            heappush(heap, (nc + potential, next(serial), nc,
-                            w.start, lid, needed, ns, (w, path)))
-    return out, stats()
+            key = (w.end, following, text + (w.entry.reading if by_reading else w.entry.surface))
+            if total < cheapest.get(key, INF):
+                cheapest[key] = total
+                heappush(heap, (bound, next(serial), total, *key, (path, w)))

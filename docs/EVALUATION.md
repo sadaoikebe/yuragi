@@ -41,7 +41,7 @@ Mozc OSS 辞書に付く `evaluation.tsv` を使う。
 - 読みのかなは NICOLA の表で、「。」「！」など IME が 1 字の記号として打つものはその記号のまま入れる。半角の英数字を含む読みは入力できない読み。
 - `--details` は入力できる各行の `PASS` / `FAIL` / `SKIP` を JSONL に出す。
 
-単語の全候補を調べるときは `nbest_tokens(..., k=十分大きな値)`（CONVERSION.md の「n-best」）。
+単語の全候補を調べるときは `paths(...)`（CONVERSION.md の「経路の列挙」）。
 
 ## 変換結果と候補の検証
 

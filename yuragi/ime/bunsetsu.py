@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from heapq import heappop, heappush
-from itertools import count, islice
+from itertools import islice
 from typing import TYPE_CHECKING, Iterator
 
-from yuragi.lattice.alternation import Plan, admits, after
 from yuragi.lattice.decode import Piece
 from yuragi.lattice import mozc_dict
 from yuragi.lattice.mozc_dict import BOS_ID, UNK_COST, MozcLex
-from yuragi.lattice.token_viterbi import BOUNDARY_RID, end_cost, spans_from, word_cost
+from yuragi.lattice.token_viterbi import paths
 
 if TYPE_CHECKING:
     from .candidates import CandidateOrder, CandidateStream
@@ -169,96 +167,22 @@ def segments_from(pieces: list[Piece], offset: int, lex: MozcLex | None = None) 
             for g in groups]
 
 
-def _paths(tokens: list[dict], lex: MozcLex, left: int, right: int,
-           *, kana: bool, learning=None) -> Iterator[Candidate]:
-    """A* on the full word DAG with an exact reverse-DP potential.
-
-    Dictionary mode keeps all paths within the score band, then deduplicates
-    surfaces. Kana mode includes unknown arcs and keeps the cheapest prefix for
-    each (position, RID, reading): spelling/POS variants cannot multiply work for
-    the same reading. Both permit negative word/connection costs.
-    The chords of one press alternate: a state is (RID, direction of the press
-    open at that position), as in token_viterbi.
-    """
-    n = len(tokens)
-    plan = Plan(tokens)
-    arcs = [[w for w in spans_from(tokens, i, lex, learning, plan) if kana or not w.unknown]
-            for i in range(n)]
-    # Suffix costs for every reachable previous (RID, side); compute iteratively
-    # so a long unknown segment cannot exceed Python's recursion limit.
-    states: list[set[tuple[int, str | None]]] = [set() for _ in range(n + 1)]
-    initial = (BOUNDARY_RID if left == BOS_ID else left, None)
-    states[0].add(initial)
-    for i in range(n):
-        for side in {side for _, side in states[i]}:
-            for w in arcs[i]:
-                if admits(w.sides, side):
-                    states[w.end].add((w.rid, after(w.sides, side)))
-    suffix = [{} for _ in range(n + 1)]
-    suffix[n] = {state: end_cost(lex, state[0], right) for state in states[n]}
-    inf = float("inf")
-    for i in range(n - 1, -1, -1):
-        for rid, side in states[i]:
-            suffix[i][(rid, side)] = min((
-                word_cost(lex, rid, w) + suffix[w.end][(w.rid, after(w.sides, side))]
-                for w in arcs[i] if admits(w.sides, side)), default=inf)
-    best = suffix[0].get(initial, inf)
-    if best == inf:
-        return
-    limit = inf if kana else best + COST_WINDOW
-    serial = count()
-    # priority, tie break, cost-so-far, position, RID, open-press side, first LID,
-    # surface, reading, path
-    heap = [(best, next(serial), 0, 0, initial[0], None, BOS_ID, "", "", ())]
-    seen = set()
-    prefixes = {}
-    while heap:
-        bound, _, cost, pos, rid, side, lid, surface, reading, words = heappop(heap)
-        if bound > limit:
-            break
-        if kana and cost != prefixes.get((pos, rid, side, reading), cost):
-            continue
-        if pos == n:
-            key = reading if kana else surface
-            if key not in seen:
-                seen.add(key)
-                right_id = BOS_ID if rid == BOUNDARY_RID else rid
-                if kana:
-                    yield Candidate(reading, reading, lid, right_id, "kana")
-                else:
-                    yield Candidate(surface, reading, lid, right_id,
-                                    word_cost=cost - lex.transition(left, lid),
-                                    words=tuple(open_pieces(words)))
-            continue
-        for w in arcs[pos]:
-            if not admits(w.sides, side):
-                continue
-            e = w.entry
-            out = after(w.sides, side)
-            nc = cost + word_cost(lex, rid, w)
-            nr = reading + e.reading
-            ns = "" if kana else surface + e.surface
-            bound = nc + suffix[w.end][(w.rid, out)]
-            if bound > limit:
-                continue
-            if kana:
-                key = (w.end, w.rid, out, nr)
-                if nc >= prefixes.get(key, inf):
-                    continue
-                prefixes[key] = nc
-            path = words if kana else words + (w.piece(),)
-            heappush(heap, (bound, next(serial), nc, w.end, w.rid, out,
-                            e.lid if pos == 0 else lid, ns, nr, path))
-
-
 def kana_readings(tokens: list[dict], lex: MozcLex, left: int, right: int,
                   *, learning=None) -> Iterator[Candidate]:
-    return islice(_paths(tokens, lex, left, right, kana=True, learning=learning), KANA_READINGS)
+    found = paths(tokens, lex, left_id=left, right_id=right, by_reading=True, unknown=True,
+                  learning=learning)
+    for path in islice(found, KANA_READINGS):
+        yield Candidate(path.reading, path.reading, path.pieces[0].lid, path.pieces[-1].rid, "kana")
 
 
 def dictionary_candidates(tokens: list[dict], lex: MozcLex, left: int, right: int,
                           *, learning=None) -> Iterator[Candidate]:
-    return _paths(tokens, lex, left, right, kana=False, learning=learning)
+    for path in paths(tokens, lex, left_id=left, right_id=right, window=COST_WINDOW,
+                      learning=learning):
+        lid, rid = path.pieces[0].lid, path.pieces[-1].rid
+        yield Candidate(path.surface, path.reading, lid, rid,
+                        word_cost=path.score - lex.transition(left, lid) - lex.transition(rid, right),
+                        words=tuple(open_pieces(path.pieces)))
 
 
 def best_candidate(tokens: list[dict], lex: MozcLex, left: int, right: int,

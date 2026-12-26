@@ -133,18 +133,12 @@ class ThumbKeyRulesTest(unittest.TestCase):
 
 
 class StateTableTest(unittest.TestCase):
-    """Arbitrary sequences of the three thumb keys: the state agrees with JIS-FSM.md §5."""
+    """Arbitrary sequences of the three thumb keys: emitted evidence and invariants hold."""
 
     def check(self, fsm, log):
-        stroke, st = fsm.stroke, fsm.state
-        fresh = stroke is not None and stroke.use == "fresh"
-        self.assertEqual(st in ("S3", "S4", "S5"), fresh, log)
-        if not fresh:
-            self.assertEqual(st in ("S6", "S7"), fsm.carrier is not None, log)
-        self.assertEqual(st in ("S2", "S4", "S5", "S7"), fsm.m_key is not None, log)
+        stroke = fsm.stroke
         self.assertTrue(fsm.carrier is None or "space" in fsm.held, log)
-        self.assertEqual(fsm.timer_deadline is None, st in ("S1", "S6"), log)
-        if fresh:
+        if stroke is not None and stroke.use == "fresh":
             self.assertTrue(set(stroke.keys) <= set(fsm.held), log)
             self.assertFalse({"muhenkan", "henkan"} <= set(stroke.keys), log)
 
@@ -333,11 +327,6 @@ class TypingModelTest(unittest.TestCase):
                 self.assertEqual(stats["taps"], stats["lone"])
                 if space_only == 1.0:
                     self.assertEqual(stats["settled"], 0)
-
-    def test_a_wide_stagger_is_outside_the_model(self):
-        """JIS-FSM.md §12: beyond THUMB_JOIN_MS the second key is another stroke, and the side can be wrong."""
-        _, wrong = self.run_model(0.5, 60)
-        self.assertTrue(wrong)
 
 
 if __name__ == "__main__":

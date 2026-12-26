@@ -56,7 +56,7 @@ import time
 from yuragi.lattice.alternation import Plan
 from yuragi.lattice import mozc_dict
 from yuragi.lattice.mozc_dict import Entry, MozcLex, pos_ids
-from yuragi.lattice.token_viterbi import decode_prefix, decode_tokens
+from yuragi.lattice.token_viterbi import decode_tokens
 from yuragi.text import katakana
 from .bunsetsu import Candidate, Segment, content, from_words, open_pieces, word_piece
 from .config import DEFAULT_RUNTIME_DIR
@@ -573,7 +573,7 @@ class LearningStore:
             result = decode_tokens(run.tokens, lex, learning=view, left_id=run.left_id)
             if result.surface == run.surface:
                 return result
-            gold = decode_prefix(run.tokens, lex, target, exact=True, learning=view,
+            gold = decode_tokens(run.tokens, lex, target, exact=True, learning=view,
                                  left_id=run.left_id)
             if gold is None or round == LEARNED_ROUNDS:
                 return None

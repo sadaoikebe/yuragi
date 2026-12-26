@@ -13,11 +13,11 @@ ZenzCandidateEvaluator):
    greedy next token first differs from the draft's, the draft is wrong from
    there: the constraint becomes the draft's bytes so far plus the model's
    token (or exactly the bytes so far, if the model's token is </s>). A
-   constraint no dictionary path satisfies (decode_prefix) gives way to the
+   constraint no dictionary path satisfies (decode_tokens) gives way to the
    model's next token, down to the draft's own token or GUESSES tokens; if
    none is left, the draft's token stands there and the review goes on. If no
    token differs, the draft passes.
-3. The 1-best under that prefix constraint (decode_prefix) is the next draft,
+3. The 1-best under that prefix constraint (decode_tokens) is the next draft,
    reviewed again, until a draft passes. Each constraint is longer than the
    last or the same one made exact, so this ends within the draft's byte
    length. The first review of every kana run always happens; further ones
@@ -44,13 +44,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from hashlib import sha256
+from itertools import islice
 import os
 import time
 from typing import Protocol
 
 from yuragi.lattice.decode import DecodeResult
 from yuragi.lattice.mozc_dict import BOS_ID, MozcLex
-from yuragi.lattice.token_viterbi import decode_prefix, nbest_tokens
+from yuragi.lattice.token_viterbi import decode_tokens, paths
 
 from .bunsetsu import Candidate
 
@@ -287,16 +288,15 @@ class ZenzConverter:
                 left_id: int, learning=None) -> DecodeResult:
         """Compare the cheapest path of each of the k cheapest readings, after the
         dictionary 1-best (which comes first among paths of its reading)."""
-        nb, _ = nbest_tokens(tokens, lex, k=self.k, left_id=left_id, distinct="reading",
-                             learning=learning)
-        paths: dict[str, DecodeResult] = {}
-        for d in [best] + nb:
-            paths.setdefault(d.reading, d)
-        if len(paths) < 2:
+        found = {best.reading: best}
+        for d in islice(paths(tokens, lex, left_id=left_id, by_reading=True, learning=learning),
+                        self.k):
+            found.setdefault(d.reading, d)
+        if len(found) < 2:
             return best
-        nlls = self.model.reading_nll(context, list(paths))
+        nlls = self.model.reading_nll(context, list(found))
         # min() keeps the earliest among the paths tied for lowest score.
-        return min(zip(paths.values(), nlls),
+        return min(zip(found.values(), nlls),
                    key=lambda dn: (dn[0].score - best.score)
                    + self.alpha * COST_PER_NAT * dn[1])[0]
 
@@ -319,7 +319,7 @@ class ZenzConverter:
 
         def reachable(prefix: bytes, exact: bool) -> bool:
             if (prefix, exact) not in found:
-                found[prefix, exact] = decode_prefix(fixed, lex, prefix, exact=exact, spell=spell,
+                found[prefix, exact] = decode_tokens(fixed, lex, prefix, exact=exact, spell=spell,
                                                      learning=learning, left_id=left_id)
             return found[prefix, exact] is not None
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import csv
+from itertools import islice
 import json
 from pathlib import Path
 import re
@@ -17,7 +18,7 @@ import time
 from yuragi.lattice.expand import is_literal_face
 from yuragi.lattice.mozc_dict import DICT_DIR, load_lex
 from yuragi.lattice.table import load_table, reverse_table
-from yuragi.lattice.token_viterbi import decode_tokens, nbest_tokens
+from yuragi.lattice.token_viterbi import decode_tokens, paths
 from yuragi.text import to_full_width
 
 
@@ -98,8 +99,8 @@ def main() -> None:
                 kind, negative, topn = criterion
                 candidates = [decoded.surface]
                 if kind == "Expected" and topn > 1:
-                    results, _ = nbest_tokens(tokens, lex, k=topn)
-                    # Keep the RID-pruned 1-best first; nbest enumerates the
+                    results = islice(paths(tokens, lex), topn)
+                    # Keep the RID-pruned 1-best first; paths enumerates the
                     # exact lattice and can have a different first result.
                     candidates = list(dict.fromkeys(candidates + [d.surface for d in results]))[:topn]
                 passed = criterion_passes(criterion, row[4], decoded.surface, candidates)
