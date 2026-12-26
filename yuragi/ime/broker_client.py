@@ -65,21 +65,10 @@ def pipe_address() -> str:
     return rf"\\.\pipe\yuragi-ime-{sid}-{session.value}"
 
 
-class _Connection:
-    def __init__(self, address: str, timeout: float):
-        import _winapi
-        self.api = _winapi
+class _ConnectionBase:
+    def __init__(self, timeout: float):
         self.timeout = timeout
-        # Overlapped, so that a read can be waited for with a time limit. OSError: no broker.
-        self.handle = _winapi.CreateFile(address, _winapi.GENERIC_READ | _winapi.GENERIC_WRITE, 0,
-                                         _winapi.NULL, _winapi.OPEN_EXISTING,
-                                         _winapi.FILE_FLAG_OVERLAPPED, _winapi.NULL)
         self.buffer = b""
-
-    def send(self, msg: dict) -> None:
-        pending, _ = self.api.WriteFile(self.handle, (json.dumps(msg) + "\n").encode("utf-8"),
-                                        overlapped=True)
-        pending.GetOverlappedResult(True)
 
     def read_line(self, seq: int | None = None) -> dict | None:
         """Read one reply within the timeout, skipping events when waiting for a seq."""
@@ -92,24 +81,47 @@ class _Connection:
                     return reply
                 continue
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            if remaining <= 0 or not self._receive(remaining):
                 return None
-            pending, _ = self.api.ReadFile(self.handle, 4096, overlapped=True)
-            if self.api.WaitForSingleObject(pending.event, int(remaining * 1000)) != self.api.WAIT_OBJECT_0:
-                pending.cancel()
-            try:
-                pending.GetOverlappedResult(True)
-            except OSError:  # cancelled at the time limit, or the broker went away
-                return None
-            self.buffer += pending.getbuffer() or b""
+
+    def _receive(self, remaining: float) -> bool:
+        """Receive more data within the remaining time; False when none can come."""
+        raise NotImplementedError
+
+
+class _Connection(_ConnectionBase):
+    def __init__(self, address: str, timeout: float):
+        super().__init__(timeout)
+        import _winapi
+        self.api = _winapi
+        # Overlapped, so that a read can be waited for with a time limit. OSError: no broker.
+        self.handle = _winapi.CreateFile(address, _winapi.GENERIC_READ | _winapi.GENERIC_WRITE, 0,
+                                         _winapi.NULL, _winapi.OPEN_EXISTING,
+                                         _winapi.FILE_FLAG_OVERLAPPED, _winapi.NULL)
+
+    def send(self, msg: dict) -> None:
+        pending, _ = self.api.WriteFile(self.handle, (json.dumps(msg) + "\n").encode("utf-8"),
+                                        overlapped=True)
+        pending.GetOverlappedResult(True)
+
+    def _receive(self, remaining: float) -> bool:
+        pending, _ = self.api.ReadFile(self.handle, 4096, overlapped=True)
+        if self.api.WaitForSingleObject(pending.event, int(remaining * 1000)) != self.api.WAIT_OBJECT_0:
+            pending.cancel()
+        try:
+            pending.GetOverlappedResult(True)
+        except OSError:  # cancelled at the time limit, or the broker went away
+            return False
+        self.buffer += pending.getbuffer() or b""
+        return True
 
     def close(self) -> None:
         self.api.CloseHandle(self.handle)
 
 
-class _SocketConnection:
+class _SocketConnection(_ConnectionBase):
     def __init__(self, address: str, timeout: float):
-        self.timeout = timeout
+        super().__init__(timeout)
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             self.socket.settimeout(timeout)
@@ -117,32 +129,20 @@ class _SocketConnection:
         except OSError:
             self.socket.close()
             raise
-        self.buffer = b""
 
     def send(self, msg: dict) -> None:
         self.socket.sendall((json.dumps(msg) + "\n").encode("utf-8"))
 
-    def read_line(self, seq: int | None = None) -> dict | None:
-        """As _Connection.read_line."""
-        deadline = time.monotonic() + self.timeout
-        while True:
-            if b"\n" in self.buffer:
-                line, self.buffer = self.buffer.split(b"\n", 1)
-                reply = json.loads(line)
-                if isinstance(reply, dict) and (seq is None or reply.get("seq") == seq):
-                    return reply
-                continue
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return None
-            self.socket.settimeout(remaining)
-            try:
-                chunk = self.socket.recv(4096)
-            except TimeoutError:
-                return None
-            if not chunk:
-                return None
-            self.buffer += chunk
+    def _receive(self, remaining: float) -> bool:
+        self.socket.settimeout(remaining)
+        try:
+            chunk = self.socket.recv(4096)
+        except TimeoutError:
+            return False
+        if not chunk:
+            return False
+        self.buffer += chunk
+        return True
 
     def close(self) -> None:
         self.socket.close()
@@ -159,70 +159,51 @@ def _connect(address: str | None, timeout: float) -> _Connection | _SocketConnec
         return None  # no broker: not running for this user
 
 
-def status(address: str | None = None, timeout: float = 1.0) -> dict | None:
-    """{"state": ready|starting|down|..., "warnings": [...]}; None when no broker answers."""
+def _exchange(address: str | None, timeout: float, request: dict | None = None):
+    """Connect and say hello; send request, waiting for a reply when it has a seq.
+    Returns (hello reply, request reply), or None when no broker answers."""
     connection = _connect(address, timeout)
     if connection is None:
         return None
     try:
         connection.send(HELLO)
-        reply = connection.read_line()
-    except OSError:
+        hello = connection.read_line()
+        if hello is None:
+            return None
+        if request is None:
+            return hello, None
+        connection.send(request)
+        if "seq" not in request:
+            return hello, None
+        return hello, connection.read_line(seq=request["seq"])
+    except (OSError, ValueError):
         return None
     finally:
         connection.close()
-    if reply is None:
+
+
+def status(address: str | None = None, timeout: float = 1.0) -> dict | None:
+    """{"state": ready|starting|down|..., "warnings": [...]}; None when no broker answers."""
+    hello = _exchange(address, timeout)
+    if hello is None:
         return None
+    reply = hello[0]
     return {"state": reply.get("state"), "warnings": reply.get("warnings", [])}
 
 
 def retry(address: str | None = None, timeout: float = 1.0) -> bool:
     """Ask the broker to start the engine again; False when no broker answers."""
-    connection = _connect(address, timeout)
-    if connection is None:
-        return False
-    try:
-        connection.send(HELLO)
-        if connection.read_line() is None:
-            return False
-        connection.send({"op": "retry"})
-        return True
-    except OSError:
-        return False
-    finally:
-        connection.close()
+    return _exchange(address, timeout, {"op": "retry"}) is not None
 
 
 def reload_keymap(address: str | None = None, timeout: float = 1.0) -> dict | None:
-    connection = _connect(address, timeout)
-    if connection is None:
-        return None
-    try:
-        connection.send(HELLO)
-        if connection.read_line() is None:
-            return None
-        connection.send({"op": "reload_keymap", "seq": 1})
-        return connection.read_line(seq=1)
-    except (OSError, ValueError):
-        return None
-    finally:
-        connection.close()
+    reply = _exchange(address, timeout, {"op": "reload_keymap", "seq": 1})
+    return reply[1] if reply is not None else None
 
 
 def reload_data(address: str | None = None, timeout: float = 1.0) -> None:
     """Tell the engine that the learning history or the word list was written."""
-    connection = _connect(address, timeout)
-    if connection is None:
-        return
-    try:
-        connection.send(HELLO)
-        if connection.read_line() is not None:
-            connection.send({"op": "reload_data", "seq": 1})
-            connection.read_line(seq=1)
-    except (OSError, ValueError):
-        pass
-    finally:
-        connection.close()
+    _exchange(address, timeout, {"op": "reload_data", "seq": 1})
 
 
 def last_stop(logs: Path) -> dict | None:

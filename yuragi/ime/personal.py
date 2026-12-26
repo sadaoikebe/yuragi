@@ -81,11 +81,6 @@ def validate(reading: str, surface: str, pos: str, *, new: bool = True) -> None:
         raise ValueError(f"品詞「{pos}」は使えません。次から選んでください: {'、'.join(POS)}")
 
 
-def read_words(path: Path) -> list[Word]:
-    """Valid rows in file order; a later row for the same pair wins."""
-    return scan_words(path)[0]
-
-
 def snapshot(path: Path) -> bytes:
     try:
         return Path(path).read_bytes()
@@ -110,7 +105,7 @@ def _word(raw: bytes) -> Word | None:
 
 
 def scan_words(path: Path) -> tuple[list[Word], int]:
-    """(valid rows as read_words, number of lines skipped as not a valid word)."""
+    """Valid rows in file order (a later row for the same pair wins), and the lines skipped."""
     return scan_snapshot(snapshot(path))
 
 

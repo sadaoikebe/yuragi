@@ -461,6 +461,8 @@ class LearningStore:
         return self._view()
 
     def _view(self) -> LearningView:
+        # Unlike snapshot(), an empty history still gives a view: _adjust needs one
+        # before the rows of a first commit are written.
         if self._index is None:
             self._index = _index(self.revision, list(self._rows.values()), list(self._kana.values()))
         return self._index
@@ -681,11 +683,8 @@ class LearningStore:
         learned = self.row(row.key)
         return replace(row, cost=row.base(), allow=learned.allow if learned is not None else None)
 
-    def suppress(self, reading: str, surface: str) -> bool:
-        """Forget a learned pair; False when it is not learned (nothing written)."""
-        return self.suppress_pairs([(reading, surface)])
-
     def suppress_pairs(self, pairs) -> bool:
+        """Forget learned pairs; False when none of them is learned (nothing written)."""
         try:
             with self._writing():
                 now = time.time()

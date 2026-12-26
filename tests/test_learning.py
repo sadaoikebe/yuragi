@@ -12,10 +12,16 @@ from yuragi.chord.fsm import Plain
 from yuragi.ime.learning import LearningStore
 from yuragi.ime.server import dispatch
 from yuragi.ime.session import ImeSession
-from yuragi.ime import learning_admin
+from yuragi.ime.admin_ui import AdminModel
 from tests.support import Keys, ingest_plain, small_lex, type_plain
 
 VK_RETURN, VK_SPACE, VK_UP, VK_DOWN, VK_DELETE, VK_F7 = 0x0D, 0x20, 0x26, 0x28, 0x2E, 0x76
+
+
+def window_forget(path, reading, surface):
+    from unittest import mock
+    with mock.patch("yuragi.ime.broker_client.reload_data"):
+        return AdminModel(path.parent).forget(reading, surface).ok
 
 
 class LearningTest(unittest.TestCase):
@@ -196,7 +202,7 @@ class LearningTest(unittest.TestCase):
     def test_forgetting_in_the_window_reaches_a_running_session(self):
         s = self.session()
         chosen = self.choose_second(s, "こうせい")
-        self.assertTrue(learning_admin.forget(self.path, "こうせい", chosen))
+        self.assertTrue(window_forget(self.path, "こうせい", chosen))
         s._learning.sync()
         self.assertNotEqual(self.convert(s, "こうせい").selected.surface, chosen)
 
@@ -206,7 +212,7 @@ class LearningTest(unittest.TestCase):
         self.convert(s, "きしゃ")
         s._select(1)
         # The window forgets while this conversion is open; Enter then appends.
-        self.assertTrue(learning_admin.forget(self.path, "こうせい", chosen))
+        self.assertTrue(window_forget(self.path, "こうせい", chosen))
         s._learning.sync()
         dispatch(s, {"op": "down", "vk": VK_RETURN})
         self.assertFalse(s._learning.has_pair("こうせい", chosen))
@@ -245,7 +251,7 @@ class LearningTest(unittest.TestCase):
         s = self.session()
         self.assertEqual(s._learning.skipped, len(bad))
         self.assertEqual(self.convert(s, "こうせい").selected.surface, "公正")
-        self.assertEqual(learning_admin.pairs(s._learning)[0].surface, "公正")
+        self.assertEqual(AdminModel.pairs(s._learning)[0].surface, "公正")
 
     def test_an_older_row_is_still_read(self):
         # No kind, no own, and prev, which is not read any more.
@@ -255,7 +261,7 @@ class LearningTest(unittest.TestCase):
                              '"lid":1851,"rid":1851,"choice":true}\n', encoding="utf-8")
         store = LearningStore(self.path)
         self.assertEqual(store.skipped, 0)
-        self.assertEqual({(p.reading, p.surface) for p in learning_admin.pairs(store)},
+        self.assertEqual({(p.reading, p.surface) for p in AdminModel.pairs(store)},
                          {("こうせい", "厚生"), ("きしゃ", "汽車")})
 
     def test_a_word_row_with_an_id_the_dictionary_lacks_is_not_used(self):
