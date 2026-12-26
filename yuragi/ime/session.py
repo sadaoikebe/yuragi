@@ -11,7 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable, Mapping, NamedTuple
-import unicodedata
 
 from yuragi.chord.fsm import (
     THUMB_SIDE, AmbShift, ChordFsm, Plain, ThumbJoin, ThumbOver, ThumbTap, Token, thumb_side,
@@ -24,9 +23,9 @@ from yuragi.lattice.alternation import SIDES, Plan, face_of, restrict
 from yuragi.lattice.expand import is_literal_face
 from yuragi.lattice.mozc_dict import MozcLex, left_id_after, load_lex
 from yuragi.lattice.table import load_table
-from yuragi.text import katakana, to_full_width, to_half_width
+from yuragi.text import to_full_width, to_half_width
 from .bunsetsu import BOS_ID, Candidate, Segment, best_candidate, content, kana_readings, resize_segments
-from .candidates import PAGE_SIZE, CandidateStream, candidate_note, candidates
+from .candidates import PAGE_SIZE, CandidateStream, candidates
 from .commands import CONVERTED, KANA, Command
 from .conversion import (ConversionRequest, ConversionResult, candidate_context, candidate_head,
                          candidate_inputs, convert_parts, number_context, press_pins, split_parts)
@@ -36,6 +35,7 @@ from .zenz import CONTEXT_CHARS, ZenzConverter, prompt
 from .numbers import number_candidates
 from .personal import PersonalLexicon
 from .symbols import symbol_spellings
+from .scripts import KANA_SCRIPTS, alnum_spelling, half_katakana, is_kana, kana_script, to_half
 from .predict import (DEFAULT_MODE as DEFAULT_PREDICTION, HISTORY_MIN_KANA, MAX_TAILS,
                       PREVIEW_DELAY_MS, PREVIEW_TAIL_TOKENS, PreviewBudget, ReadingIndex,
                       predict)
@@ -54,68 +54,6 @@ class Literal:
     def __post_init__(self) -> None:
         if not self.text or (len(self.text) != 1 and not self.frozen):
             raise ValueError("invalid literal input unit")
-
-
-_HALF_KATAKANA: dict[str, str] = {"゛": "ﾞ", "゜": "ﾟ"}
-for _code in range(0xFF61, 0xFF9E):  # ｡｢｣､･ and the kana
-    _half = chr(_code)
-    _HALF_KATAKANA.setdefault(unicodedata.normalize("NFKC", _half), _half)
-    for _mark in ("\uff9e", "\uff9f"):
-        _full = unicodedata.normalize("NFKC", _half + _mark)
-        if len(_full) == 1:
-            _HALF_KATAKANA.setdefault(_full, _half + _mark)
-
-
-KANA_SCRIPTS = ("hiragana", "katakana", "half_katakana")
-
-
-def half_katakana(hiragana: str) -> str:
-    """F8: ひらがな → ﾊﾝｶｸｶﾀｶﾅ (a kana with no half-width form stays full-width)."""
-    return "".join(_HALF_KATAKANA.get(c, c) for c in katakana(hiragana))
-
-
-def is_kana(c: str) -> bool:
-    """A kana letter, small ones included (not ー or ・)."""
-    return "ぁ" <= c <= "ゖ" or "ァ" <= c <= "ヺ"
-
-
-def to_half(text: str, kana: int | None = None) -> str:
-    """F8 (CONVERSION「半角への変換」): kana to half-width katakana, and full-width
-    alphanumerics and symbols to half width, up to just before the kana after
-    the first `kana` of them (None: all); the rest stays as it is."""
-    end = len(text)
-    if kana is not None:
-        seen = 0
-        for i, c in enumerate(text):
-            if is_kana(c):
-                if seen == kana:
-                    end = i
-                    break
-                seen += 1
-    head = "".join(_HALF_KATAKANA.get(c, c) for c in katakana(to_half_width(text[:end])))
-    return head + text[end:]
-
-
-def kana_script(reading: str, script: str) -> str:
-    if script == "katakana":
-        return katakana(reading)
-    if script == "half_katakana":
-        return half_katakana(reading)
-    return reading
-
-
-def alnum_spelling(keys: list[tuple[str, str]], current: str | None, *, full: bool) -> str:
-    """F9/F10: the typed keys; again on the same width cycles the letter case.
-    keys: each key's unshifted (half-width, full-width) alnum face."""
-    half = "".join(h for h, _ in keys)
-    forms = [half.lower(), half.upper(), half[:1].upper() + half[1:].lower()]
-    if full:
-        # A key's own full-width face, so the JIS ¥ key's \ widens to ￥ (letters keep the cycled case).
-        forms = ["".join(to_full_width(c) if c.isalpha() else f for c, (_, f) in zip(form, keys))
-                 for form in forms]
-    if current in forms:
-        return forms[(forms.index(current) + 1) % len(forms)]
-    return forms[0]
 
 
 def to_lattice_token(tok: Token | Literal, table: dict,
@@ -186,20 +124,14 @@ class ImeSession:
     fsm: ChordFsm = field(default_factory=ChordFsm)
     direct: bool = False
     tokens: list[Token | Literal] = field(default_factory=list)
-    composition: str = ""
     converted: bool = False
     resizing: bool = False
     editing: bool = False  # the focused clause is open for input within a conversion
     _cursor: int | None = None  # token boundary; None is the end of the active input
     _resize_origin: tuple[list[Segment], bool] | None = None
-    candidates: list[str] = field(default_factory=list)
-    cand_index: int = 0
     segments: list[Segment] = field(default_factory=list)
     focus: int = -1
-    candidate_page: int = 0
-    candidate_kinds: list[str] = field(default_factory=list)
-    candidate_notes: list[str] = field(default_factory=list)
-    has_next_page: bool = False
+    _listing: bool = False  # the candidate window is open on the focused clause
     _learning: LearningStore | None = None
     _learning_view: LearningView | None = None
     _display_key: tuple | None = None
@@ -269,7 +201,51 @@ class ImeSession:
             return "resizing"
         if self.editing:
             return "editing"
-        return "selecting" if self.candidates else "converting"
+        return "selecting" if self._listing else "converting"
+
+    @property
+    def composition(self) -> str:
+        return "".join(segment.selected.surface for segment in self.segments)
+
+    @property
+    def candidate_page(self) -> int:
+        return max(0, self.segments[self.focus].index) // PAGE_SIZE if self._listing else 0
+
+    @property
+    def rows(self) -> list[Candidate]:
+        """The open window's page."""
+        if not self._listing:
+            return []
+        start = self.candidate_page * PAGE_SIZE
+        choices = self.segments[self.focus].choices
+        choices.ensure(start + PAGE_SIZE - 1)
+        return choices.cache[start:start + PAGE_SIZE]
+
+    @property
+    def candidates(self) -> list[str]:
+        return [c.surface for c in self.rows]
+
+    @property
+    def cand_index(self) -> int:
+        return self.segments[self.focus].index - self.candidate_page * PAGE_SIZE if self._listing else 0
+
+    @property
+    def has_next_page(self) -> bool:
+        if not self._listing:
+            return False
+        return self.segments[self.focus].choices.ensure((self.candidate_page + 1) * PAGE_SIZE)
+
+    @property
+    def _learning_snapshot(self) -> LearningView | None:
+        return self._learning.snapshot() if self._learning is not None else None
+
+    @property
+    def _personal_revision(self) -> int | None:
+        return self.personal.revision if self.personal is not None else None
+
+    @property
+    def _added_readings(self) -> tuple[str, ...]:
+        return self.personal.added_readings if self.personal is not None else ()
 
     def load(self) -> None:
         if not self._table:
@@ -283,6 +259,7 @@ class ImeSession:
         self._cancel()
 
     def _cancel(self) -> None:
+        """Discard composition and context; unlike reset(), keep the held modifiers."""
         self._reset_input()
         self._clear_context()
 
@@ -444,22 +421,21 @@ class ImeSession:
         # a NICOLA chord must keep its original timing in every phase.
         if chord.character and (self.phase in CONVERTED or self.predicting):
             if self.keymap.lookup(self.phase, chord) is not None:
-                return self._after(self._finish_pending(), lambda: self._dispatch_chord(chord, vk))
+                return self._after_pending(lambda: self._dispatch_chord(chord, vk))
 
         alnum = self._alnum_continues()
         if not chord.character and chord != SPACE and (
                 alnum or self._alnum_held or self.input_mode == "full_alnum"):
             # 無変換/変換 while the character keys type alphanumerics: no chord can form, so
             # the key runs its command at its down (Space has its own rules below).
-            return self._after(self._finish_pending(), lambda: self._dispatch_chord(chord, vk))
+            return self._after_pending(lambda: self._dispatch_chord(chord, vk))
         self.key_eat = True
         kind, key = keyboard.classify(vk)
         if self._alnum_held and self.converted and not self.editing and vk != VK_SPACE:
             # MS-IME commits the conversion and drops the character: the IME is off.
-            pending = self._finish_pending()
-            return self._after(pending, self._commit)
+            return self._after_pending(self._commit)
         if self.input_mode == "full_alnum" and not self._alnum_held and chord == SPACE:
-            return self._after(self._finish_pending(), lambda: self._space_in_alnum(Literal("　")))
+            return self._after_pending(lambda: self._space_in_alnum(Literal("　")))
         if alnum and chord == SPACE:
             pending = self._finish_pending()
             if self._alnum_held:
@@ -475,10 +451,10 @@ class ImeSession:
         if literal == "":
             return None  # a key or face with nothing on it (JIS :, Shift+0): eaten, the input stays
         if literal is not None:
-            pending = self._finish_pending()
             continues = alnum or (alnum_key and literal.isascii() and literal.isalpha())
             faces = keyboard.width_faces(vk) if not shift else None
-            return self._after(pending, lambda: self._ingest([Literal(literal, alnum=continues, faces=faces)]))
+            return self._after_pending(
+                lambda: self._ingest([Literal(literal, alnum=continues, faces=faces)]))
 
         assert key is not None
         insert = ""
@@ -555,6 +531,9 @@ class ImeSession:
             return pending
         return self._then(pending, rest)
 
+    def _after_pending(self, rest: Callable[[], str | None]) -> str | None:
+        return self._after(self._finish_pending(), rest)
+
     def _then(self, text: str | None, rest: Callable[[], str | None]) -> str | None:
         """Run the rest of a key event now, or after the awaited conversion resolves."""
         if self._await is not None:
@@ -573,8 +552,8 @@ class ImeSession:
                           converting: bool = True) -> ConversionRequest:
         if lattice is None:
             lattice = self._lattice()
-        learning = self._learning.snapshot() if self._learning is not None else None
-        personal_revision = self.personal.revision if self.personal is not None else None
+        learning = self._learning_snapshot
+        personal_revision = self._personal_revision
         return ConversionRequest.prepare(
             lattice, self._lm_context, self._left_id, learning, personal_revision,
             fragment=self._partial or len(lattice) != len(self.tokens), converting=converting)
@@ -588,8 +567,9 @@ class ImeSession:
         self._input_script = None
         self._cursor = None
         if result is not None or self._display_key != request.key:
-            self._refresh(result=result, request=request)
-        self._clear_cands()  # the first conversion keeps the candidate window closed (MS-IME)
+            self._refresh(result=result, request=request)  # also closes the candidate window
+        else:
+            self._clear_cands()  # the first conversion keeps the candidate window closed (MS-IME)
 
     def finish_conversion(self, result: ConversionResult | None) -> str:
         """Resolve the awaited conversion (result None: the Viterbi 1-best).
@@ -636,7 +616,6 @@ class ImeSession:
         self.converted = False
         self.editing = False
         self._cursor = None
-        self._clear_cands()
         self._refresh()
         self._clear_suggestion()
 
@@ -679,7 +658,7 @@ class ImeSession:
         if self._learning is not None and learning is not None:
             if self._learning.revision != learning.revision:
                 learning = None
-        added_readings = self.personal.added_readings if self.personal is not None else ()
+        added_readings = self._added_readings
         # Use only already decoded clause boundaries. Opening the explicit
         # list can afford to decode a head split in the middle of a clause.
         tail_begin = max(0, end - PREVIEW_TAIL_TOKENS)
@@ -696,8 +675,7 @@ class ImeSession:
             rows = predict(tail, self._lex, self.predict_index, learning,
                            added_readings=added_readings, budget=budget)
             if rows:
-                self.suggestion = Suggestion(index, rows,
-                                             self.personal.revision if self.personal else None,
+                self.suggestion = Suggestion(index, rows, self._personal_revision,
                                              learning.revision if learning else None)
                 return
 
@@ -705,15 +683,15 @@ class ImeSession:
         """Open the predictions for the trailing reading, if there are any."""
         if self.prediction == "off" or not self.tokens or self.converted or self._lex is None:
             return
-        learning = self._learning.snapshot() if self._learning is not None else None
-        personal_revision = self.personal.revision if self.personal is not None else None
+        learning = self._learning_snapshot
+        personal_revision = self._personal_revision
         if (self.suggestion is not None and self.suggestion.personal_revision == personal_revision
                 and self.suggestion.learning_revision == (learning.revision if learning else None)):
             start = self.segments[self.suggestion.index].start
             head = self._decode_head(self._lattice(), start)
             self._start_prediction(start, self.segments[-1].end, head, self.suggestion.rows)
             return
-        added_readings = self.personal.added_readings if self.personal is not None else ()
+        added_readings = self._added_readings
         lattice = self._lattice()
         run = len(lattice)  # the trailing kana run: no literal inside a prediction
         while run > 0 and lattice[run - 1]["kind"] != "literal":
@@ -764,7 +742,6 @@ class ImeSession:
             segment.mark_shown()
         self.predicting = True
         self.focus = len(self.segments) - 1
-        self.composition = "".join(s.selected.surface for s in self.segments)
         self._open_cands()
 
     def _script_units(self, segment: Segment, script: str) -> list[str]:
@@ -826,17 +803,13 @@ class ImeSession:
             script = (KANA_SCRIPTS[(forms.index(selected.surface) + 1) % len(forms)]
                       if selected.kind == "kana" and selected.surface in forms else "hiragana")
         surface = "".join(self._script_units(segment, script))
-        self._clear_cands()
-        self.editing = False
-        self._cursor = None
-        # An edited clause that holds typed text stays raw: conversion takes it part by part
-        # (_convert_edited_segment), so the typed text does not become part of a reading.
-        segment.fixed, segment.raw = True, segment.raw and segment.literal
-        segment.index = -1
+        self._stop_editing()
         selected = segment.selected
         # A literal keeps its kind: a symbol or a run of digits has its own rows.
         kind = selected.kind if segment.literal else "alnum" if alnum else "kana"
-        self._set_selection(self.focus, selected.spelling(surface, kind))
+        # An edited clause that holds typed text stays raw: conversion takes it part by part
+        # (_convert_edited_segment), so the typed text does not become part of a reading.
+        self._spell(segment, selected.spelling(surface, kind), raw=segment.raw and segment.literal)
 
     def _cycle_kana_conversion(self) -> None:
         """Japanist 無変換: keep the displayed readings, including any manual correction."""
@@ -856,17 +829,13 @@ class ImeSession:
             self.converted = True
             self._input_script = None
             self._clear_suggestion()
-        self._clear_cands()
-        self.editing = False
-        self._cursor = None
+        self._stop_editing()
         kind = "half" if script == "half_katakana" else "kana"
         for i, segment in enumerate(self.segments):
             if segment.literal or not (self._kana_all or i == self.focus):
                 continue
             c = segment.selected
-            segment.selected = c.spelling(kana_script(c.reading, script), kind)
-            segment.fixed, segment.raw, segment.index = True, False, -1
-        self._update_composition()
+            self._spell(segment, c.spelling(kana_script(c.reading, script), kind))
 
     def _focused_reading(self, after: str | None = None) -> Candidate | None:
         """Best reading, or the one after a given reading, wrapping to the best."""
@@ -908,7 +877,6 @@ class ImeSession:
         self._clear_cands()
         self._clear_suggestion()
         self._show_input_reading()
-        self._update_composition()
 
     def _freeze_input_script(self) -> None:
         """Keep the spelling of the last input run when another run starts."""
@@ -991,15 +959,12 @@ class ImeSession:
             self._clear_suggestion()
             self.focus = 0
         self._half = (target, kana)
-        self._clear_cands()
-        self.editing = False
-        self._cursor = None
+        self._stop_editing()
         segment = self.segments[self.focus]
-        segment.fixed, segment.raw, segment.index = True, False, -1
         selected = segment.selected
         # A digit or symbol run keeps its kind: it has its own rows.
         kind = selected.kind if segment.literal and selected.kind in ("number", "literal") else "half"
-        self._set_selection(self.focus, selected.spelling(surface, kind))
+        self._spell(segment, selected.spelling(surface, kind))
 
     def _respell(self, script: str, *, show: bool) -> None:
         """F6, F7, F9, F10 on the focused clause (_to_script)."""
@@ -1017,9 +982,7 @@ class ImeSession:
                 if row >= 0:
                     self._select(row, show=False)
                     return
-                self._set_selection(self.focus, selected)
-                segment.fixed = True
-                segment.index = -1
+                self._spell(segment, selected)
             return
         self.editing = False
         self._cursor = None
@@ -1038,15 +1001,14 @@ class ImeSession:
             surface = alnum_spelling(keys, current.surface if current.kind == "alnum" else None,
                                      full=script == "full_alnum")
             chosen = reading.spelling(surface, "alnum")
-        self._set_selection(self.focus, chosen)
-        segment.fixed, segment.raw, segment.index = True, False, -1
+        self._spell(segment, chosen)
         if show:
             self._open_cands()
 
     def forget_candidate(self) -> None:
         """Suppress the highlighted pair, then choose the newly ranked first row."""
         if (self._learning is None or not self.converted or self.focus < 0
-                or not self.candidates or self.cand_index < 0):
+                or not self._listing or self.cand_index < 0):
             return
         segment = self.segments[self.focus]
         c = segment.selected
@@ -1069,7 +1031,6 @@ class ImeSession:
         segment.fixed = False
         segment.source = None  # what was shown is not the head any more
         self._prepare_cands(self.focus, reselect=True)
-        self._update_composition()
         segment.mark_shown()
         self._open_cands()
 
@@ -1207,11 +1168,8 @@ class ImeSession:
             if not self.segments:
                 self._clear_input()
                 return
-            self.editing = False
-            self._cursor = None
+            self._stop_editing()
             self.focus = min(index, len(self.segments) - 1)
-            self._clear_cands()
-            self._update_composition()
             return
         segment.literal = any(isinstance(token, Literal) for token in tokens)
         if text is None:
@@ -1225,14 +1183,13 @@ class ImeSession:
             # built from the tokens (a clause may hold kana and literals together).
             self._cancel_conversion()
             return
+        self._clear_cands()
         segment = self.segments[index]
         self.segments[index] = Segment.from_reading(
             segment.start, segment.end, reading, literal=segment.literal)
         self.focus = index
         self.converted = self.editing = True
         self._display_key = None
-        self._clear_cands()
-        self._update_composition()
 
     def _decode_edited_segment(self, index: int, lattice: list[dict]) -> list[Segment]:
         segment = self.segments[index]
@@ -1246,6 +1203,7 @@ class ImeSession:
 
     def _convert_edited_segment(self) -> None:
         index = self.focus
+        self._clear_cands()
         segment = self.segments[index]
         lattice = self._lattice()
         if segment.literal:
@@ -1259,7 +1217,6 @@ class ImeSession:
             self._convert_raw(index, lattice)
         self.editing = False
         self._cursor = None
-        self._update_composition()
 
     def _pass_empty_key(self, chord: Chord) -> None:
         if chord.mods in (0, SHIFT):
@@ -1278,10 +1235,8 @@ class ImeSession:
         if self.focus >= 0:
             focus = max(0, min(self.focus + delta, len(self.segments) - 1))
             if focus != self.focus:
-                self.editing = False
-                self._cursor = None
+                self._stop_editing()
                 self.focus = focus
-                self._clear_cands()
 
     def _move_segment_or_pass(self, delta: int) -> str | None:
         if 0 <= self.focus + delta < len(self.segments):
@@ -1296,14 +1251,14 @@ class ImeSession:
         self._clear_cands()
 
     def _select_row(self, row: int, *, close: bool = False) -> None:
-        if self.focus >= 0 and row < len(self.candidates):
+        if self.focus >= 0 and row < len(self.rows):
             self._select(self.candidate_page * PAGE_SIZE + row, show=not close)
             if close:
                 self._clear_cands()
 
     def _open_cands(self) -> None:
-        self._clear_cands()
         if self.focus < 0:
+            self._clear_cands()
             return
         segment = self.segments[self.focus]
         if segment.raw and segment.literal:
@@ -1340,7 +1295,7 @@ class ImeSession:
         lattice = self._lattice()
         pins, left, right = candidate_inputs(lattice, self.segments, index, self._left_id, self._lex)
         learning = self._learning_view
-        personal_revision = self.personal.revision if self.personal is not None else None
+        personal_revision = self._personal_revision
         scope = candidate_context(segment, pins, left, right, learning, personal_revision)
         order = segment.order
         if order is not None:
@@ -1354,13 +1309,6 @@ class ImeSession:
                 learning=learning, now=self.clock(), head=candidate_head(segment), order=order)
             segment.choices = CandidateStream(rows)
             segment.context = context
-
-    def _set_selection(self, index: int, selected: Candidate) -> None:
-        self.segments[index].selected = selected
-        self._update_composition()
-
-    def _update_composition(self) -> None:
-        self.composition = "".join(segment.selected.surface for segment in self.segments)
 
     def _resize(self, delta: int, *, convert: bool = False) -> None:
         """Override one automatic boundary, keeping all other intervals intact."""
@@ -1380,13 +1328,10 @@ class ImeSession:
         self.resizing = not convert
         if convert:
             self._end_resize()
-        else:
-            self._update_composition()
 
     def _cancel_resize(self) -> None:
         if self._resize_origin is not None:
             self.segments, self.editing = self._resize_origin
-            self._update_composition()
 
     def _convert_raw(self, index: int, lattice: list[dict]) -> None:
         segment = self.segments[index]
@@ -1405,28 +1350,21 @@ class ImeSession:
         lattice = self._lattice()
         for i in reversed(raw):
             self._convert_raw(i, lattice)
-        self._update_composition()
 
     def _clear_cands(self) -> None:
-        self.candidates = []
-        self.candidate_kinds = []
-        self.candidate_notes = []
-        self.candidate_page = 0
-        self.has_next_page = False
-        self.cand_index = 0
+        self._listing = False
 
     def _show_page(self) -> None:
-        segment = self.segments[self.focus]
-        stream = segment.choices
-        assert stream is not None
-        self.candidate_page = max(0, segment.index) // PAGE_SIZE
-        start = self.candidate_page * PAGE_SIZE
-        self.has_next_page = stream.ensure(start + PAGE_SIZE)
-        page = stream.cache[start:start + PAGE_SIZE]
-        self.candidates = [c.surface for c in page]
-        self.candidate_kinds = [c.kind for c in page]
-        self.candidate_notes = [candidate_note(c) for c in page]
-        self.cand_index = segment.index - start
+        self._listing = True
+
+    def _stop_editing(self) -> None:
+        self._clear_cands()
+        self.editing = False
+        self._cursor = None
+
+    def _spell(self, segment: Segment, candidate: Candidate, *, raw: bool = False) -> None:
+        """A spelling outside the candidate list, chosen by the user."""
+        segment.selected, segment.fixed, segment.raw, segment.index = candidate, True, raw, -1
 
     def _select(self, index: int, *, show: bool = True) -> None:
         if self.focus < 0:
@@ -1435,7 +1373,7 @@ class ImeSession:
         stream = segment.choices
         if stream is not None and stream.ensure(index):
             segment.index = index
-            self._set_selection(self.focus, stream.cache[index])
+            segment.selected = stream.cache[index]
             segment.fixed = True
             segment.raw = False
             if show:
@@ -1453,11 +1391,9 @@ class ImeSession:
         if self.segments[self.focus].raw:
             self._convert_edited_segment()
         segment = self.segments[self.focus]
-        if not self.candidates or segment.choices is None:
+        if not self._listing:
             self._prepare_cands(self.focus)
         stream = segment.choices
-        if stream is None:
-            return
         index = segment.index + delta
         if index < 0:
             if not wrap_start:
@@ -1513,8 +1449,7 @@ class ImeSession:
             text = segment.selected.surface
             out.append({"start": segment.start, "end": segment.end, "surface": text,
                         "reading": segment.selected.reading, "literal": segment.literal,
-                        "fixed": segment.fixed, "display_start": offset,
-                        "display_end": offset + len(text)})
+                        "display_start": offset, "display_end": offset + len(text)})
             offset += len(text)
         return out
 
@@ -1621,7 +1556,6 @@ class ImeSession:
             self._replace_edited_tokens(self.focus, tokens)
         elif tokens:
             self.tokens[:] = tokens
-            self._clear_cands()
             self._refresh()
         else:
             self._clear_input()
@@ -1638,7 +1572,6 @@ class ImeSession:
             self._replace_edited_tokens(self.focus, tokens)
         else:
             self.tokens.insert(index, token)
-            self._clear_cands()
             self._refresh()
 
     def _split_press_at(self, index: int) -> None:
@@ -1716,6 +1649,7 @@ class ImeSession:
     def _refresh(self, *, result: ConversionResult | None = None,
                  request: ConversionRequest | None = None) -> None:
         """Rebuild the composition from one conversion and its learning view."""
+        self._clear_cands()
         self._clear_suggestion()
         self._suggest_dirty = self.prediction == "auto" and not self.converted
         self.predicting = False
@@ -1730,7 +1664,6 @@ class ImeSession:
         for segment in self.segments:
             segment.mark_shown()
         self.focus = _first_stop(self.segments, self.converted)
-        self.composition = "".join(s.selected.surface for s in self.segments)
 
     def _show_input_reading(self) -> None:
         script = self._input_script or self.input_mode
@@ -1834,20 +1767,31 @@ class ImeSession:
         self._end_alnum_hold()
         self._clear_suggestion()
         self._input_script = None
+        self._clear_cands()
         self.tokens.clear()
         self.segments.clear()
         self._partial = False
         self._display_key = None
         self._learning_view = None
         self.focus = -1
-        self.composition = ""
         self.converted = False
         self.resizing = False
         self.editing = False
         self._cursor = None
         self._resize_origin = None
         self.predicting = False
-        self._clear_cands()
+
+    def _drop_head(self, count: int, reading: str) -> None:
+        # The directions the committed reading gives each press (the thumbs
+        # of one press alternate); the remaining chords of a press keep it.
+        chosen = Plan(self._lattice()).directions(0, count, reading)
+        del self.tokens[:count]
+        if self._cursor is not None:
+            self._cursor = max(0, self._cursor - count)
+        remaining = {t.press for t in self.tokens if isinstance(t, AmbShift)}
+        for press, dirs in chosen.items():
+            if press in remaining and dirs and dirs != SIDES:
+                self._carry[press] = dirs
 
     def _commit_prefix(self) -> str:
         """部分確定 (Ctrl+↓): commit the first interval only.
@@ -1867,16 +1811,8 @@ class ImeSession:
         self._note_commit(text, None if head.raw else head)
         self._partial = True
         self._display_key = None
-        # The directions the committed reading gives each press (the thumbs
-        # of one press alternate); the remaining chords of a press keep it.
-        chosen = Plan(self._lattice()).directions(head.start, head.end, head.selected.reading)
-        del self.tokens[:end]
-        if self._cursor is not None:
-            self._cursor = max(0, self._cursor - end)
-        remaining = {t.press for t in self.tokens if isinstance(t, AmbShift)}
-        for press, dirs in chosen.items():
-            if press in remaining and dirs and dirs != SIDES:
-                self._carry[press] = dirs
+        self._drop_head(end, head.selected.reading)
+        self._clear_cands()
         self.segments = self.segments[1:]
         if self.editing:
             self._cursor = None
@@ -1885,9 +1821,7 @@ class ImeSession:
             segment.start -= end
             segment.end -= end
         self._word_starts = {b - end for b in self._word_starts if b >= end}
-        self.composition = "".join(s.selected.surface for s in self.segments)
         self.focus = _first_stop(self.segments, self.converted)
-        self._clear_cands()
         # The idle prediction names a clause of the list before the commit: it is looked for again.
         self._clear_suggestion()
         self._suggest_dirty = self.prediction == "auto" and not self.converted
@@ -1912,14 +1846,7 @@ class ImeSession:
             self._clear_input()
             return text
         self._partial = True
-        chosen = Plan(self._lattice()).directions(0, 1, head.selected.reading[0])
-        del self.tokens[0]
-        if self._cursor is not None:
-            self._cursor = max(0, self._cursor - 1)
-        remaining = {t.press for t in self.tokens if isinstance(t, AmbShift)}
-        for press, dirs in chosen.items():
-            if press in remaining and dirs and dirs != SIDES:
-                self._carry[press] = dirs
+        self._drop_head(1, head.selected.reading[0])
         self._end_alnum()
         self._refresh()
         return text

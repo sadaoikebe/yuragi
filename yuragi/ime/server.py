@@ -37,6 +37,7 @@ import json
 import sys
 from pathlib import Path
 
+from yuragi.ime.bunsetsu import Candidate
 from yuragi.ime.candidates import candidate_note
 from yuragi.ime.key_display import KeyDisplay
 from yuragi.ime.session import ImeSession, Layout
@@ -98,6 +99,15 @@ def apply_op(sess: ImeSession, msg: dict) -> str:
     return commit
 
 
+def candidate_fields(rows: list[Candidate]) -> dict:
+    fields = {"candidates": [c.surface for c in rows],
+              "candidate_kinds": [c.kind for c in rows]}
+    notes = [candidate_note(c) for c in rows]
+    if any(notes):
+        fields["candidate_notes"] = notes
+    return fields
+
+
 def suggestion_fields(sess: ImeSession) -> dict:
     fields = {}
     if sess.suggest_at is not None:
@@ -106,11 +116,7 @@ def suggestion_fields(sess: ImeSession) -> dict:
         rows = sess.suggestion.rows
         display = KeyDisplay(sess.keyboard, sys.platform)
         fields["suggestion_hint"] = display.suggestion_hint(sess.keymap.prediction_keys())
-        fields.update(suggesting=True, candidates=[c.surface for c in rows], cand_index=-1,
-                      candidate_kinds=[c.kind for c in rows])
-        notes = [candidate_note(c) for c in rows]
-        if any(notes):
-            fields["candidate_notes"] = notes
+        fields.update(suggesting=True, cand_index=-1, **candidate_fields(rows))
     return fields
 
 
@@ -125,6 +131,7 @@ def suggestion_reply(sess: ImeSession, msg: dict, *, busy: bool = False) -> dict
 def snapshot(sess: ImeSession, op, *, eat: bool | None = None,
              key_global: str | None = None, again: bool = False) -> dict:
     """The reply for the session's state; the caller fills in commit."""
+    fields = candidate_fields(sess.rows)
     reply = {
         "direct": sess.direct,
         "input_mode": sess.input_mode,
@@ -137,20 +144,20 @@ def snapshot(sess: ImeSession, op, *, eat: bool | None = None,
         "fsm": sess.fsm.state,
         "n_tokens": len(sess.tokens),
         "timer": sess.fsm.timer_deadline,
-        "candidates": sess.candidates,
+        "candidates": fields["candidates"],
         "cand_index": sess.cand_index,
         "segments": sess.segment_snapshot(),
         "focus": sess.focus,
         "candidate_page": sess.candidate_page,
-        "candidate_kinds": sess.candidate_kinds,
+        "candidate_kinds": fields["candidate_kinds"],
         "has_next_page": sess.has_next_page,
         "predicting": sess.predicting,
         "pending": False,
     }
     if ranges := sess.ambiguous_ranges():
         reply["ambiguous_ranges"] = ranges
-    if any(sess.candidate_notes):
-        reply["candidate_notes"] = sess.candidate_notes
+    if "candidate_notes" in fields:
+        reply["candidate_notes"] = fields["candidate_notes"]
     reply.update(suggestion_fields(sess))
     if (caret := sess.caret) is not None:
         reply["caret"] = caret
