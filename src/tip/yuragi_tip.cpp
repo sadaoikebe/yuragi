@@ -20,91 +20,29 @@
 #include <tsattrs.h>
 #include <ctffunc.h>
 #include <inputscope.h>
-#include <sddl.h>
-#include <userenv.h>
 
 #include <algorithm>
-#include <atomic>
-#include <cstdarg>
 #include <cstdio>
 #include <cwchar>
 #include <deque>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
+#include <wrl/client.h>
 
-#include "resource.h"
+#include "attributes.h"
+#include "broker_link.h"
+#include "com_object.h"
+#include "icons.h"
+#include "tip_common.h"
 #include "tip_json.h"
 #include "tip_logic.h"
-#include "tip_peer.h"
 #include "tip_popup.h"
-
-#ifndef YURAGI_TAG
-#define YURAGI_TAG "dev"
-#endif
 
 using tip_logic::Link;
 using tip_logic::Message;
 using tip_logic::Mode;
-using tip_logic::Notice;
-
-// {A7C4E201-0B3A-4F11-9E61-0C1A0B7E0A01}
-static const CLSID CLSID_YuragiTip = {
-    0xa7c4e201, 0x0b3a, 0x4f11, {0x9e, 0x61, 0x0c, 0x1a, 0x0b, 0x7e, 0x0a, 0x01}};
-// {A7C4E202-0B3A-4F11-9E61-0C1A0B7E0A01}
-static const GUID GUID_YuragiProfile = {
-    0xa7c4e202, 0x0b3a, 0x4f11, {0x9e, 0x61, 0x0c, 0x1a, 0x0b, 0x7e, 0x0a, 0x01}};
-// {A7C4E206-0B3A-4F11-9E61-0C1A0B7E0A01}
-static const GUID GUID_YuragiToggle = {
-    0xa7c4e206, 0x0b3a, 0x4f11, {0x9e, 0x61, 0x0c, 0x1a, 0x0b, 0x7e, 0x0a, 0x01}};
-static const GUID kCats[] = {
-    GUID_TFCAT_TIP_KEYBOARD,
-    GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
-    GUID_TFCAT_TIPCAP_COMLESS,
-    GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
-    GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
-    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
-};
-
-static LONG g_locks = 0;
-static HINSTANCE g_hinst = nullptr;
-static bool g_log = false;  // tip.json "log": true
-
-static const wchar_t kProductKey[] = L"Software\\yuragi-ime";
-
-// Only when tip.json asks for it: every application writes here.
-static void Log(const wchar_t* fmt, ...) {
-    if (!g_log) return;
-    wchar_t path[MAX_PATH];
-    GetTempPathW(MAX_PATH, path);
-    wcscat_s(path, L"yuragi_tip.log");
-    FILE* f = nullptr;
-    _wfopen_s(&f, path, L"ab");
-    if (!f) return;
-    wchar_t buf[1024];
-    va_list ap;
-    va_start(ap, fmt);
-    _vsnwprintf_s(buf, _TRUNCATE, fmt, ap);  // vswprintf_s ends the host application on overflow
-    va_end(ap);
-    char line[sizeof(buf) / sizeof(buf[0]) * 3 + 1];  // UTF-8, one line per call
-    int n = WideCharToMultiByte(CP_UTF8, 0, buf, -1, line, (int)sizeof(line) - 1, nullptr, nullptr);
-    if (n > 0) {
-        line[n - 1] = '\n';
-        fwrite(line, 1, (size_t)n, f);
-    }
-    fclose(f);
-}
-
-static std::wstring Utf8ToWide(const std::string& s) {
-    if (s.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring w(n, 0);
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
-    return w;
-}
+using Microsoft::WRL::ComPtr;
 
 // Key times for the chord FSM: the high-resolution counter.
 static ULONGLONG NowMs() {
@@ -129,39 +67,47 @@ static tip_logic::Mods HeldMods() {
     return m;
 }
 
-static bool CompartmentSet(ITfCompartmentMgr* cm, REFGUID guid) {
-    ITfCompartment* c = nullptr;
-    bool set = false;
+// A compartment's value as a LONG, when it has one.
+static std::optional<LONG> ReadCompartment(ITfCompartmentMgr* cm, REFGUID guid) {
+    std::optional<LONG> value;
+    ComPtr<ITfCompartment> c;
     if (SUCCEEDED(cm->GetCompartment(guid, &c)) && c) {
         VARIANT v;
         VariantInit(&v);
-        if (SUCCEEDED(c->GetValue(&v)) && v.vt == VT_I4 && v.lVal) set = true;
+        if (SUCCEEDED(c->GetValue(&v)) && v.vt == VT_I4) value = v.lVal;
         VariantClear(&v);
-        c->Release();
     }
-    return set;
+    return value;
+}
+
+static bool WriteCompartment(ITfCompartmentMgr* cm, TfClientId id, REFGUID guid, LONG value) {
+    ComPtr<ITfCompartment> c;
+    if (FAILED(cm->GetCompartment(guid, &c)) || !c) return false;
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = VT_I4;
+    v.lVal = value;
+    const bool changed = SUCCEEDED(c->SetValue(id, &v));
+    VariantClear(&v);
+    return changed;
 }
 
 // Disabled or empty contexts are not ours (SampleIME / CorvusSKK / Mozc).
 // Why the focused field takes no keys, or nullptr when it does.
 static const wchar_t* DisabledReason(ITfThreadMgr* tm) {
     if (!tm) return L"no-thread-manager";
-    ITfDocumentMgr* dm = nullptr;
+    ComPtr<ITfDocumentMgr> dm;
     if (FAILED(tm->GetFocus(&dm)) || !dm) return L"no-focus-document";
-    ITfContext* ctx = nullptr;
-    if (FAILED(dm->GetTop(&ctx)) || !ctx) {
-        dm->Release();
-        return L"no-context";
-    }
+    ComPtr<ITfContext> ctx;
+    if (FAILED(dm->GetTop(&ctx)) || !ctx) return L"no-context";
     const wchar_t* reason = nullptr;
-    ITfCompartmentMgr* cm = nullptr;
-    if (SUCCEEDED(ctx->QueryInterface(IID_ITfCompartmentMgr, (void**)&cm)) && cm) {
-        if (CompartmentSet(cm, GUID_COMPARTMENT_KEYBOARD_DISABLED)) reason = L"keyboard-disabled";
-        else if (CompartmentSet(cm, GUID_COMPARTMENT_EMPTYCONTEXT)) reason = L"empty-context";
-        cm->Release();
+    ComPtr<ITfCompartmentMgr> cm;
+    if (SUCCEEDED(ctx->QueryInterface(IID_ITfCompartmentMgr, &cm)) && cm) {
+        if (ReadCompartment(cm.Get(), GUID_COMPARTMENT_KEYBOARD_DISABLED).value_or(0))
+            reason = L"keyboard-disabled";
+        else if (ReadCompartment(cm.Get(), GUID_COMPARTMENT_EMPTYCONTEXT).value_or(0))
+            reason = L"empty-context";
     }
-    ctx->Release();
-    dm->Release();
     return reason;
 }
 
@@ -170,49 +116,20 @@ static bool KeyboardDisabled(ITfThreadMgr* tm) { return DisabledReason(tm) != nu
 // The thread's open/close (DESIGN「オンとオフ」), or nothing while no one has set it.
 static std::optional<bool> KeyboardOpen(ITfThreadMgr* tm) {
     if (!tm) return std::nullopt;
-    ITfCompartmentMgr* cm = nullptr;
-    if (FAILED(tm->QueryInterface(IID_ITfCompartmentMgr, (void**)&cm)) || !cm) return std::nullopt;
-    std::optional<bool> open;
-    ITfCompartment* c = nullptr;
-    if (SUCCEEDED(cm->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &c)) && c) {
-        VARIANT v;
-        VariantInit(&v);
-        if (SUCCEEDED(c->GetValue(&v)) && v.vt == VT_I4) open = v.lVal != 0;
-        VariantClear(&v);
-        c->Release();
-    }
-    cm->Release();
-    return open;
+    ComPtr<ITfCompartmentMgr> cm;
+    if (FAILED(tm->QueryInterface(IID_ITfCompartmentMgr, &cm)) || !cm) return std::nullopt;
+    const auto value = ReadCompartment(cm.Get(), GUID_COMPARTMENT_KEYBOARD_OPENCLOSE);
+    if (!value) return std::nullopt;
+    return *value != 0;
 }
 
 static bool KeyboardClosed(ITfThreadMgr* tm) { return !tm || KeyboardOpen(tm) == false; }
 
 static bool SetKeyboardOpen(ITfThreadMgr* tm, TfClientId id, bool open) {
     if (!tm || id == TF_CLIENTID_NULL) return false;
-    ITfCompartmentMgr* cm = nullptr;
-    if (FAILED(tm->QueryInterface(IID_ITfCompartmentMgr, (void**)&cm)) || !cm) return false;
-    bool changed = false;
-    ITfCompartment* c = nullptr;
-    if (SUCCEEDED(cm->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &c)) && c) {
-        VARIANT v;
-        VariantInit(&v);
-        v.vt = VT_I4;
-        v.lVal = open ? 1 : 0;
-        changed = SUCCEEDED(c->SetValue(id, &v));
-        VariantClear(&v);
-        c->Release();
-    }
-    cm->Release();
-    return changed;
-}
-
-static std::wstring DllDir() {
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(g_hinst, path, MAX_PATH);
-    std::wstring s(path);
-    size_t slash = s.find_last_of(L"\\/");
-    if (slash != std::wstring::npos) s.resize(slash);
-    return s;
+    ComPtr<ITfCompartmentMgr> cm;
+    if (FAILED(tm->QueryInterface(IID_ITfCompartmentMgr, &cm)) || !cm) return false;
+    return WriteCompartment(cm.Get(), id, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, open ? 1 : 0);
 }
 
 static bool ReadJsonFile(const std::wstring& path, tip_json::Value& value) {
@@ -244,465 +161,13 @@ struct TipConfig {
     }
 };
 
-// -- the broker: whether this process may start it (DESIGN「ブローカーを起動する条件」) --------------------------
-
-static std::wstring PipeName() {
-    std::wstring name = L"\\\\.\\pipe\\yuragi-ime-";
-    HANDLE token = nullptr;
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
-        DWORD size = 0;
-        GetTokenInformation(token, TokenUser, nullptr, 0, &size);
-        std::vector<BYTE> buffer(size);
-        if (GetTokenInformation(token, TokenUser, buffer.data(), size, &size)) {
-            LPWSTR sid = nullptr;
-            if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, &sid)) {
-                name += sid;
-                LocalFree(sid);
-            }
-        }
-        CloseHandle(token);
-    }
-    DWORD session = 0;
-    ProcessIdToSessionId(GetCurrentProcessId(), &session);
-    return name + L"-" + std::to_wstring(session);
-}
-
-static bool TagMatches() {
-    wchar_t value[128];
-    DWORD size = sizeof value;
-    if (RegGetValueW(HKEY_CURRENT_USER, kProductKey, L"Tag", RRF_RT_REG_SZ, nullptr, value, &size) !=
-        ERROR_SUCCESS)
-        return false;
-    return Utf8ToWide(YURAGI_TAG) == value;
-}
-
-// Medium integrity exactly, and not an app container: neither sandboxed (it
-// could not read the dictionary) nor elevated (the broker must not run as admin).
-static bool MediumIntegrity() {
-    HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
-    bool medium = false;
-    DWORD container = 0, size = sizeof container;
-    bool app_container = GetTokenInformation(token, TokenIsAppContainer, &container, size, &size) &&
-                         container;
-    size = 0;
-    GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &size);
-    std::vector<BYTE> buffer(size);
-    if (!app_container &&
-        GetTokenInformation(token, TokenIntegrityLevel, buffer.data(), size, &size)) {
-        auto label = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buffer.data());
-        DWORD rid = *GetSidSubAuthority(label->Label.Sid,
-                                        *GetSidSubAuthorityCount(label->Label.Sid) - 1);
-        medium = rid >= SECURITY_MANDATORY_MEDIUM_RID && rid < SECURITY_MANDATORY_HIGH_RID;
-    }
-    CloseHandle(token);
-    return medium;
-}
-
-// Whether this process may start the broker (DESIGN「ブローカーを起動する条件」).
-// Every condition must hold. The broker's own single-instance lock and
-// CONNECT_MIN_INTERVAL_MS bound how often it is started; there is no count.
-static bool MaySpawn() { return TagMatches() && MediumIntegrity(); }
-
-// The broker beside this DLL (Program Files: nobody else can replace it),
-// away from the application's job, with no handles and the user's default
-// environment. A failure is not retried here (DESIGN「ブローカーを起動する条件」).
-static bool SpawnBroker() {
-    std::wstring exe = DllDir() + L"\\yuragi-broker.exe";
-    std::wstring command = L"\"" + exe + L"\"";
-    LPVOID environment = nullptr;
-    HANDLE token = nullptr;
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token)) {
-        CreateEnvironmentBlock(&environment, token, FALSE);
-        CloseHandle(token);
-    }
-    STARTUPINFOW si = {};
-    si.cb = sizeof si;
-    PROCESS_INFORMATION pi = {};
-    std::wstring dir = DllDir();
-    BOOL made = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
-                               CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB |
-                                   CREATE_UNICODE_ENVIRONMENT,
-                               environment, dir.c_str(), &si, &pi);
-    DWORD error = made ? 0 : GetLastError();
-    if (environment) DestroyEnvironmentBlock(environment);
-    if (!made) {
-        Log(L"broker not started (error %lu)", error);
-        return false;
-    }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    Log(L"broker started");
-    return true;
-}
-
-// -- the connection (DESIGN「接続」) ----------------------------------------------------------
-
-static std::wstring ParentDir(const std::wstring& path) {
-    size_t slash = path.find_last_of(L"\\/");
-    return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
-}
-static bool SamePath(const std::wstring& a, const std::wstring& b) {
-    return CompareStringOrdinal(a.c_str(), (int)a.size(), b.c_str(), (int)b.size(), TRUE) == CSTR_EQUAL;
-}
-
-// DESIGN「通信」: the pipe's server is a broker of this installation, not whoever made a
-// pipe of that name while there was no broker. Its executable is yuragi-broker.exe beside
-// this DLL, or in another version's folder beside this one's (an application that stays
-// open across an update keeps the old DLL, DESIGN「インストールと更新」).
-// An application in an AppContainer (UWP, the Start menu's search box) may not open the
-// broker's process: there, the pipe's maker is checked instead (tip_peer::MadeByThisUser).
-static bool ServedByBroker(HANDLE pipe) {
-    ULONG pid = 0;
-    if (!GetNamedPipeServerProcessId(pipe, &pid)) return false;
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!process) return GetLastError() == ERROR_ACCESS_DENIED && tip_peer::MadeByThisUser(pipe);
-    wchar_t path[MAX_PATH];
-    DWORD size = MAX_PATH;
-    bool named = QueryFullProcessImageNameW(process, 0, path, &size);
-    CloseHandle(process);
-    if (!named) return false;
-    const std::wstring exe(path, size), dir = ParentDir(exe), mine = DllDir();
-    return SamePath(exe, dir + L"\\yuragi-broker.exe") &&
-           (SamePath(dir, mine) || SamePath(ParentDir(dir), ParentDir(mine)));
-}
-
-// One pipe and one reader thread per Tip. The thread waits for the pipe, the
-// stop signal and the connect signal, and polls only while it waits for a pipe
-// to appear (Open). Each line read is queued and the TIP's window is told;
-// writes come from the UI thread.
-class BrokerLink {
-    friend struct TipFocusTest;
-public:
-    struct Item {
-        enum Kind { Line, Connected, Lost, Unreachable, NotAllowed, Connecting } kind;
-        std::string line;
-    };
-
-    BrokerLink() = default;
-    ~BrokerLink() { Stop(); }
-
-    void Start(HWND notify, UINT message) {
-        notify_ = notify;
-        message_ = message;
-        name_ = PipeName();
-        // Started again after Stop (the TIP deactivated and activated again): the attempt
-        // or connection that was stopped is gone.
-        idle_ = true;
-        queue_.clear();
-        stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        connect_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        arrived_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        write_done_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        thread_ = std::thread([this] { Run(); });
-    }
-    void Stop() {
-        if (!thread_.joinable()) return;
-        SetEvent(stop_);
-        thread_.join();
-        for (HANDLE h : {stop_, connect_, arrived_, write_done_}) CloseHandle(h);
-        stop_ = connect_ = arrived_ = write_done_ = nullptr;
-    }
-    // Neither connected nor trying: only then does a connect signal start an attempt,
-    // so no signal is left behind to start another one right after (DESIGN「接続」).
-    bool Idle() const { return idle_; }
-    void RequestConnect() {
-        idle_ = false;
-        SetEvent(connect_);
-    }
-    bool Connected() {
-        std::lock_guard<std::mutex> lock(pipe_lock_);
-        return pipe_ != INVALID_HANDLE_VALUE;
-    }
-    HANDLE Arrived() const { return arrived_; }
-
-    // From the UI thread, bounded: a write that does not finish in budget_ms
-    // is cancelled and reported as failed (that key passes through).
-    bool Write(const std::string& line, DWORD budget_ms) {
-        std::lock_guard<std::mutex> lock(pipe_lock_);
-        if (pipe_ == INVALID_HANDLE_VALUE) return false;
-        return WriteTo(pipe_, write_done_, line, budget_ms);
-    }
-
-    // Let the broker bring a window to the front: only the application in front can give
-    // that right, and this runs inside it (the settings window is started by the broker).
-    void AllowForeground() {
-        std::lock_guard<std::mutex> lock(pipe_lock_);
-        ULONG pid = 0;
-        if (pipe_ != INVALID_HANDLE_VALUE && GetNamedPipeServerProcessId(pipe_, &pid))
-            AllowSetForegroundWindow(pid);
-    }
-
-    bool Pop(Item& item) {
-        std::lock_guard<std::mutex> lock(queue_lock_);
-        if (queue_.empty()) return false;
-        item = std::move(queue_.front());
-        queue_.pop_front();
-        return true;
-    }
-
-private:
-    static bool WriteTo(HANDLE pipe, HANDLE done, const std::string& line, DWORD budget_ms) {
-        std::string data = line + "\n";
-        OVERLAPPED ov = {};
-        ResetEvent(done);
-        ov.hEvent = done;
-        DWORD written = 0;
-        if (!WriteFile(pipe, data.data(), (DWORD)data.size(), nullptr, &ov)) {
-            if (GetLastError() != ERROR_IO_PENDING) return false;
-            if (WaitForSingleObject(done, budget_ms) != WAIT_OBJECT_0) {
-                CancelIoEx(pipe, &ov);
-                GetOverlappedResult(pipe, &ov, &written, TRUE);
-                return false;
-            }
-        }
-        return GetOverlappedResult(pipe, &ov, &written, FALSE) && written == data.size();
-    }
-
-    void Push(Item item) {
-        {
-            std::lock_guard<std::mutex> lock(queue_lock_);
-            queue_.push_back(std::move(item));
-        }
-        SetEvent(arrived_);
-        PostMessageW(notify_, message_, 0, 0);
-    }
-
-    bool Stopping() { return WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0; }
-
-    void Run() {
-        for (;;) {
-            HANDLE waits[] = {stop_, connect_};
-            if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) return;
-            Item::Kind why = Item::Unreachable;
-            HANDLE pipe = Open(why);
-            if (pipe == INVALID_HANDLE_VALUE) {
-                if (Stopping()) return;
-                idle_ = true;
-                Push({why, {}});
-                continue;
-            }
-            // The hello goes first; only then may the UI thread write (keys).
-            HANDLE hello_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-            bool greeted = WriteTo(pipe, hello_done, tip_logic::Hello(),
-                                   tip_logic::KEY_BUDGET_MS);
-            CloseHandle(hello_done);
-            if (!greeted) {
-                CloseHandle(pipe);
-                idle_ = true;
-                Push({Item::Unreachable, {}});
-                continue;
-            }
-            {
-                std::lock_guard<std::mutex> lock(pipe_lock_);
-                pipe_ = pipe;
-            }
-            Push({Item::Connected, {}});
-            Read(pipe);
-            Close();
-            if (Stopping()) return;
-            idle_ = true;
-            Push({Item::Lost, {}});
-        }
-    }
-
-    void Close() {
-        std::lock_guard<std::mutex> lock(pipe_lock_);
-        if (pipe_ != INVALID_HANDLE_VALUE) CloseHandle(pipe_);
-        pipe_ = INVALID_HANDLE_VALUE;
-    }
-
-    // The pipe; when there is none, maybe start the broker (DESIGN「ブローカーを起動する条件」) and wait for
-    // its pipe at most BROKER_WAIT_MS, looking every BROKER_POLL_MS.
-    HANDLE Open(Item::Kind& why) {
-        bool spawned = false;
-        ULONGLONG deadline = 0;
-        for (;;) {
-            // The server may only identify this client, never act as it. Writing is
-            // FILE_WRITE_DATA, all an app package is given (DESIGN「通信」).
-            HANDLE pipe = CreateFileW(name_.c_str(), GENERIC_READ | FILE_WRITE_DATA, 0, nullptr,
-                                      OPEN_EXISTING,
-                                      FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
-                                      nullptr);
-            if (pipe != INVALID_HANDLE_VALUE) {
-                if (ServedByBroker(pipe)) return pipe;
-                CloseHandle(pipe);
-                Log(L"pipe refused: its server is not the broker");
-                why = Item::NotAllowed;
-                return INVALID_HANDLE_VALUE;
-            }
-            DWORD error = GetLastError();
-            if (error == ERROR_ACCESS_DENIED) {
-                why = Item::NotAllowed;  // e.g. a sandbox the pipe does not admit (DESIGN「通信」)
-                return INVALID_HANDLE_VALUE;
-            }
-            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PIPE_BUSY) {
-                why = Item::Unreachable;
-                return INVALID_HANDLE_VALUE;
-            }
-            if (error == ERROR_FILE_NOT_FOUND && !spawned) {
-                if (!MaySpawn()) {
-                    why = Item::NotAllowed;
-                    return INVALID_HANDLE_VALUE;
-                }
-                if (!SpawnBroker()) {
-                    why = Item::Unreachable;
-                    return INVALID_HANDLE_VALUE;
-                }
-                spawned = true;
-                deadline = GetTickCount64() + tip_logic::BROKER_WAIT_MS;
-                Push({Item::Connecting, {}});
-            }
-            if (!spawned) deadline = deadline ? deadline : GetTickCount64() + tip_logic::BROKER_WAIT_MS;
-            if (GetTickCount64() >= deadline) {
-                why = Item::Unreachable;
-                return INVALID_HANDLE_VALUE;
-            }
-            if (WaitForSingleObject(stop_, tip_logic::BROKER_POLL_MS) == WAIT_OBJECT_0)
-                return INVALID_HANDLE_VALUE;
-        }
-    }
-
-    void Read(HANDLE pipe) {
-        HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        std::string buffer;
-        char chunk[16384];
-        for (;;) {
-            OVERLAPPED ov = {};
-            ov.hEvent = done;
-            ResetEvent(done);
-            DWORD n = 0;
-            if (!ReadFile(pipe, chunk, sizeof chunk, nullptr, &ov) && GetLastError() != ERROR_IO_PENDING)
-                break;
-            HANDLE waits[] = {stop_, done};
-            if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0) {
-                CancelIoEx(pipe, &ov);
-                GetOverlappedResult(pipe, &ov, &n, TRUE);
-                break;
-            }
-            if (!GetOverlappedResult(pipe, &ov, &n, FALSE) || n == 0) break;
-            buffer.append(chunk, n);
-            size_t start = 0;
-            for (size_t nl; (nl = buffer.find('\n', start)) != std::string::npos; start = nl + 1)
-                Push({Item::Line, buffer.substr(start, nl - start)});
-            buffer.erase(0, start);
-        }
-        CloseHandle(done);
-    }
-
-    HWND notify_ = nullptr;
-    UINT message_ = 0;
-    std::wstring name_;
-    HANDLE stop_ = nullptr, connect_ = nullptr, arrived_ = nullptr, write_done_ = nullptr;
-    std::mutex pipe_lock_, queue_lock_;
-    HANDLE pipe_ = INVALID_HANDLE_VALUE;
-    std::deque<Item> queue_;
-    std::atomic<bool> idle_{true};
-    std::thread thread_;
-};
-
-// -- display attributes ----------------------------------------------------------------
-
-// Published display attributes in tip_logic::InputAttribute order.
-static const GUID kAttributeGuids[] = {
-    {0xa7c4e203, 0x0b3a, 0x4f11, {0x9e,0x61,0x0c,0x1a,0x0b,0x7e,0x0a,0x01}},
-    {0xa7c4e204, 0x0b3a, 0x4f11, {0x9e,0x61,0x0c,0x1a,0x0b,0x7e,0x0a,0x01}},
-    {0xa7c4e205, 0x0b3a, 0x4f11, {0x9e,0x61,0x0c,0x1a,0x0b,0x7e,0x0a,0x01}},
-    {0x321fb88f, 0x14f4, 0x4ae2, {0x97,0xc6,0x6b,0xe8,0xc3,0x08,0x39,0x47}},
-    {0xab6ca933, 0xa20a, 0x481c, {0xac,0x9b,0xa1,0x3a,0xaa,0xf7,0x08,0x47}},
-};
-static constexpr int kAttributeCount = ARRAYSIZE(kAttributeGuids);
-static TF_DISPLAYATTRIBUTE DefaultAttribute(int index) {
-    TF_DISPLAYATTRIBUTE a{};
-    a.crText.type = TF_CT_NONE; a.crBk.type = TF_CT_NONE;
-    if (index == tip_logic::LightGrayInput || index == tip_logic::DarkGrayInput) {
-        a.crText.type = TF_CT_COLORREF;
-        a.crText.cr = index == tip_logic::LightGrayInput ? 0xa0a0a0 : 0x6d6d6d;
-        index = tip_logic::RawInput;
-    }
-    a.crLine.type = TF_CT_NONE;
-    a.lsStyle = index == tip_logic::RawInput ? TF_LS_DOT : TF_LS_SOLID;
-    a.fBoldLine = index == tip_logic::FocusedSegment;
-    a.bAttr = index == tip_logic::RawInput ? TF_ATTR_INPUT :
-              (index == tip_logic::Converted ? TF_ATTR_CONVERTED : TF_ATTR_TARGET_CONVERTED);
-    return a;
-}
-class AttributeInfo final : public ITfDisplayAttributeInfo {
-    LONG refs_ = 1;
-    int index_;
-    TF_DISPLAYATTRIBUTE attribute_;
-public:
-    explicit AttributeInfo(int i) : index_(i), attribute_(DefaultAttribute(i)) { InterlockedIncrement(&g_locks); }
-    ~AttributeInfo() { InterlockedDecrement(&g_locks); }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** pp) override {
-        if (!pp) return E_POINTER;
-        *pp = nullptr;
-        if (id != IID_IUnknown && id != IID_ITfDisplayAttributeInfo) return E_NOINTERFACE;
-        *pp = static_cast<ITfDisplayAttributeInfo*>(this); AddRef(); return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs_); }
-    ULONG STDMETHODCALLTYPE Release() override {
-        LONG n = InterlockedDecrement(&refs_); if (!n) delete this; return n;
-    }
-    HRESULT STDMETHODCALLTYPE GetGUID(GUID* g) override {
-        if (!g) return E_POINTER; *g = kAttributeGuids[index_]; return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE GetDescription(BSTR* b) override {
-        if (!b) return E_POINTER;
-        const wchar_t* names[] = {L"yuragi input", L"yuragi converted", L"yuragi focused segment",
-                                  L"yuragi ambiguous input (light gray)", L"yuragi ambiguous input (dark gray)"};
-        *b = SysAllocString(names[index_]); return *b ? S_OK : E_OUTOFMEMORY;
-    }
-    HRESULT STDMETHODCALLTYPE GetAttributeInfo(TF_DISPLAYATTRIBUTE* a) override {
-        if (!a) return E_POINTER; *a = attribute_; return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE SetAttributeInfo(const TF_DISPLAYATTRIBUTE* a) override {
-        if (!a) return E_POINTER; attribute_ = *a; return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE Reset() override { attribute_ = DefaultAttribute(index_); return S_OK; }
-};
-class AttributeEnum final : public IEnumTfDisplayAttributeInfo {
-    LONG refs_ = 1;
-    ULONG index_ = 0;
-public:
-    AttributeEnum() { InterlockedIncrement(&g_locks); }
-    ~AttributeEnum() { InterlockedDecrement(&g_locks); }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** pp) override {
-        if (!pp) return E_POINTER;
-        *pp = nullptr;
-        if (id != IID_IUnknown && id != IID_IEnumTfDisplayAttributeInfo) return E_NOINTERFACE;
-        *pp = static_cast<IEnumTfDisplayAttributeInfo*>(this); AddRef(); return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs_); }
-    ULONG STDMETHODCALLTYPE Release() override {
-        LONG n = InterlockedDecrement(&refs_); if (!n) delete this; return n;
-    }
-    HRESULT STDMETHODCALLTYPE Clone(IEnumTfDisplayAttributeInfo** pp) override {
-        if (!pp) return E_POINTER;
-        auto* e = new AttributeEnum(); e->index_ = index_; *pp = e; return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE Next(ULONG count, ITfDisplayAttributeInfo** infos, ULONG* fetched) override {
-        if (!infos || (!fetched && count != 1)) return E_POINTER;
-        ULONG n = 0;
-        while (n < count && index_ < kAttributeCount) infos[n++] = new AttributeInfo((int)index_++);
-        if (fetched) *fetched = n;
-        return n == count ? S_OK : S_FALSE;
-    }
-    HRESULT STDMETHODCALLTYPE Reset() override { index_ = 0; return S_OK; }
-    HRESULT STDMETHODCALLTYPE Skip(ULONG count) override {
-        ULONG n = (std::min)(count, static_cast<ULONG>(kAttributeCount) - index_); index_ += n;
-        return n == count ? S_OK : S_FALSE;
-    }
-};
-
 static std::optional<uint32_t> TextForeground(ITfContext* ctx, TfEditCookie ec, ITfRange* range) {
-    ITfReadOnlyProperty* prop = nullptr;
+    ComPtr<ITfReadOnlyProperty> prop;
     HRESULT hr = ctx->GetAppProperty(TSATTRID_Font_Style_Color, &prop);
     if (!prop) return std::nullopt;
     VARIANT v;
     VariantInit(&v);
     if (hr == S_OK) hr = prop->GetValue(ec, range, &v);
-    prop->Release();
     std::optional<uint32_t> color;
     if (hr == S_OK) {
         switch (v.vt) {
@@ -721,7 +186,7 @@ static std::optional<uint32_t> TextForeground(ITfContext* ctx, TfEditCookie ec, 
 static tip_logic::Scope FieldScope(ITfContext* ctx, TfEditCookie ec, ITfRange* range) {
     using tip_logic::Scope;
     Scope kind = Scope::Unavailable;
-    ITfReadOnlyProperty* prop = nullptr;
+    ComPtr<ITfReadOnlyProperty> prop;
     HRESULT property_hr = ctx->GetAppProperty(GUID_PROP_INPUTSCOPE, &prop);
     if (property_hr == S_FALSE) return Scope::Allowed;
     if (property_hr == S_OK) {
@@ -731,8 +196,8 @@ static tip_logic::Scope FieldScope(ITfContext* ctx, TfEditCookie ec, ITfRange* r
         if (SUCCEEDED(hr) && v.vt == VT_EMPTY) {
             kind = Scope::Allowed;
         } else if (SUCCEEDED(hr) && v.vt == VT_UNKNOWN && v.punkVal) {
-            ITfInputScope* scope = nullptr;
-            if (SUCCEEDED(v.punkVal->QueryInterface(IID_ITfInputScope, (void**)&scope))) {
+            ComPtr<ITfInputScope> scope;
+            if (SUCCEEDED(v.punkVal->QueryInterface(IID_ITfInputScope, &scope))) {
                 InputScope* scopes = nullptr;
                 UINT count = 0;
                 if (SUCCEEDED(scope->GetInputScopes(&scopes, &count))) {
@@ -742,11 +207,9 @@ static tip_logic::Scope FieldScope(ITfContext* ctx, TfEditCookie ec, ITfRange* r
                             kind = Scope::Password;
                 }
                 CoTaskMemFree(scopes);
-                scope->Release();
             }
         }
         VariantClear(&v);
-        prop->Release();
     }
     return kind;
 }
@@ -756,9 +219,9 @@ static tip_logic::Scope SelectionScope(ITfContext* ctx, TfEditCookie ec) {
     ULONG fetched = 0;
     if (FAILED(ctx->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) || !fetched)
         return tip_logic::Scope::Unavailable;
-    auto scope = FieldScope(ctx, ec, selection.range);
-    selection.range->Release();
-    return scope;
+    ComPtr<ITfRange> range;
+    range.Attach(selection.range);
+    return FieldScope(ctx, ec, range.Get());
 }
 
 // -- composition and its edits ------------------------------------------------------
@@ -766,30 +229,20 @@ static tip_logic::Scope SelectionScope(ITfContext* ctx, TfEditCookie ec) {
 static bool SameObject(IUnknown* a, IUnknown* b) {
     if (!a || !b) return false;
     if (a == b) return true;
-    IUnknown *x = nullptr, *y = nullptr;
-    bool same = SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&x))) &&
-                SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(&y))) && x && x == y;
-    if (x) x->Release();
-    if (y) y->Release();
-    return same;
+    ComPtr<IUnknown> x, y;
+    return SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&x))) &&
+           SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(&y))) && x && x.Get() == y.Get();
 }
-
-struct ReleaseContext {
-    void operator()(ITfContext* ctx) const { ctx->Release(); }
-};
-using ContextPtr = std::unique_ptr<ITfContext, ReleaseContext>;
 
 // The host may move the range twice before the next message. Even cleanup
 // needs the edit cookie of its current owner, which need not have focus.
-static ContextPtr CompositionOwner(ITfComposition* composition) {
+static ComPtr<ITfContext> CompositionOwner(ITfComposition* composition) {
     if (!composition) return {};
-    ITfRange* range = nullptr;
-    ITfContext* owner = nullptr;
-    composition->AddRef();
-    if (SUCCEEDED(composition->GetRange(&range)) && range) range->GetContext(&owner);
-    if (range) range->Release();
-    composition->Release();
-    return ContextPtr(owner);
+    ComPtr<ITfComposition> kept(composition);
+    ComPtr<ITfRange> range;
+    ComPtr<ITfContext> owner;
+    if (SUCCEEDED(kept->GetRange(&range)) && range) range->GetContext(&owner);
+    return owner;
 }
 
 struct CompositionState {
@@ -805,9 +258,9 @@ struct CompositionState {
                    editing == o.editing && segments == o.segments && ambiguous_ranges == o.ambiguous_ranges;
         }
     };
-    ITfContext* ctx;
-    ITfComposition* composition = nullptr;
-    ITfRange* commit_end = nullptr;
+    ComPtr<ITfContext> ctx;
+    ComPtr<ITfComposition> composition;
+    ComPtr<ITfRange> commit_end;
     long long commit_seq = 0;
     long long applied_seq = 0;
     bool track_commit;
@@ -817,15 +270,9 @@ struct CompositionState {
     std::optional<Shown> shown;  // while composition is set
     std::vector<Message> pending;
     CompositionState(ITfContext* c, bool track)
-        : ctx(c), track_commit(track), disconnected(track) { ctx->AddRef(); }
-    ~CompositionState() {
-        if (commit_end) commit_end->Release();
-        if (composition) composition->Release();
-        ctx->Release();
-    }
+        : ctx(c), track_commit(track), disconnected(track) {}
     void BreakContinuity() {
-        if (commit_end) commit_end->Release();
-        commit_end = nullptr;
+        commit_end.Reset();
         commit_seq = 0;
         disconnected = true;
     }
@@ -834,7 +281,7 @@ struct CompositionState {
     std::shared_ptr<CompositionState> Transfer(ITfContext* dest, bool track) {
         auto next = std::make_shared<CompositionState>(dest, track);
         active = false;
-        std::swap(next->composition, composition);
+        next->composition.Swap(composition);
         next->pending.swap(pending);
         next->applied_seq = applied_seq;
         next->show_candidates = show_candidates;
@@ -858,7 +305,7 @@ static LONG Utf16Offset(const std::wstring& text, int codepoints) {
 static void PlacePopup(TfEditCookie ec, ITfContext* ctx, ITfRange* caret, TipPopup& popup,
                        bool log_candidates = false) {
     if (!popup.HasRows()) return;
-    ITfContextView* view = nullptr;
+    ComPtr<ITfContextView> view;
     bool positioned = false;
     if (SUCCEEDED(ctx->GetActiveView(&view))) {
         RECT rect{};
@@ -871,7 +318,6 @@ static void PlacePopup(TfEditCookie ec, ITfContext* ctx, ITfRange* caret, TipPop
             if (positioned && first_show)
                 Log(L"candidate shown window=%p t=%llu", static_cast<void*>(popup.Window()), NowMs());
         }
-        view->Release();
     }
     if (!positioned) popup.Hide();
 }
@@ -879,42 +325,32 @@ static void PlacePopup(TfEditCookie ec, ITfContext* ctx, ITfRange* caret, TipPop
 using RetiredStates = std::vector<std::shared_ptr<CompositionState>>;
 static constexpr UINT kKeysMessage = WM_APP + 2;
 
-class EditSession final : public ITfEditSession {
+class EditSession final : public ComObject<EditSession, ITfEditSession> {
 public:
+    void* InterfaceFor(REFIID riid) {
+        if (riid != IID_IUnknown && riid != IID_ITfEditSession) return nullptr;
+        return static_cast<ITfEditSession*>(this);
+    }
     enum Kind { Apply, Finalize, Position };
     EditSession(Kind kind, std::shared_ptr<CompositionState> state, ITfCompositionSink* sink,
                 const TfGuidAtom* atoms, TipPopup& candidate, RetiredStates* retired, HWND keys)
         : kind_(kind), state_(std::move(state)), sink_(sink), candidate_(candidate), retired_(retired),
           keys_(keys) {
-        sink_->AddRef();
         for (int i = 0; i < kAttributeCount; ++i) atoms_[i] = atoms[i];
     }
     ~EditSession() {
         if (kind_ == Position) state_->position_pending = false;
-        sink_->Release();
     }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** pp) override {
-        if (!pp) return E_POINTER;
-        *pp = nullptr;
-        if (riid != IID_IUnknown && riid != IID_ITfEditSession) return E_NOINTERFACE;
-        *pp = static_cast<ITfEditSession*>(this); AddRef(); return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs_); }
-    ULONG STDMETHODCALLTYPE Release() override {
-        LONG n = InterlockedDecrement(&refs_); if (!n) delete this; return n;
-    }
-
     HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie ec) override {
         if (state_->suspended && kind_ != Finalize) return S_OK;
         if (kind_ == Position) {
             state_->position_pending = false;
             if (!state_->active || !state_->composition || !state_->show_candidates ||
                 !candidate_.HasRows()) return S_OK;
-            ITfRange* caret = nullptr;
+            ComPtr<ITfRange> caret;
             if (SUCCEEDED(state_->composition->GetRange(&caret))) {
                 caret->Collapse(ec, TF_ANCHOR_END);
-                PlacePopup(ec, state_->ctx, caret, candidate_, g_log);
-                caret->Release();
+                PlacePopup(ec, state_->ctx.Get(), caret.Get(), candidate_, g_log);
             }
             return S_OK;
         }
@@ -923,7 +359,7 @@ public:
         // Synchronous edits can overtake queued asynchronous cleanup: finish
         // the retired compositions of this context first (keeping their text).
         for (const auto& old : *retired_) {
-            if (old->ctx == state_->ctx && old->composition) {
+            if (old->ctx.Get() == state_->ctx.Get() && old->composition) {
                 HRESULT hr = FinalizeState(ec, old);
                 if (FAILED(hr)) {
                     // The replies waiting here are not written; they count as applied, as when the
@@ -982,26 +418,22 @@ private:
     HRESULT End(TfEditCookie ec, const std::shared_ptr<CompositionState>& state) {
         if (!state->composition) return S_OK;
         state->ending = true;
-        ITfComposition* comp = state->composition;
-        state->composition = nullptr;
+        ComPtr<ITfComposition> comp;
+        comp.Swap(state->composition);
         state->shown.reset();
         HRESULT hr = comp->EndComposition(ec);
-        comp->Release();
         state->ending = false;
         return hr;
     }
     // DESIGN「見えている文字の確定」: the text stays as shown; only the conversion ends.
     HRESULT FinalizeState(TfEditCookie ec, const std::shared_ptr<CompositionState>& state) {
         if (!state->composition) return S_OK;
-        ITfRange* range = nullptr;
+        ComPtr<ITfRange> range;
         HRESULT hr = state->composition->GetRange(&range);
         if (SUCCEEDED(hr)) {
-            ITfProperty* prop = nullptr;
-            if (SUCCEEDED(state->ctx->GetProperty(GUID_PROP_ATTRIBUTE, &prop))) {
-                prop->Clear(ec, range);
-                prop->Release();
-            }
-            range->Release();
+            ComPtr<ITfProperty> prop;
+            if (SUCCEEDED(state->ctx->GetProperty(GUID_PROP_ATTRIBUTE, &prop)))
+                prop->Clear(ec, range.Get());
         }
         return End(ec, state);
     }
@@ -1020,28 +452,27 @@ private:
                                       caret_position, reply.converted, editing};
         // The same preedit again: no text, attribute or selection change reaches the application.
         const bool unchanged = !commit && state_->composition && state_->shown == shown;
-        ITfContext* ctx = state_->ctx;
-        ITfRange* range = nullptr;
+        ITfContext* ctx = state_->ctx.Get();
+        ComPtr<ITfRange> range;
         HRESULT hr = S_OK;
         if (state_->composition) {
             hr = state_->composition->GetRange(&range);
-            if (SUCCEEDED(hr) && !unchanged) hr = range->SetText(ec, 0, text.data(), (LONG)text.size());
+            if (SUCCEEDED(hr) && !unchanged)
+                hr = range->SetText(ec, 0, text.data(), (LONG)text.size());
         } else if (!text.empty()) {
-            ITfInsertAtSelection* ins = nullptr;
-            hr = ctx->QueryInterface(IID_ITfInsertAtSelection, (void**)&ins);
+            ComPtr<ITfInsertAtSelection> ins;
+            hr = ctx->QueryInterface(IID_ITfInsertAtSelection, &ins);
             if (SUCCEEDED(hr)) {
                 // Acquire ownership before inserting preedit. StartComposition
                 // can return S_OK with a null composition when the app rejects it.
                 hr = commit ? ins->InsertTextAtSelection(ec, 0, text.data(), (LONG)text.size(), &range) :
                               ins->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, L"", 0, &range);
-                ins->Release();
             }
             if (SUCCEEDED(hr) && range && !commit) {
-                ITfContextComposition* cc = nullptr;
-                hr = ctx->QueryInterface(IID_ITfContextComposition, (void**)&cc);
+                ComPtr<ITfContextComposition> cc;
+                hr = ctx->QueryInterface(IID_ITfContextComposition, &cc);
                 if (SUCCEEDED(hr)) {
-                    hr = cc->StartComposition(ec, range, sink_, &state_->composition);
-                    cc->Release();
+                    hr = cc->StartComposition(ec, range.Get(), sink_.Get(), &state_->composition);
                     if (SUCCEEDED(hr)) {
                         if (!state_->composition) hr = E_FAIL;
                         else if (state_->suspended) defer_preedit_ = true;
@@ -1050,24 +481,19 @@ private:
                 }
             }
         }
-        if (FAILED(hr) || !range) {
-            if (range) range->Release();
-            return commit && SUCCEEDED(hr) ? E_FAIL : hr;
-        }
+        if (FAILED(hr) || !range) return commit && SUCCEEDED(hr) ? E_FAIL : hr;
         // SetText can also reenter the focus sink. Do not move the selection
         // in the old field after the host has handed off the range.
-        if (!commit && !text.empty() && (state_->suspended || !state_->active)) {
-            range->Release();
-            return hr;
-        }
-        ITfProperty* prop = nullptr;
+        if (!commit && !text.empty() && (state_->suspended || !state_->active)) return hr;
+        ComPtr<ITfProperty> prop;
         if (!unchanged && SUCCEEDED(ctx->GetProperty(GUID_PROP_ATTRIBUTE, &prop))) {
-            prop->Clear(ec, range);
+            prop->Clear(ec, range.Get());
             if (!commit && !text.empty()) {
                 // Ask once for the original foreground before applying our own color.
                 auto ambiguous = reply.ambiguous_ranges.empty() ? tip_logic::RawInput :
-                                 tip_logic::AmbiguousInput(TextForeground(ctx, ec, range));
-                Attribute(ec, prop, range, atoms_[reply.converted ? tip_logic::Converted : tip_logic::RawInput]);
+                                 tip_logic::AmbiguousInput(TextForeground(ctx, ec, range.Get()));
+                Attribute(ec, prop.Get(), range.Get(),
+                          atoms_[reply.converted ? tip_logic::Converted : tip_logic::RawInput]);
                 // Raw input already has the default attribute across the whole range.
                 const auto& ranges = reply.converted ? reply.segments : reply.ambiguous_ranges;
                 const size_t count = reply.converted || ambiguous != tip_logic::RawInput ? ranges.size() : 0;
@@ -1075,7 +501,7 @@ private:
                     const auto& seg = ranges[i];
                     LONG start = Utf16Offset(text, seg.display_start);
                     LONG end = Utf16Offset(text, seg.display_end);
-                    ITfRange* part = nullptr;
+                    ComPtr<ITfRange> part;
                     if (SUCCEEDED(range->Clone(&part))) {
                         LONG moved = 0;
                         part->Collapse(ec, TF_ANCHOR_START);
@@ -1085,14 +511,12 @@ private:
                         auto attribute = !reply.converted ? ambiguous :
                                          !focused ? tip_logic::Converted :
                                          editing ? tip_logic::RawInput : tip_logic::FocusedSegment;
-                        Attribute(ec, prop, part, atoms_[attribute]);
-                        part->Release();
+                        Attribute(ec, prop.Get(), part.Get(), atoms_[attribute]);
                     }
                 }
             }
-            prop->Release();
         }
-        ITfRange* caret = nullptr;
+        ComPtr<ITfRange> caret;
         HRESULT caret_hr = range->Clone(&caret);
         if (SUCCEEDED(caret_hr)) {
             caret_hr = caret->Collapse(ec, caret_position >= 0 ? TF_ANCHOR_START : TF_ANCHOR_END);
@@ -1106,11 +530,11 @@ private:
         if (SUCCEEDED(caret_hr)) {
             if (!unchanged) {
                 TF_SELECTION selection{};
-                selection.range = caret; selection.style.ase = TF_AE_NONE;
+                selection.range = caret.Get(); selection.style.ase = TF_AE_NONE;
                 caret_hr = ctx->SetSelection(ec, 1, &selection);
             }
             if (!commit && reply.ShowsCandidates())
-                PlacePopup(ec, ctx, caret, candidate_, g_log);
+                PlacePopup(ec, ctx, caret.Get(), candidate_, g_log);
         }
         if (commit || text.empty()) hr = End(ec, state_);
         else if (SUCCEEDED(caret_hr)) state_->shown = std::move(shown);
@@ -1126,128 +550,62 @@ private:
                 if (SUCCEEDED(caret->SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_BACKWARD))) {
                     state_->commit_end = caret;
                     state_->commit_seq = reply.seq;
-                    caret = nullptr;
+                    caret.Reset();
                 } else {
                     state_->BreakContinuity();
                 }
             }
         }
-        if (caret) caret->Release();
-        range->Release();
         return hr;
     }
 
-    LONG refs_ = 1;
     Kind kind_;
     bool defer_preedit_ = false;
     std::shared_ptr<CompositionState> state_;
-    ITfCompositionSink* sink_;
+    ComPtr<ITfCompositionSink> sink_;
     TfGuidAtom atoms_[kAttributeCount];
     TipPopup& candidate_;
     RetiredStates* retired_;
     HWND keys_;
 };
 
-// -- the taskbar glyph (DESIGN「状態」) --------------------------------------------------------
-
-// The taskbar input indicator (Windows 8+) shows only an item whose guidItem
-// is GUID_LBI_INPUTMODE, drawn from its icon. The DLL has no icon resource,
-// so the glyph is rendered at run time in the taskbar's foreground colour.
-static bool TaskbarIsLight() {
-    DWORD value = 0, size = sizeof(value);
-    return RegGetValueW(HKEY_CURRENT_USER,
-               L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-               L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS
-           && value != 0;
-}
-// Sized for the taskbar's scale, not this application's: in a DPI-unaware application
-// GetSystemMetrics answers at 96 dpi (16 px) while a 150 % taskbar shows 24 px.
-static HICON MakeModeIcon(const wchar_t* glyph, bool faint) {
-    UINT dpi = GetDpiForWindow(FindWindowW(L"Shell_TrayWnd", nullptr));
-    if (!dpi) dpi = GetDpiForSystem();  // no taskbar (Explorer restarting)
-    int cx = GetSystemMetricsForDpi(SM_CXSMICON, dpi), cy = GetSystemMetricsForDpi(SM_CYSMICON, dpi);
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-    bi.bmiHeader.biWidth = cx; bi.bmiHeader.biHeight = -cy;
-    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
-    void* bits = nullptr;
-    HDC screen = GetDC(nullptr);
-    HDC dc = CreateCompatibleDC(screen);
-    HBITMAP color = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    ReleaseDC(nullptr, screen);
-    if (!dc || !color || !bits) {
-        if (color) DeleteObject(color);
-        if (dc) DeleteDC(dc);
-        return nullptr;
-    }
-    HGDIOBJ old_bmp = SelectObject(dc, color);
-    // White glyph on black; its grey level becomes the alpha below. The font is as tall
-    // as the icon; the glyph is drawn once to find its ink, then again centred on the
-    // ink (centring the text line leaves it small and low, the line has leading).
-    HFONT font = CreateFontW(-cy, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                             ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Yu Gothic UI");
-    HGDIOBJ old_font = SelectObject(dc, font);
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, RGB(255, 255, 255));
-    auto draw = [&](int dx, int dy) {
-        memset(bits, 0, (size_t)cx * cy * 4);
-        RECT rc{dx, dy, cx + dx, cy + dy};
-        DrawTextW(dc, glyph, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        GdiFlush();
-    };
-    draw(0, 0);
-    int left = cx, top = cy, right = -1, bottom = -1;
-    const BYTE* ink = static_cast<const BYTE*>(bits);
-    for (int y = 0; y < cy; ++y)
-        for (int x = 0; x < cx; ++x, ink += 4)
-            if (ink[0] | ink[1] | ink[2]) {
-                left = (std::min)(left, x); right = (std::max)(right, x);
-                top = (std::min)(top, y); bottom = (std::max)(bottom, y);
-            }
-    if (right >= 0) draw((cx - 1 - right - left) / 2, (cy - 1 - bottom - top) / 2);
-    SelectObject(dc, old_font);
-    DeleteObject(font);
-    SelectObject(dc, old_bmp);
-    DeleteDC(dc);
-    BYTE fg = TaskbarIsLight() ? 0 : 255;
-    auto* px = static_cast<BYTE*>(bits);
-    for (int i = 0; i < cx * cy; ++i, px += 4) {
-        BYTE a = (std::max)(px[0], (std::max)(px[1], px[2]));
-        if (faint) a = (BYTE)(a * 2 / 5);  // "ゆ" drawn faint while preparing
-        px[0] = px[1] = px[2] = fg; px[3] = a;
-    }
-    HBITMAP mask = CreateBitmap(cx, cy, 1, 1, nullptr);
-    ICONINFO ii{};
-    ii.fIcon = TRUE; ii.hbmColor = color; ii.hbmMask = mask;
-    HICON icon = mask ? CreateIconIndirect(&ii) : nullptr;
-    if (mask) DeleteObject(mask);
-    DeleteObject(color);
-    return icon;
-}
-
 // -- the one-line notice (DESIGN「小さな表示」) ------------------------------------------------------
 
-static const wchar_t* NoticeText(Notice n) {
-    switch (n) {
-        case Notice::Stopped: return L"日本語変換が止まっています。タスクバーの「!」を右クリックしてください";
-        case Notice::None: break;
-    }
-    return L"";
-}
+static constexpr const wchar_t kStoppedNotice[] =
+    L"日本語変換が止まっています。タスクバーの「!」を右クリックしてください";
 
 class ReadSession;
 
-class Tip final : public ITfTextInputProcessorEx,
-            public ITfKeyEventSink,
-            public ITfThreadMgrEventSink,
-            public ITfCompositionSink,
-            public ITfDisplayAttributeProvider,
-            public ITfLangBarItemButton,
-            public ITfSource,
-            public ITfTextLayoutSink,
-            public ITfTextEditSink,
-            public ITfCompartmentEventSink {
+// One AdviseSink registration on a TSF source: holds the source and cookie; Remove unadvises once.
+class SinkRegistration {
+public:
+    ~SinkRegistration() { Remove(); }
+    bool Add(IUnknown* target, REFIID sink_iid, IUnknown* sink) {
+        Remove();
+        if (!target) return false;
+        ComPtr<ITfSource> source;
+        if (FAILED(target->QueryInterface(IID_ITfSource, &source))) return false;
+        DWORD cookie = TF_INVALID_COOKIE;
+        if (FAILED(source->AdviseSink(sink_iid, sink, &cookie))) return false;
+        source_.Swap(source);
+        cookie_ = cookie;
+        return true;
+    }
+    void Remove() {
+        if (cookie_ != TF_INVALID_COOKIE && source_) source_->UnadviseSink(cookie_);
+        source_.Reset();
+        cookie_ = TF_INVALID_COOKIE;
+    }
+    bool Active() const { return cookie_ != TF_INVALID_COOKIE && source_; }
+
+private:
+    ComPtr<ITfSource> source_;
+    DWORD cookie_ = TF_INVALID_COOKIE;
+};
+
+class Tip final : public ComObject<Tip, ITfTextInputProcessorEx, ITfKeyEventSink, ITfThreadMgrEventSink,
+                                   ITfCompositionSink, ITfDisplayAttributeProvider, ITfLangBarItemButton,
+                                   ITfSource, ITfTextLayoutSink, ITfTextEditSink, ITfCompartmentEventSink> {
     enum class Action { Pass, Send, ObserveAlt, Global, Buffer };
     enum class SendResult { Sent, Unavailable, FocusMoved };
     enum class ReplayResult { Sent, Retry, FocusMoved, Foreground, Failed };
@@ -1286,43 +644,22 @@ public:
         InterlockedIncrement(&g_locks);
     }
     ~Tip() { InterlockedDecrement(&g_locks); }
-
-    // -- IUnknown -----------------------------------------------------------------
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** pp) override {
-        if (!pp) return E_POINTER;
+    void* InterfaceFor(REFIID riid) {
         if (riid == IID_IUnknown || riid == IID_ITfTextInputProcessor ||
-            riid == IID_ITfTextInputProcessorEx) {
-            *pp = static_cast<ITfTextInputProcessorEx*>(this);
-        } else if (riid == IID_ITfKeyEventSink) {
-            *pp = static_cast<ITfKeyEventSink*>(this);
-        } else if (riid == IID_ITfThreadMgrEventSink) {
-            *pp = static_cast<ITfThreadMgrEventSink*>(this);
-        } else if (riid == IID_ITfCompositionSink) {
-            *pp = static_cast<ITfCompositionSink*>(this);
-        } else if (riid == IID_ITfDisplayAttributeProvider) {
-            *pp = static_cast<ITfDisplayAttributeProvider*>(this);
-        } else if (riid == IID_ITfLangBarItem || riid == IID_ITfLangBarItemButton) {
-            *pp = static_cast<ITfLangBarItemButton*>(this);
-        } else if (riid == IID_ITfSource) {
-            *pp = static_cast<ITfSource*>(this);
-        } else if (riid == IID_ITfTextLayoutSink) {
-            *pp = static_cast<ITfTextLayoutSink*>(this);
-        } else if (riid == IID_ITfTextEditSink) {
-            *pp = static_cast<ITfTextEditSink*>(this);
-        } else if (riid == IID_ITfCompartmentEventSink) {
-            *pp = static_cast<ITfCompartmentEventSink*>(this);
-        } else {
-            *pp = nullptr;
-            return E_NOINTERFACE;
-        }
-        AddRef();
-        return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs_); }
-    ULONG STDMETHODCALLTYPE Release() override {
-        LONG n = InterlockedDecrement(&refs_);
-        if (!n) delete this;
-        return n;
+            riid == IID_ITfTextInputProcessorEx)
+            return static_cast<ITfTextInputProcessorEx*>(this);
+        if (riid == IID_ITfKeyEventSink) return static_cast<ITfKeyEventSink*>(this);
+        if (riid == IID_ITfThreadMgrEventSink) return static_cast<ITfThreadMgrEventSink*>(this);
+        if (riid == IID_ITfCompositionSink) return static_cast<ITfCompositionSink*>(this);
+        if (riid == IID_ITfDisplayAttributeProvider)
+            return static_cast<ITfDisplayAttributeProvider*>(this);
+        if (riid == IID_ITfLangBarItem || riid == IID_ITfLangBarItemButton)
+            return static_cast<ITfLangBarItemButton*>(this);
+        if (riid == IID_ITfSource) return static_cast<ITfSource*>(this);
+        if (riid == IID_ITfTextLayoutSink) return static_cast<ITfTextLayoutSink*>(this);
+        if (riid == IID_ITfTextEditSink) return static_cast<ITfTextEditSink*>(this);
+        if (riid == IID_ITfCompartmentEventSink) return static_cast<ITfCompartmentEventSink*>(this);
+        return nullptr;
     }
 
     // -- activation -----------------------------------------------------------------
@@ -1332,26 +669,20 @@ public:
     HRESULT STDMETHODCALLTYPE ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD) override {
         foreground_ = true;
         tm_ = ptim;
-        tm_->AddRef();
         client_ = tid;
         settings_.Load();
         keymap_ = tip_logic::DefaultKeyTable();
         g_log = settings_.log;
-        ITfSource* src = nullptr;
-        if (SUCCEEDED(tm_->QueryInterface(IID_ITfSource, (void**)&src))) {
-            src->AdviseSink(IID_ITfThreadMgrEventSink, (ITfThreadMgrEventSink*)this, &cookie_tm_);
-            src->Release();
-        }
-        ITfKeystrokeMgr* km = nullptr;
-        if (SUCCEEDED(tm_->QueryInterface(IID_ITfKeystrokeMgr, (void**)&km))) {
+        tm_sink_.Add(tm_.Get(), IID_ITfThreadMgrEventSink,
+                     static_cast<ITfThreadMgrEventSink*>(this));
+        ComPtr<ITfKeystrokeMgr> km;
+        if (SUCCEEDED(tm_->QueryInterface(IID_ITfKeystrokeMgr, &km))) {
             km->AdviseKeyEventSink(client_, this, TRUE);
-            km->Release();
         }
-        ITfCategoryMgr* cat = nullptr;
+        ComPtr<ITfCategoryMgr> cat;
         if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
-                                       IID_ITfCategoryMgr, (void**)&cat))) {
+                                       IID_ITfCategoryMgr, &cat))) {
             for (int i = 0; i < kAttributeCount; ++i) cat->RegisterGUID(kAttributeGuids[i], &atoms_[i]);
-            cat->Release();
         }
         EnsureWindow();
         // DESIGN「オンとオフ」: this window's own on/off comes back (off the first time).
@@ -1359,10 +690,9 @@ public:
         SetOpen(!direct_);
         phase_ = direct_ ? tip_logic::Phase::Direct : tip_logic::Phase::Empty;
         PreserveKeys();
-        ITfLangBarItemMgr* lbm = nullptr;
-        if (SUCCEEDED(tm_->QueryInterface(IID_ITfLangBarItemMgr, (void**)&lbm))) {
+        ComPtr<ITfLangBarItemMgr> lbm;
+        if (SUCCEEDED(tm_->QueryInterface(IID_ITfLangBarItemMgr, &lbm))) {
             if (SUCCEEDED(lbm->AddItem(this))) langbar_ = true;
-            lbm->Release();
         }
         link_state_ = Link::Connecting;  // activated again: the last activation's link is gone
         broker_state_.clear();
@@ -1380,44 +710,32 @@ public:
         FinishLocal();
         link_.Stop();
         UnadviseLayout();
-        UnadviseTextEdit();
+        text_edit_sink_.Remove();
         ++focus_generation_;
         KillTimer(hwnd_, kTimerNotice);
         candidate_.Destroy();
         notice_popup_.Destroy();
         if (hwnd_) DestroyWindow(hwnd_);
         hwnd_ = nullptr;
-        if (scope_ctx_) {
-            scope_ctx_->Release();
-            scope_ctx_ = nullptr;
-        }
+        scope_ctx_.Reset();
         UnwatchOpenClose();
         if (tm_) {
             if (langbar_) {
-                ITfLangBarItemMgr* lbm = nullptr;
-                if (SUCCEEDED(tm_->QueryInterface(IID_ITfLangBarItemMgr, (void**)&lbm))) {
+                ComPtr<ITfLangBarItemMgr> lbm;
+                if (SUCCEEDED(tm_->QueryInterface(IID_ITfLangBarItemMgr, &lbm))) {
                     lbm->RemoveItem(this);
-                    lbm->Release();
                 }
                 langbar_ = false;
             }
-            ITfKeystrokeMgr* km = nullptr;
-            if (SUCCEEDED(tm_->QueryInterface(IID_ITfKeystrokeMgr, (void**)&km))) {
-                UnpreserveKeys(km);
+            ComPtr<ITfKeystrokeMgr> km;
+            if (SUCCEEDED(tm_->QueryInterface(IID_ITfKeystrokeMgr, &km))) {
+                UnpreserveKeys(km.Get());
                 km->UnadviseKeyEventSink(client_);
-                km->Release();
             }
-            ITfSource* src = nullptr;
-            if (cookie_tm_ != TF_INVALID_COOKIE &&
-                SUCCEEDED(tm_->QueryInterface(IID_ITfSource, (void**)&src))) {
-                src->UnadviseSink(cookie_tm_);
-                src->Release();
-            }
-            tm_->Release();
-            tm_ = nullptr;
+            tm_sink_.Remove();
+            tm_.Reset();
         }
         client_ = TF_CLIENTID_NULL;
-        cookie_tm_ = TF_INVALID_COOKIE;
         return S_OK;
     }
 
@@ -1432,7 +750,7 @@ public:
     HRESULT STDMETHODCALLTYPE OnChange(REFGUID guid) override {
         if (guid != GUID_COMPARTMENT_KEYBOARD_OPENCLOSE || setting_open_ || !tm_) return S_OK;
         Budget budget(this);
-        const bool direct = KeyboardClosed(tm_);
+        const bool direct = KeyboardClosed(tm_.Get());
         if (direct != direct_ && !pending_mode_seq_) SwitchDirect(direct);
         return S_OK;
     }
@@ -1440,12 +758,12 @@ public:
     HRESULT STDMETHODCALLTYPE OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext* ctx) override {
         Budget budget(this);
-        if (ctx == scope_ctx_ || FocusChanged()) FocusNotice(L"push");
+        if (ctx == scope_ctx_.Get() || FocusChanged()) FocusNotice(L"push");
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnPopContext(ITfContext* ctx) override {
         Budget budget(this);
-        if (ctx == scope_ctx_ || FocusChanged()) FocusNotice(L"pop");
+        if (ctx == scope_ctx_.Get() || FocusChanged()) FocusNotice(L"pop");
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
@@ -1457,11 +775,10 @@ public:
 
     // The application ended the composition (focus moved, etc.): its text is the app's now.
     HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie, ITfComposition* c) override {
-        if (state_ && !state_->ending && SameObject(state_->composition, c)) {
+        if (state_ && !state_->ending && SameObject(state_->composition.Get(), c)) {
             Budget budget(this);
             Log(L"composition terminated by host");
-            state_->composition->Release();
-            state_->composition = nullptr;
+            state_->composition.Reset();
             if (focus_timer_) FocusMoved();
             else {
                 FinishLocal();
@@ -1480,7 +797,7 @@ public:
     HRESULT STDMETHODCALLTYPE OnEndEdit(ITfContext* ctx, TfEditCookie,
                                         ITfEditRecord* record) override {
         auto state = state_;
-        if (!state || !state->commit_end || ctx != state->ctx) return S_OK;
+        if (!state || !state->commit_end || ctx != state->ctx.Get()) return S_OK;
         BOOL ours = FALSE;
         if (SUCCEEDED(ctx->InWriteSession(client_, &ours)) && ours) return S_OK;
         BOOL selection_changed = FALSE;
@@ -1488,14 +805,12 @@ public:
             state->BreakContinuity();
             return S_OK;
         }
-        IEnumTfRanges* changes = nullptr;
+        ComPtr<IEnumTfRanges> changes;
         HRESULT hr = record->GetTextAndPropertyUpdates(TF_GTP_INCL_TEXT, nullptr, 0, &changes);
         if (SUCCEEDED(hr)) {
-            ITfRange* changed = nullptr;
+            ComPtr<ITfRange> changed;
             ULONG fetched = 0;
             hr = changes->Next(1, &changed, &fetched);
-            if (changed) changed->Release();
-            changes->Release();
         }
         if (hr != S_FALSE) state->BreakContinuity();
         return S_OK;
@@ -1549,8 +864,8 @@ public:
             AdoptHeld();
             return S_OK;
         }
-        const bool eligible = ScopeAllowsInput() && !KeyboardDisabled(tm_) &&
-                              (!KeyboardClosed(tm_) || (decision.action == Action::Global &&
+        const bool eligible = ScopeAllowsInput() && !KeyboardDisabled(tm_.Get()) &&
+                              (!KeyboardClosed(tm_.Get()) || (decision.action == Action::Global &&
                                                        tip_logic::WorksClosed(decision.command)));
         if (decision.Eats() && (decision.action == Action::Buffer || carry_.Active() ||
                                !buffered_.empty() || KeysWaiting() || !eligible)) {
@@ -1727,28 +1042,29 @@ public:
         if (!unk || !cookie) return E_INVALIDARG;
         if (riid != IID_ITfLangBarItemSink) return CONNECT_E_CANNOTCONNECT;
         if (lb_sink_) return CONNECT_E_ADVISELIMIT;
-        if (FAILED(unk->QueryInterface(IID_ITfLangBarItemSink, (void**)&lb_sink_))) {
-            lb_sink_ = nullptr;
+        ComPtr<ITfLangBarItemSink> sink;
+        if (FAILED(unk->QueryInterface(IID_ITfLangBarItemSink, &sink))) {
+            lb_sink_.Reset();
             return E_NOINTERFACE;
         }
+        lb_sink_.Swap(sink);
         *cookie = kLangBarCookie;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE UnadviseSink(DWORD cookie) override {
         if (cookie != kLangBarCookie || !lb_sink_) return CONNECT_E_NOCONNECTION;
-        lb_sink_->Release();
-        lb_sink_ = nullptr;
+        lb_sink_.Reset();
         return S_OK;
     }
 
     // Called by the scope and caret edit sessions.
     void ScopeChecked(ITfContext* ctx, uint64_t generation, tip_logic::Scope scope) {
-        if (ctx != scope_ctx_ || generation != focus_generation_) return;
+        if (ctx != scope_ctx_.Get() || generation != focus_generation_) return;
         scope_ = scope;
         if (carry_.Active() || focus_timer_) PostMessageW(hwnd_, kKeysMessage, 0, 0);
     }
     void PlaceNotice(TfEditCookie ec, ITfContext* ctx, ITfRange* caret) {
-        if (notice_ != Notice::None) PlacePopup(ec, ctx, caret, notice_popup_);
+        if (notice_) PlacePopup(ec, ctx, caret, notice_popup_);
     }
     std::shared_ptr<CompositionState> State() { return state_; }
 
@@ -1775,9 +1091,8 @@ private:
             return 0;
         }
         if (self && m == kMenuMessage) {  // no budget around the menu's own message loop
-            self->AddRef();
-            self->ShowKeyboardMenu();
-            self->Release();
+            ComPtr<Tip> keep(self);
+            keep->ShowKeyboardMenu();
             return 0;
         }
         if (self && m == WM_TIMER) {
@@ -1893,7 +1208,7 @@ private:
         TryConnect();
         if (CurrentMode() == Mode::Stopped && !stopped_told_) {
             stopped_told_ = true;
-            ShowNotice(Notice::Stopped);
+            ShowNotice();
         }
     }
 
@@ -2169,41 +1484,41 @@ private:
             if (state_ && !r.commit.empty()) state_->BreakContinuity();
             return;
         }
-        ITfContext* ctx = FocusContext();
+        ComPtr<ITfContext> ctx = FocusContext();
         if (!ctx) {
             if (state_) state_->BreakContinuity();
             return;
         }
-        if (!SameObject(ctx, scope_ctx_) || (state_ && !SameObject(state_->ctx, ctx))) {
-            ctx->Release();
+        if (!SameObject(ctx.Get(), scope_ctx_.Get()) ||
+            (state_ && !SameObject(state_->ctx.Get(), ctx.Get()))) {
             FocusMoved();
             return;
         }
-        if (!state_) state_ = std::make_shared<CompositionState>(ctx, edit_cookie_ != TF_INVALID_COOKIE);
+        if (!state_)
+            state_ = std::make_shared<CompositionState>(ctx.Get(), text_edit_sink_.Active());
         state_->show_candidates = r.ShowsCandidates();
         if (r.commit.empty() && r.composition.empty() && !state_->composition && state_->pending.empty()) {
             // Nothing to write and nothing on screen (the reply to a reset, a key in an empty
             // field): no edit session. The reply is applied as it is.
-            ctx->Release();
             state_->applied_seq = r.seq;
             PostMessageW(hwnd_, kKeysMessage, 0, 0);
             return;
         }
-        if (!layout_ctx_) AdviseLayout(ctx);
-        ctx->Release();
+        if (!layout_ctx_) AdviseLayout(ctx.Get());
         state_->pending.push_back(r);
         RequestEdit(EditSession::Apply, state_, sync);
     }
 
     void RequestEdit(EditSession::Kind kind, std::shared_ptr<CompositionState> state, bool sync) {
-        auto* es = new EditSession(kind, state, this, atoms_, candidate_, &retired_, hwnd_);
+        ComPtr<EditSession> es;
+        es.Attach(new EditSession(kind, state, this, atoms_, candidate_, &retired_, hwnd_));
         HRESULT result = S_OK;
         DWORD flags = (kind == EditSession::Position ? TF_ES_READ : TF_ES_READWRITE) |
                       (sync ? TF_ES_SYNC : TF_ES_ASYNCDONTCARE);
-        HRESULT hr = state->ctx->RequestEditSession(client_, es, flags, &result);
+        HRESULT hr = state->ctx->RequestEditSession(client_, es.Get(), flags, &result);
         if (sync && (hr == TF_E_SYNCHRONOUS || result == TF_E_SYNCHRONOUS))
-            hr = state->ctx->RequestEditSession(client_, es, (flags & ~TF_ES_SYNC) | TF_ES_ASYNCDONTCARE,
-                                                &result);
+            hr = state->ctx->RequestEditSession(client_, es.Get(),
+                                                (flags & ~TF_ES_SYNC) | TF_ES_ASYNCDONTCARE, &result);
         // The application may refuse an edit (a read-only field): nothing more
         // is done about it; the connection is the broker's business, not the app's.
         if (FAILED(hr) || FAILED(result)) {
@@ -2215,7 +1530,6 @@ private:
             } else if (kind == EditSession::Position) state->position_pending = false;
             Log(L"edit refused hr=%08lx result=%08lx", hr, result);
         }
-        es->Release();
     }
 
     void RequestCandidatePosition() {
@@ -2247,9 +1561,9 @@ private:
         }
         UnadviseLayout();
         if (old) {
-            auto owner = CompositionOwner(old->composition);
-            if (owner && !SameObject(owner.get(), old->ctx)) {
-                old = old->Transfer(owner.get(), false);
+            ComPtr<ITfContext> owner = CompositionOwner(old->composition.Get());
+            if (owner && !SameObject(owner.Get(), old->ctx.Get())) {
+                old = old->Transfer(owner.Get(), false);
                 old->active = false;
             }
             retired_.push_back(old);
@@ -2310,7 +1624,7 @@ private:
         }
         const auto phase = focus_phase_;
         focus_phase_ = FocusPhase::Checking;
-        ContextPtr top(FocusContext());
+        ComPtr<ITfContext> top = FocusContext();
         if (!top && event != FocusEvent::Timer && NowMs() < focus_deadline_) {
             focus_phase_ = phase;
             return true;
@@ -2318,9 +1632,9 @@ private:
 
         // GetTop is taken from the focused document. Before a range exists
         // the original context is the only place we can continue a chord.
-        const bool same = SameObject(top.get(), scope_ctx_);
+        const bool same = SameObject(top.Get(), scope_ctx_.Get());
         const bool live = old && old->composition;
-        const bool owns = live ? SameObject(top.get(), CompositionOwner(old->composition).get()) : same;
+        const bool owns = live ? SameObject(top.Get(), CompositionOwner(old->composition.Get()).Get()) : same;
         if (id != focus_timer_) return focus_timer_ != 0;
         if (!foreground_ || !owns) {
             FocusMoved();
@@ -2329,14 +1643,14 @@ private:
         if (phase == FocusPhase::Moving || !same) {
             CheckScope();
             if (id != focus_timer_) return focus_timer_ != 0;
-            if (!SameObject(top.get(), scope_ctx_)) {
+            if (!SameObject(top.Get(), scope_ctx_.Get())) {
                 FocusMoved();
                 return false;
             }
             if (!same) {
-                state_ = old->Transfer(scope_ctx_, edit_cookie_ != TF_INVALID_COOKIE);
+                state_ = old->Transfer(scope_ctx_.Get(), text_edit_sink_.Active());
                 state_->suspended = true;
-                AdviseLayout(scope_ctx_);
+                AdviseLayout(scope_ctx_.Get());
             }
         }
         if (scope_ == Scope::Unknown && NowMs() < focus_deadline_) {
@@ -2375,44 +1689,32 @@ private:
         CheckScope();
     }
 
-    ITfContext* FocusContext() {
-        ITfDocumentMgr* dm = nullptr;
-        if (!tm_ || FAILED(tm_->GetFocus(&dm)) || !dm) return nullptr;
-        ITfContext* ctx = nullptr;
+    ComPtr<ITfContext> FocusContext() {
+        if (!tm_) return {};
+        ComPtr<ITfDocumentMgr> dm;
+        if (FAILED(tm_->GetFocus(&dm)) || !dm) return {};
+        ComPtr<ITfContext> ctx;
         dm->GetTop(&ctx);
-        dm->Release();
         return ctx;
     }
     bool FocusChanged() {
-        ITfContext* ctx = FocusContext();
-        bool changed = ctx != scope_ctx_ && !SameObject(ctx, scope_ctx_);
-        if (ctx) ctx->Release();
-        return changed;
+        ComPtr<ITfContext> ctx = FocusContext();
+        return ctx.Get() != scope_ctx_.Get() && !SameObject(ctx.Get(), scope_ctx_.Get());
     }
 
     void CheckScope();
     tip_logic::KeyContext ReadContext(ITfContext* ctx);
     bool CanReadContext(ITfContext* ctx) {
-        return ctx && ctx == scope_ctx_ && scope_ == Scope::Allowed && Eligible() && !direct_
+        return ctx && ctx == scope_ctx_.Get() && scope_ == Scope::Allowed && Eligible() && !direct_
             && !composing_ && fsm_idle_ && !pending_ && !timer_pending_ && !in_flight_.Waiting()
             && (!state_ || (!state_->composition && state_->pending.empty()))
             && std::none_of(retired_.begin(), retired_.end(), [ctx](const auto& old) {
-                return old->ctx == ctx && old->composition;
+                return old->ctx.Get() == ctx && old->composition;
             });
     }
 
-    void UnadviseTextEdit() {
-        if (edit_cookie_ == TF_INVALID_COOKIE) return;
-        ITfSource* src = nullptr;
-        if (SUCCEEDED(scope_ctx_->QueryInterface(IID_ITfSource, (void**)&src))) {
-            src->UnadviseSink(edit_cookie_);
-            src->Release();
-        }
-        edit_cookie_ = TF_INVALID_COOKIE;
-    }
-
     // -- keys and replay -------------------------------------------------------------------
-    bool Eligible() { return tm_ && !KeyboardDisabled(tm_) && !KeyboardClosed(tm_); }
+    bool Eligible() { return tm_ && !KeyboardDisabled(tm_.Get()) && !KeyboardClosed(tm_.Get()); }
     bool ScopeAllowsInput() const { return tip_logic::AllowsInput(scope_, carry_.Active()); }
     // The window with the keyboard focus, when it is this thread's: keys typed now come here.
     // Not the foreground window: a UWP app's frame belongs to ApplicationFrameHost, while the
@@ -2485,7 +1787,7 @@ private:
     Decision Decide(const Stroke& key, bool buffer = true) {
         using namespace tip_logic;
         if (!tm_ || key.chord.mods.win || UntranslatedJisKey(key.raw, (uint32_t)key.flags)) return {};
-        const bool closed = KeyboardClosed(tm_);
+        const bool closed = KeyboardClosed(tm_.Get());
         const bool can_hold = HoldDuringCarry(key.chord, key.raw, (uint32_t)key.flags,
                                               keymap_.global.count(key.chord.Code()) != 0);
         if (focus_timer_) return {can_hold ? Action::Buffer : Action::Pass};
@@ -2498,7 +1800,7 @@ private:
             NotePass(L"keyboard-closed");
             return {};
         }
-        if (const wchar_t* disabled = DisabledReason(tm_)) {
+        if (const wchar_t* disabled = DisabledReason(tm_.Get())) {
             NotePass(disabled);
             return {};
         }
@@ -2594,10 +1896,11 @@ private:
             auto started = CarryStarted();
             const auto now = NowMs();
             auto key = buffered_.front();
-            const bool eligible = !KeyboardDisabled(tm_) &&
-                (!KeyboardClosed(tm_) || (key.down &&
+            const bool eligible = !KeyboardDisabled(tm_.Get()) &&
+                (!KeyboardClosed(tm_.Get()) || (key.down &&
                  GlobalFor(key.chord.Code(), true) != tip_logic::GlobalCommand::None));
-            const auto delivery = tip_logic::DeliverHeld({scope_ctx_ != nullptr, eligible, scope_}, now, started);
+            const auto delivery =
+                tip_logic::DeliverHeld({scope_ctx_.Get() != nullptr, eligible, scope_}, now, started);
             if (delivery == tip_logic::Deliver::Wait) {
                 ArmTimer(kTimerCarry, *started + tip_logic::KEY_BUDGET_MS);
                 return;
@@ -2618,7 +1921,7 @@ private:
             auto decision = Decide(key, false);
             if (decision.action == Action::Global && RunGlobal(decision.command)) continue;
             if (decision.action == Action::Send) {
-                if (!SendOrReplay(key, scope_ctx_, false)) return;
+                if (!SendOrReplay(key, scope_ctx_.Get(), false)) return;
             } else if (!ReplayHeld(key)) return;
         }
         if (carry_.Active() && buffered_.empty() && !KeysWaiting()) {
@@ -2763,9 +2066,9 @@ private:
             ReplayHeld(key);
             return true;
         }
-        if (KeyboardClosed(tm_)) {
+        if (KeyboardClosed(tm_.Get())) {
             if (!tip_logic::OpensKeyboard(command) || !tip_logic::Toggles(CurrentMode()) ||
-                KeyboardDisabled(tm_) || !ScopeAllowsInput() || !SetOpen(true))
+                KeyboardDisabled(tm_.Get()) || !ScopeAllowsInput() || !SetOpen(true))
                 return false;
             // Windows was off even if our last reported mode was kana.
             if (command == GlobalCommand::Toggle || command == GlobalCommand::On)
@@ -2817,43 +2120,29 @@ private:
     // DESIGN「オンとオフ」: kana input is the keyboard open, direct input closed. Our own change
     // is not news to OnChange.
     bool SetOpen(bool open) {
-        if (KeyboardOpen(tm_) == open) return true;
+        if (KeyboardOpen(tm_.Get()) == open) return true;
         setting_open_ = true;
-        const bool done = SetKeyboardOpen(tm_, client_, open);
+        const bool done = SetKeyboardOpen(tm_.Get(), client_, open);
         setting_open_ = false;
         return done;
     }
     void WatchOpenClose() {
-        ITfCompartmentMgr* cm = nullptr;
-        if (FAILED(tm_->QueryInterface(IID_ITfCompartmentMgr, (void**)&cm)) || !cm) return;
-        if (SUCCEEDED(cm->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &openclose_)) && openclose_) {
-            ITfSource* src = nullptr;
-            if (SUCCEEDED(openclose_->QueryInterface(IID_ITfSource, (void**)&src))) {
-                if (FAILED(src->AdviseSink(IID_ITfCompartmentEventSink,
-                                           static_cast<ITfCompartmentEventSink*>(this), &openclose_cookie_)))
-                    openclose_cookie_ = TF_INVALID_COOKIE;
-                src->Release();
-            }
-        }
-        cm->Release();
+        ComPtr<ITfCompartmentMgr> cm;
+        if (FAILED(tm_->QueryInterface(IID_ITfCompartmentMgr, &cm)) || !cm) return;
+        if (SUCCEEDED(cm->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &openclose_)) && openclose_)
+            openclose_sink_.Add(openclose_.Get(), IID_ITfCompartmentEventSink,
+                                static_cast<ITfCompartmentEventSink*>(this));
     }
     void UnwatchOpenClose() {
         if (!openclose_) return;
-        ITfSource* src = nullptr;
-        if (openclose_cookie_ != TF_INVALID_COOKIE &&
-            SUCCEEDED(openclose_->QueryInterface(IID_ITfSource, (void**)&src))) {
-            src->UnadviseSink(openclose_cookie_);
-            src->Release();
-        }
-        openclose_cookie_ = TF_INVALID_COOKIE;
-        openclose_->Release();
-        openclose_ = nullptr;
+        openclose_sink_.Remove();
+        openclose_.Reset();
     }
 
     void PreserveKeys() {
-        ITfKeystrokeMgr* km = nullptr;
-        if (FAILED(tm_->QueryInterface(IID_ITfKeystrokeMgr, (void**)&km))) return;
-        UnpreserveKeys(km);
+        ComPtr<ITfKeystrokeMgr> km;
+        if (FAILED(tm_->QueryInterface(IID_ITfKeystrokeMgr, &km))) return;
+        UnpreserveKeys(km.Get());
         for (const auto& [code, command] : keymap_.global) {
             unsigned mods = code >> 8;
             UINT vk = code & 0xFF;
@@ -2867,7 +2156,6 @@ private:
             if (SUCCEEDED(km->PreserveKey(client_, guid, &preserved, nullptr, 0)))
                 preserved_.push_back({guid, preserved, code});
         }
-        km->Release();
     }
     void UnpreserveKeys(ITfKeystrokeMgr* km) {
         for (const auto& key : preserved_) km->UnpreserveKey(key.guid, &key.key);
@@ -2876,9 +2164,9 @@ private:
 
     // -- the candidate list and the notice --------------------------------------------------------
     void HideCands() { candidate_.Clear(); }
-    void ShowNotice(Notice n);
+    void ShowNotice();
     void HideNotice() {
-        notice_ = Notice::None;
+        notice_ = false;
         notice_popup_.Clear();
         if (hwnd_) KillTimer(hwnd_, kTimerNotice);
     }
@@ -2886,26 +2174,13 @@ private:
     // -- layout sink ----------------------------------------------------------------------------
     void AdviseLayout(ITfContext* ctx) {
         UnadviseLayout();
-        ITfSource* src = nullptr;
-        if (SUCCEEDED(ctx->QueryInterface(IID_ITfSource, (void**)&src))) {
-            if (SUCCEEDED(src->AdviseSink(IID_ITfTextLayoutSink, (ITfTextLayoutSink*)this,
-                                          &layout_cookie_))) {
-                layout_ctx_ = ctx;
-                layout_ctx_->AddRef();
-            }
-            src->Release();
-        }
+        if (layout_sink_.Add(ctx, IID_ITfTextLayoutSink, static_cast<ITfTextLayoutSink*>(this)))
+            layout_ctx_ = ctx;
     }
     void UnadviseLayout() {
         if (!layout_ctx_) return;
-        ITfSource* src = nullptr;
-        if (SUCCEEDED(layout_ctx_->QueryInterface(IID_ITfSource, (void**)&src))) {
-            src->UnadviseSink(layout_cookie_);
-            src->Release();
-        }
-        layout_ctx_->Release();
-        layout_ctx_ = nullptr;
-        layout_cookie_ = TF_INVALID_COOKIE;
+        layout_sink_.Remove();
+        layout_ctx_.Reset();
     }
 
     void UpdateLangBar() {
@@ -2944,10 +2219,8 @@ private:
         if (hwnd_) PostMessageW(hwnd_, kKeysMessage, 0, 0);
     }
 
-    LONG refs_ = 1;
-    ITfThreadMgr* tm_ = nullptr;
+    ComPtr<ITfThreadMgr> tm_;
     TfClientId client_ = TF_CLIENTID_NULL;
-    DWORD cookie_tm_ = TF_INVALID_COOKIE;
     TfGuidAtom atoms_[kAttributeCount];
     TipConfig settings_;
     std::shared_ptr<CompositionState> state_;
@@ -2968,12 +2241,10 @@ private:
     Scope scope_ = Scope::Unknown;
     HRESULT scope_hr_ = S_OK, scope_result_ = S_OK;  // the scope check's request (NotePass)
     const wchar_t* pass_reason_ = nullptr;  // the last reason NotePass wrote, for this focus
-    ITfContext* scope_ctx_ = nullptr;
+    ComPtr<ITfContext> scope_ctx_;
     uint64_t focus_generation_ = 0;
-    DWORD edit_cookie_ = TF_INVALID_COOKIE;
-    ITfContext* layout_ctx_ = nullptr;
-    DWORD layout_cookie_ = TF_INVALID_COOKIE;
-    Notice notice_ = Notice::None;
+    ComPtr<ITfContext> layout_ctx_;
+    bool notice_ = false;
     bool stopped_told_ = false;
     const char* admin_request_ = nullptr;  // waiting for the connection (OpenAdmin)
     bool direct_ = true;  // kept across Deactivate and ActivateEx: the on/off of this window
@@ -2996,59 +2267,43 @@ private:
     std::optional<uint64_t> menu_generation_;
     std::optional<ULONGLONG> deadline_;  // of the call from Windows being handled (Budget)
     bool langbar_ = false;
-    ITfLangBarItemSink* lb_sink_ = nullptr;
-    ITfCompartment* openclose_ = nullptr;
-    DWORD openclose_cookie_ = TF_INVALID_COOKIE;
+    ComPtr<ITfLangBarItemSink> lb_sink_;
+    ComPtr<ITfCompartment> openclose_;
+    SinkRegistration tm_sink_, text_edit_sink_, layout_sink_, openclose_sink_;
     bool setting_open_ = false;
 };
 
 // Read-only sessions for the input scope, notices, and the input's left context.
-class ReadSession final : public ITfEditSession {
+class ReadSession final : public ComObject<ReadSession, ITfEditSession> {
 public:
     enum Kind { Scope, Caret, Document };
+    void* InterfaceFor(REFIID id) {
+        if (id != IID_IUnknown && id != IID_ITfEditSession) return nullptr;
+        return static_cast<ITfEditSession*>(this);
+    }
     ReadSession(Kind kind, Tip* tip, ITfContext* ctx)
-        : kind_(kind), tip_(tip), ctx_(ctx), generation_(tip->focus_generation_) {
-        tip_->AddRef();
-        ctx_->AddRef();
-    }
-    ~ReadSession() {
-        ctx_->Release();
-        tip_->Release();
-    }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** pp) override {
-        if (!pp) return E_POINTER;
-        *pp = nullptr;
-        if (id != IID_IUnknown && id != IID_ITfEditSession) return E_NOINTERFACE;
-        *pp = static_cast<ITfEditSession*>(this); AddRef(); return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs_); }
-    ULONG STDMETHODCALLTYPE Release() override {
-        LONG n = InterlockedDecrement(&refs_); if (!n) delete this; return n;
-    }
+        : kind_(kind), tip_(tip), ctx_(ctx), generation_(tip->focus_generation_) {}
     HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie ec) override {
         if (kind_ == Scope) {
-            tip_->ScopeChecked(ctx_, generation_, SelectionScope(ctx_, ec));
+            tip_->ScopeChecked(ctx_.Get(), generation_, SelectionScope(ctx_.Get(), ec));
             return S_OK;
         }
         if (kind_ == Document) {
             ReadDocument(ec);
             return S_OK;
         }
-        ITfRange* caret = nullptr;
+        ComPtr<ITfRange> caret;
         auto state = tip_->State();
-        if (state && state->composition && state->ctx == ctx_) {
+        if (state && state->composition && state->ctx.Get() == ctx_.Get()) {
             if (SUCCEEDED(state->composition->GetRange(&caret))) caret->Collapse(ec, TF_ANCHOR_END);
         } else {
             TF_SELECTION selection{};
             ULONG fetched = 0;
             if (SUCCEEDED(ctx_->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) &&
                 fetched)
-                caret = selection.range;
+                caret.Attach(selection.range);
         }
-        if (caret) {
-            tip_->PlaceNotice(ec, ctx_, caret);
-            caret->Release();
-        }
+        if (caret) tip_->PlaceNotice(ec, ctx_.Get(), caret.Get());
         return S_OK;
     }
 
@@ -3057,21 +2312,20 @@ public:
 
 private:
     void ReadDocument(TfEditCookie ec) {
-        if (generation_ != tip_->focus_generation_ || !tip_->CanReadContext(ctx_) ||
+        if (generation_ != tip_->focus_generation_ || !tip_->CanReadContext(ctx_.Get()) ||
             tip_->FocusChanged()) return;
 
         TF_SELECTION selection{};
         ULONG fetched = 0;
         if (FAILED(ctx_->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
             !fetched) return;
-        auto release = [](ITfRange* range) { range->Release(); };
-        std::unique_ptr<ITfRange, decltype(release)> selected(selection.range, release);
-        ITfRange* clone = nullptr;
-        if (FAILED(selected->Clone(&clone))) return;
-        std::unique_ptr<ITfRange, decltype(release)> left(clone, release);
+        ComPtr<ITfRange> selected;
+        selected.Attach(selection.range);
+        ComPtr<ITfRange> left;
+        if (FAILED(selected->Clone(&left))) return;
         if (FAILED(left->Collapse(ec, TF_ANCHOR_START)) ||
-            FieldScope(ctx_, ec, left.get()) != tip_logic::Scope::Allowed ||
-            generation_ != tip_->focus_generation_ || !tip_->CanReadContext(ctx_)) return;
+            FieldScope(ctx_.Get(), ec, left.Get()) != tip_logic::Scope::Allowed ||
+            generation_ != tip_->focus_generation_ || !tip_->CanReadContext(ctx_.Get())) return;
 
         auto state = tip_->State();
         BOOL empty = FALSE;
@@ -3081,7 +2335,7 @@ private:
                 context.disconnected = true;
             } else if (state && state->commit_end) {
                 LONG order;
-                if (SUCCEEDED(left->CompareStart(ec, state->commit_end, TF_ANCHOR_START, &order))) {
+                if (SUCCEEDED(left->CompareStart(ec, state->commit_end.Get(), TF_ANCHOR_START, &order))) {
                     if (order == 0) context.after_commit_seq = state->commit_seq;
                     else state->BreakContinuity();
                 }
@@ -3101,11 +2355,10 @@ private:
         bool clipped = shifted == -limit;
         if (clipped && buffer[0] >= 0xdc00 && buffer[0] <= 0xdfff) {
             // A lone low surrogate at the very start is malformed text.
-            ITfRange* start = nullptr;
+            ComPtr<ITfRange> start;
             if (FAILED(ctx_->GetStart(ec, &start))) return;
             LONG order;
-            HRESULT hr = left->CompareStart(ec, start, TF_ANCHOR_START, &order);
-            start->Release();
+            HRESULT hr = left->CompareStart(ec, start.Get(), TF_ANCHOR_START, &order);
             if (FAILED(hr)) return;
             clipped = order > 0;
         }
@@ -3121,10 +2374,9 @@ private:
         if (size != 0) context.text.emplace(utf8, size);
     }
 
-    LONG refs_ = 1;
     Kind kind_;
-    Tip* tip_;
-    ITfContext* ctx_;
+    ComPtr<Tip> tip_;
+    ComPtr<ITfContext> ctx_;
     uint64_t generation_;
 };
 
@@ -3132,216 +2384,58 @@ private:
 // at" and keys pass through.
 void Tip::CheckScope() {
     ++focus_generation_;
-    UnadviseTextEdit();
-    if (scope_ctx_) scope_ctx_->Release();
+    text_edit_sink_.Remove();
+    scope_ctx_.Reset();
     scope_ctx_ = FocusContext();
     scope_ = Scope::Unknown;
     pass_reason_ = nullptr;
     scope_hr_ = scope_result_ = S_OK;
     if (!scope_ctx_ || client_ == TF_CLIENTID_NULL) return;
-    if (settings_.document_context) {
-        ITfSource* src = nullptr;
-        if (SUCCEEDED(scope_ctx_->QueryInterface(IID_ITfSource, (void**)&src))) {
-            DWORD cookie = TF_INVALID_COOKIE;
-            if (SUCCEEDED(src->AdviseSink(IID_ITfTextEditSink, (ITfTextEditSink*)this, &cookie)))
-                edit_cookie_ = cookie;
-            src->Release();
-        }
-    }
-    auto* es = new ReadSession(ReadSession::Scope, this, scope_ctx_);
+    if (settings_.document_context)
+        text_edit_sink_.Add(scope_ctx_.Get(), IID_ITfTextEditSink,
+                            static_cast<ITfTextEditSink*>(this));
+    ComPtr<ReadSession> es;
+    es.Attach(new ReadSession(ReadSession::Scope, this, scope_ctx_.Get()));
     HRESULT result = S_OK;
-    HRESULT hr = scope_ctx_->RequestEditSession(client_, es, TF_ES_SYNC | TF_ES_READ, &result);
+    HRESULT hr = scope_ctx_->RequestEditSession(client_, es.Get(), TF_ES_SYNC | TF_ES_READ, &result);
     if (hr == TF_E_SYNCHRONOUS || result == TF_E_SYNCHRONOUS)
-        hr = scope_ctx_->RequestEditSession(client_, es, TF_ES_ASYNC | TF_ES_READ, &result);
+        hr = scope_ctx_->RequestEditSession(client_, es.Get(), TF_ES_ASYNC | TF_ES_READ, &result);
     scope_hr_ = hr;
     scope_result_ = result;
-    es->Release();
 }
 
 tip_logic::KeyContext Tip::ReadContext(ITfContext* ctx) {
-    auto* es = new ReadSession(ReadSession::Document, this, ctx);
+    ComPtr<ReadSession> es;
+    es.Attach(new ReadSession(ReadSession::Document, this, ctx));
     ULONGLONG start = NowMs();
     HRESULT result = E_FAIL;
-    HRESULT hr = ctx->RequestEditSession(client_, es, TF_ES_SYNC | TF_ES_READ, &result);
+    HRESULT hr = ctx->RequestEditSession(client_, es.Get(), TF_ES_SYNC | TF_ES_READ, &result);
     tip_logic::KeyContext data;
     if (hr == S_OK && result == S_OK) data = std::move(es->context);
-    if (state_ ? state_->disconnected : edit_cookie_ != TF_INVALID_COOKIE)
+    if (state_ ? state_->disconnected : text_edit_sink_.Active())
         data.disconnected = true;
     Log(L"document context t=%llu elapsed=%llu get_text=%d acquired=%d hr=%08lx result=%08lx",
         start, NowMs() - start, es->called_get_text, data.text.has_value(), hr, result);
-    es->Release();
     return data;
 }
 
-void Tip::ShowNotice(Notice n) {
+void Tip::ShowNotice() {
     if (!hwnd_) return;
-    notice_ = n;
-    notice_popup_.SetRows({{NoticeText(n), {}}});
+    notice_ = true;
+    notice_popup_.SetRows({{kStoppedNotice, {}}});
     KillTimer(hwnd_, kTimerNotice);
-    if (n == Notice::Stopped) ArmTimer(kTimerNotice, NowMs() + tip_logic::NOTICE_SHOW_MS);
+    ArmTimer(kTimerNotice, NowMs() + tip_logic::NOTICE_SHOW_MS);
     // Placed under the caret by a read-only session.
-    ITfContext* ctx = FocusContext();
+    ComPtr<ITfContext> ctx = FocusContext();
     if (!ctx) return;
-    auto* es = new ReadSession(ReadSession::Caret, this, ctx);
+    ComPtr<ReadSession> es;
+    es.Attach(new ReadSession(ReadSession::Caret, this, ctx.Get()));
     HRESULT result = S_OK;
-    ctx->RequestEditSession(client_, es, TF_ES_ASYNCDONTCARE | TF_ES_READ, &result);
-    es->Release();
-    ctx->Release();
+    ctx->RequestEditSession(client_, es.Get(), TF_ES_ASYNCDONTCARE | TF_ES_READ, &result);
 }
 
-class Factory final : public IClassFactory {
-public:
-    LONG refs_ = 1;
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** pp) override {
-        if (!pp) return E_POINTER;
-        if (riid == IID_IUnknown || riid == IID_IClassFactory) {
-            *pp = static_cast<IClassFactory*>(this);
-            AddRef();
-            return S_OK;
-        }
-        *pp = nullptr;
-        return E_NOINTERFACE;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs_); }
-    ULONG STDMETHODCALLTYPE Release() override {
-        LONG n = InterlockedDecrement(&refs_);
-        if (!n) delete this;
-        return n;
-    }
-    HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID riid, void** pp) override {
-        if (outer) return CLASS_E_NOAGGREGATION;
-        auto* t = new Tip();
-        HRESULT hr = t->QueryInterface(riid, pp);
-        t->Release();
-        return hr;
-    }
-    HRESULT STDMETHODCALLTYPE LockServer(BOOL lock) override {
-        if (lock) InterlockedIncrement(&g_locks);
-        else InterlockedDecrement(&g_locks);
-        return S_OK;
-    }
-};
-
-// -- registration (run elevated by packaging/elevated.ps1) ----------
-
-static HRESULT SetSz(HKEY root, const wchar_t* sub, const wchar_t* name, const wchar_t* val) {
-    HKEY k = nullptr;
-    LONG e = RegCreateKeyExW(root, sub, 0, nullptr, 0, KEY_WRITE, nullptr, &k, nullptr);
-    if (e != ERROR_SUCCESS) return HRESULT_FROM_WIN32(e);
-    e = RegSetValueExW(k, name, 0, REG_SZ, (const BYTE*)val, (DWORD)((wcslen(val) + 1) * 2));
-    RegCloseKey(k);
-    return HRESULT_FROM_WIN32(e);
-}
-
-static std::wstring DllPath() {
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(g_hinst, path, MAX_PATH);
-    return path;
-}
-
-static std::wstring GuidStr(const GUID& g) {
-    wchar_t s[64];
-    StringFromGUID2(g, s, 64);
-    return s;
-}
-
-static std::wstring ClsidKey() { return L"Software\\Classes\\CLSID\\" + GuidStr(CLSID_YuragiTip); }
-
-// The machine's registration only (every user's applications load the DLL).
-static HRESULT RegisterCom() {
-    std::wstring clsid = ClsidKey();
-    HRESULT hr = SetSz(HKEY_LOCAL_MACHINE, clsid.c_str(), nullptr, L"ゆらぎ");
-    if (FAILED(hr)) return hr;
-    std::wstring inproc = clsid + L"\\InprocServer32";
-    hr = SetSz(HKEY_LOCAL_MACHINE, inproc.c_str(), nullptr, DllPath().c_str());
-    if (FAILED(hr)) return hr;
-    return SetSz(HKEY_LOCAL_MACHINE, inproc.c_str(), L"ThreadingModel", L"Apartment");
-}
-
-static HRESULT RegisterCategories(BOOL add) {
-    ITfCategoryMgr* cat = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
-                                  IID_ITfCategoryMgr, (void**)&cat);
-    if (FAILED(hr)) return hr;
-    for (const GUID& g : kCats) {
-        HRESULT one = add ? cat->RegisterCategory(CLSID_YuragiTip, g, CLSID_YuragiTip)
-                          : cat->UnregisterCategory(CLSID_YuragiTip, g, CLSID_YuragiTip);
-        if (FAILED(one) && SUCCEEDED(hr)) hr = one;
-    }
-    cat->Release();
-    return hr;
-}
-
-static HRESULT RegisterProfile(BOOL add) {
-    // CorvusSKK / SampleIME: ProfileMgr only. The old Register+AddLanguageProfile
-    // pair plus this API together made Win11 attach the wrong CJK engine.
-    ITfInputProcessorProfileMgr* mgr = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                                  IID_ITfInputProcessorProfileMgr, (void**)&mgr);
-    if (FAILED(hr) || !mgr) return FAILED(hr) ? hr : E_FAIL;
-    LANGID ja = MAKELANGID(LANG_JAPANESE, SUBLANG_JAPANESE_JAPAN);
-    if (add) {
-        std::wstring path = DllPath();
-        hr = mgr->RegisterProfile(CLSID_YuragiTip, ja, GUID_YuragiProfile, L"ゆらぎ",
-                                  (ULONG)wcslen(L"ゆらぎ"), path.c_str(), (ULONG)path.size(),
-                                  (ULONG)-IDI_YURAGI,  // negative: a resource ID, as ExtractIcon reads it
-                                  nullptr, 0, TRUE, 0);
-        mgr->Release();
-        HRESULT categories = RegisterCategories(TRUE);
-        return FAILED(hr) ? hr : categories;
-    }
-    // Categories first: UnregisterProfile deletes the TIP's whole key, categories
-    // included, after which UnregisterCategory fails with E_FAIL.
-    HRESULT categories = RegisterCategories(FALSE);
-    hr = mgr->UnregisterProfile(CLSID_YuragiTip, ja, GUID_YuragiProfile, TF_URP_ALLPROFILES);
-    mgr->Release();
-    return FAILED(categories) ? categories : hr;
-}
-
-BOOL APIENTRY DllMain(HINSTANCE h, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) g_hinst = h;
-    return TRUE;
-}
-
-// A window class outlives the DLL that registered it: one left behind would point at the
-// old WndProc when the DLL is loaded again elsewhere. With no Tip there are no windows.
-STDAPI DllCanUnloadNow() {
-    if (g_locks) return S_FALSE;
-    UnregisterClassW(L"YuragiTip", g_hinst);
-    UnregisterClassW(L"YuragiPopup", g_hinst);
-    return S_OK;
-}
-
-STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv) {
-    if (!IsEqualCLSID(rclsid, CLSID_YuragiTip)) return CLASS_E_CLASSNOTAVAILABLE;
-    auto* f = new Factory();
-    HRESULT hr = f->QueryInterface(riid, ppv);
-    f->Release();
-    return hr;
-}
-
-STDAPI DllRegisterServer() {
-    HRESULT co = CoInitialize(nullptr);
-    HRESULT hr = RegisterCom();
-    if (SUCCEEDED(hr)) hr = RegisterProfile(TRUE);
-    if (SUCCEEDED(co)) CoUninitialize();  // S_FALSE (already initialized) also counts
-    return hr;
-}
-
-// Attempt COM cleanup even if removing the shared TSF profile fails.
-// The profile is shared by the 32- and 64-bit builds (DESIGN「32 ビットのアプリ」): the
-// second to be unregistered finds it gone, which is not a failure.
-STDAPI DllUnregisterServer() {
-    HRESULT co = CoInitialize(nullptr);
-    std::wstring tip_key = L"Software\\Microsoft\\CTF\\TIP\\" + GuidStr(CLSID_YuragiTip);
-    HKEY key = nullptr;
-    HRESULT hr = S_OK;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, tip_key.c_str(), 0, KEY_READ, &key) == ERROR_SUCCESS) {
-        RegCloseKey(key);
-        hr = RegisterProfile(FALSE);
-    }
-    LONG e = RegDeleteTreeW(HKEY_LOCAL_MACHINE, ClsidKey().c_str());
-    if (e != ERROR_SUCCESS && e != ERROR_FILE_NOT_FOUND && SUCCEEDED(hr)) hr = HRESULT_FROM_WIN32(e);
-    if (SUCCEEDED(co)) CoUninitialize();  // S_FALSE (already initialized) also counts
-    return hr;
+HRESULT CreateTip(REFIID riid, void** pp) {
+    ComPtr<Tip> t;
+    t.Attach(new Tip());
+    return t->QueryInterface(riid, pp);
 }

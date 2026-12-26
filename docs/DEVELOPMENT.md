@@ -109,7 +109,7 @@ powershell -ExecutionPolicy Bypass -File .\src\tip\dev-register.ps1   # タグ d
   その前提は、ゆらぎとは別の確認用の TIP と `checks.py` で実機で確かめる。MS-IME の動きを見る道具も同じ所にある（`tools/keyprobe/README.md`）。
   どちらも、ゆらぎ本体のコードには手を入れない。
 
-> **注意**: TIP は `ITfInputProcessorProfileMgr::RegisterProfile` だけで登録する（`yuragi_tip.cpp` の `RegisterProfile`）。
+> **注意**: TIP は `ITfInputProcessorProfileMgr::RegisterProfile` だけで登録する（`registration.cpp` の `RegisterProfile`）。
 > 古い `ITfInputProcessorProfiles::Register` と `AddLanguageProfile` の登録をこれと一緒にすると、Windows 11 では、
 > 入力方式の一覧に出ていても別の CJK のエンジンが付く。登録の仕方を変えたら、`dev-register.ps1` で入れ直し、
 > 一覧から選んだときにゆらぎの「ゆ」が出て変換できることを確かめる。

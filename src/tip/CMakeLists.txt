@@ -22,9 +22,23 @@ add_custom_command(OUTPUT "${KEY_TABLE}"
 add_custom_target(tip_key_table DEPENDS "${KEY_TABLE}")
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+set(TIP_SPLIT
+  broker_link.cpp
+  attributes.cpp
+  icons.cpp
+  registration.cpp
+  tip_common.cpp
+)
+
 if(WIN32)
   add_library(yuragi_tip SHARED
     yuragi_tip.cpp
+    ${TIP_SPLIT}
+    com_object.h
+    tip_common.h
+    broker_link.h
+    attributes.h
+    icons.h
     tip_json.h
     tip_logic.h
     tip_popup.h
@@ -91,7 +105,7 @@ if(TIP_BUILD_TESTS)
   if(WIN32)
     # Compile the TIP into each test, without registering or activating it.
     foreach(test IN ITEMS tip_link tip_focus)
-      add_executable(${test}_test tests/${test}_test.cpp)
+      add_executable(${test}_test tests/${test}_test.cpp ${TIP_SPLIT})
       add_dependencies(${test}_test tip_key_table)
       target_include_directories(${test}_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
       target_compile_features(${test}_test PRIVATE cxx_std_17)

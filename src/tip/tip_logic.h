@@ -411,9 +411,6 @@ inline std::vector<int> MenuFor(Mode mode) {
     return {};
 }
 
-// The one-line notice under the caret (DESIGN「小さな表示」).
-enum class Notice { None, Stopped };
-
 // -- keys -------------------------------------------------------------------------
 
 struct Mods {
