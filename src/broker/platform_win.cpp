@@ -21,7 +21,6 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
-#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -693,11 +692,7 @@ public:
                 if (key == KEY_IO) Completed(static_cast<Op*>(overlapped), bytes, error);
                 else if (key == KEY_ENGINE) Engine(reinterpret_cast<EngineEvent*>(overlapped));
                 else if (key == KEY_UI && reinterpret_cast<ULONG_PTR>(overlapped) == UI_RETRY)
-                    retry_requested_ = true;
-            }
-            if (retry_requested_ && retry_) {
-                retry_requested_ = false;
-                retry_();
+                    handler_->Retry();
             }
             if (!quit_ && handler_->NextDeadline() <= Now()) handler_->OnTimer();
             ReportClosedClients();
@@ -706,9 +701,6 @@ public:
         if (ui_) ui_->Stop();
         return finish_code_;
     }
-
-    template <class F>
-    void OnRetry(F f) { retry_ = f; }
 
 private:
     bool NextInstance(bool first, std::string& error) {
@@ -906,8 +898,6 @@ private:
     int generation_ = 0;
     std::unique_ptr<EngineInput> input_;
     std::unique_ptr<NotifyUi> ui_;
-    std::function<void()> retry_;
-    bool retry_requested_ = false;
     bool quit_ = false;
     int finish_code_ = 0;
 };
@@ -990,9 +980,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     platform.StartUi();
     Broker core(platform);
-    BrokerHandler handler(core);
-    platform.SetHandler(&handler);
-    platform.OnRetry([&core] { core.Retry(); });
+    platform.SetHandler(&core);
     core.Start();
     int code = platform.Run();
     platform.Log("broker exit");

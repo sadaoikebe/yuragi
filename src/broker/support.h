@@ -15,38 +15,6 @@ namespace fs = std::filesystem;
 
 constexpr uintmax_t LOG_MAX_BYTES = 1024 * 1024;  // 1 MiB per generation
 
-// What a platform event loop drives: the Broker, or the SelfTest.
-class Handler {
-public:
-    virtual ~Handler() = default;
-    virtual void OnClientConnected(ClientId, bool) {}
-    virtual void OnClientLine(ClientId, const std::string&) {}
-    virtual void OnClientClosed(ClientId) {}
-    virtual void OnEngineLine(const std::string& line) = 0;
-    virtual void OnEngineStderrLine(const std::string& line) = 0;
-    virtual void OnEngineExit(int code) = 0;
-    virtual void OnTimer() = 0;
-    virtual int64_t NextDeadline() const = 0;
-};
-
-class BrokerHandler : public Handler {
-public:
-    explicit BrokerHandler(Broker& broker) : broker_(broker) {}
-    void OnClientConnected(ClientId c, bool app_container) override {
-        broker_.OnClientConnected(c, app_container);
-    }
-    void OnClientLine(ClientId c, const std::string& l) override { broker_.OnClientLine(c, l); }
-    void OnClientClosed(ClientId c) override { broker_.OnClientClosed(c); }
-    void OnEngineLine(const std::string& l) override { broker_.OnEngineLine(l); }
-    void OnEngineStderrLine(const std::string& l) override { broker_.OnEngineStderrLine(l); }
-    void OnEngineExit(int code) override { broker_.OnEngineExit(code); }
-    void OnTimer() override { broker_.OnTimer(); }
-    int64_t NextDeadline() const override { return broker_.NextDeadline(); }
-
-private:
-    Broker& broker_;
-};
-
 // Keep two generations of up to LOG_MAX_BYTES each. Rotate before a new line
 // would overflow the current one. The engine also rotates when it starts.
 class BoundedLog {

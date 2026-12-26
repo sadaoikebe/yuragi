@@ -30,6 +30,21 @@ const char* StopName(Stop stop);
 
 enum class EngineState { Starting, Ready, Failed };
 
+// What a platform event loop drives: the Broker, or the SelfTest.
+class Handler {
+public:
+    virtual ~Handler() = default;
+    virtual void OnClientConnected(ClientId, bool) {}
+    virtual void OnClientLine(ClientId, const std::string&) {}
+    virtual void OnClientClosed(ClientId) {}
+    virtual void OnEngineLine(const std::string& line) = 0;
+    virtual void OnEngineStderrLine(const std::string& line) = 0;
+    virtual void OnEngineExit(int code) = 0;
+    virtual void OnTimer() = 0;
+    virtual int64_t NextDeadline() const = 0;
+    virtual void Retry() {}
+};
+
 class Platform {
 public:
     virtual ~Platform() = default;
@@ -49,21 +64,21 @@ public:
     virtual void Quit() = 0;
 };
 
-class Broker {
+class Broker : public Handler {
 public:
     explicit Broker(Platform& platform) : platform_(platform) {}
 
     void Start();
     // app_container: an app package's process (DESIGN「通信」); it is only let do what a TIP does.
-    void OnClientConnected(ClientId client, bool app_container);
-    void OnClientLine(ClientId client, const std::string& line);
-    void OnClientClosed(ClientId client);
-    void OnEngineLine(const std::string& line);
-    void OnEngineStderrLine(const std::string& line);
-    void OnEngineExit(int code);
-    void OnTimer();
-    int64_t NextDeadline() const;
-    void Retry();  // the user asked: "もう一度試す", or a settings restart (DESIGN「メニュー」)
+    void OnClientConnected(ClientId client, bool app_container) override;
+    void OnClientLine(ClientId client, const std::string& line) override;
+    void OnClientClosed(ClientId client) override;
+    void OnEngineLine(const std::string& line) override;
+    void OnEngineStderrLine(const std::string& line) override;
+    void OnEngineExit(int code) override;
+    void OnTimer() override;
+    int64_t NextDeadline() const override;
+    void Retry() override;  // the user asked: "もう一度試す", or a settings restart (DESIGN「メニュー」)
 
     EngineState State() const { return state_; }
 
