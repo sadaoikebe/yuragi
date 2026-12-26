@@ -33,8 +33,10 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "yuragi.ico"));
         pane = panes["words"];
         // The first pane is shown once the window is up: a pane asks through App.Main.
-        Nav.Loaded += (_, _) => Nav.SelectedItem = Nav.MenuItems[0];
+        Nav.Loaded += (_, _) => ShowWords();
     }
+
+    public void ShowWords() => Nav.SelectedItem = WordsItem;
 
     private void OnSelect(NavigationView sender, NavigationViewSelectionChangedEventArgs e)
     {

@@ -150,7 +150,7 @@ public:
     }
     void NotifyStopped(broker::Stop reason) override { [to engineStopped:Text(broker::StopName(reason))]; }
     void ClearStopped() override {}
-    void OpenAdmin() override { [to openAdmin]; }
+    void OpenAdmin(bool words) override { [to openAdmin:words]; }
     void Log(const std::string &line) override { [to log:Text(line)]; }
     void Quit() override {}
 };

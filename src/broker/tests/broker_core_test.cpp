@@ -20,7 +20,7 @@ struct Fake : Platform {
     std::vector<std::string> to_engine;
     std::vector<std::pair<ClientId, std::string>> to_client;
     std::vector<Stop> stops;
-    int admin = 0;  // OpenAdmin calls
+    enum class Admin { Closed, Settings, Words } admin = Admin::Closed;
     std::vector<std::string> log;
 
     int64_t Now() override { return now; }
@@ -34,7 +34,7 @@ struct Fake : Platform {
     void WriteClient(ClientId c, const std::string& line) override { to_client.push_back({c, line}); }
     void NotifyStopped(Stop reason) override { stops.push_back(reason); }
     void ClearStopped() override { ++cleared; }
-    void OpenAdmin() override { ++admin; }
+    void OpenAdmin(bool words) override { admin = words ? Admin::Words : Admin::Settings; }
     void Log(const std::string& line) override { log.push_back(line); }
     void Quit() override { ++quits; }
 
@@ -57,6 +57,17 @@ void Ready(Broker& b) { b.OnEngineLine(R"({"ready":true,"proto":1,"warnings":[]}
 void Hello(Broker& b, ClientId c, bool app_container = false) {
     b.OnClientConnected(c, app_container);
     b.OnClientLine(c, R"({"op":"hello","proto":1})");
+}
+
+void WordRegistrationTargetsItsPaneOnlyOnRequest() {
+    Fake f;
+    Broker b(f);
+    b.Start();
+    Hello(b, 1);
+    b.OnClientLine(1, R"({"op":"open_admin","pane":"words"})");
+    assert(f.admin == Fake::Admin::Words);
+    b.OnClientLine(1, R"({"op":"open_admin"})");
+    assert(f.admin == Fake::Admin::Settings);
 }
 
 bool Contains(const std::vector<std::string>& lines, const std::string& text) {
@@ -358,6 +369,7 @@ void RetryWhileRunningRestartsWithoutCounting() {
 }  // namespace
 
 int main() {
+    WordRegistrationTargetsItsPaneOnlyOnRequest();
     KeysPassWhileStartingThenGoToTheEngine();
     SessionsOpenOnlyAfterHello();
     ReplyOnlyAnswersTheMatchingSession();

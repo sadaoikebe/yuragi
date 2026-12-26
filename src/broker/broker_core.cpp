@@ -127,7 +127,7 @@ void Broker::OnClientLine(ClientId id, const std::string& line) {
     }
     if (op == "open_admin") {
         Log("opening the management window");
-        platform_.OpenAdmin();
+        platform_.OpenAdmin(msg.Get("pane").text == "words");
         return;
     }
     if (op == "quit") {
