@@ -6,19 +6,24 @@ struct GeneralPane: View {
 
     var body: some View {
         Form {
-            ForEach(model.settings) { setting in
-                if setting.slider {
-                    StepSlider(setting: setting)
-                } else {
-                    Picker(selection: Binding(
-                        get: { setting.value },
-                        set: { value in Task { await model.act("set_setting", ["name": setting.name, "value": value]) } }
-                    )) {
-                        ForEach(setting.choices, id: \.self) { Text($0) }
-                    } label: {
-                        Text(setting.label)
-                        Text(setting.help)
+            ForEach(model.state.settings) { setting in
+                Picker(selection: Binding(
+                    get: { setting.index },
+                    set: { index in Task {
+                        await model.act("set_setting", ["name": setting.name, "value": index])
+                    } }
+                )) {
+                    ForEach(Array(setting.choices.enumerated()), id: \.offset) { index, choice in
+                        Text(choice).tag(index)
                     }
+                } label: {
+                    Text(setting.label)
+                    Text(setting.help)
+                }
+            }
+            Section("打鍵の調整") {
+                ForEach(model.state.timings) { setting in
+                    TimingSlider(setting: setting)
                 }
             }
         }
@@ -26,45 +31,31 @@ struct GeneralPane: View {
     }
 }
 
-/// A setting whose choices are the milliseconds of a range, one each. The knob stops every
-/// 5 milliseconds (the ends of the ranges are multiples of 5); a value written in config.json
-/// by hand is shown as it is. It is saved once the knob has stayed still for 0.4 seconds.
-/// When saving fails, the knob goes back to the saved value.
-struct StepSlider: View {
+/// A timing in milliseconds: a slider, saved when the drag ends.
+struct TimingSlider: View {
     @EnvironmentObject private var model: Model
-    let setting: Setting
-    @State private var position: Double
-    @State private var saving: Task<Void, Never>?
+    let setting: Timing
+    @State private var value: Double
 
-    init(setting: Setting) {
+    init(setting: Timing) {
         self.setting = setting
-        _position = State(initialValue: Double(setting.choices.firstIndex(of: setting.value)!))
+        _value = State(initialValue: Double(setting.value))
     }
-
-    private var index: Int { Int(position) }
 
     var body: some View {
         LabeledContent {
-            // No step: with one, macOS draws a tick for each of up to 40 steps.
-            Slider(value: Binding(get: { position }, set: { position = ($0 / 5).rounded() * 5 }),
-                   in: 0...Double(setting.choices.count - 1))
-                .frame(width: 200)
-                .onChange(of: index) { save($0) }
-            Text(setting.choices[index]).monospacedDigit().frame(width: 70, alignment: .trailing)
+            HStack(spacing: 6) {
+                Slider(value: $value, in: Double(setting.first)...Double(setting.last), step: 5,
+                       onEditingChanged: { editing in
+                    if !editing {
+                        Task { await model.act("set_setting", ["name": setting.name, "value": Int(value)]) }
+                    }
+                })
+                Text("\(Int(value)) ミリ秒").monospacedDigit()
+            }
         } label: {
             Text(setting.label)
             Text(setting.help)
-        }
-    }
-
-    private func save(_ index: Int) {
-        saving?.cancel()
-        let saved = setting.value
-        if setting.choices[index] == saved { return }  // also the knob put back after a failure
-        saving = Task {
-            guard (try? await Task.sleep(nanoseconds: 400_000_000)) != nil else { return }
-            let outcome = await model.act("set_setting", ["name": setting.name, "value": setting.choices[index]])
-            if !outcome.ok { position = Double(setting.choices.firstIndex(of: saved)!) }
         }
     }
 }
@@ -78,20 +69,20 @@ struct WordsPane: View {
     @State private var preview: ImportPreview?
     @State private var asNouns = false
 
-    private var selected: Word? { model.words.first { $0.id == selection } }
+    private var selected: Word? { model.state.words.first { $0.id == selection } }
 
     var body: some View {
         VStack(spacing: 0) {
             Text("個人辞書に登録した単語は、学習履歴を消しても残ります。")
                 .font(.callout).foregroundStyle(.secondary).padding(8)
-            Table(model.words, selection: $selection) {
+            Table(model.state.words, selection: $selection) {
                 TableColumn("読み", value: \.reading)
                 TableColumn("単語", value: \.surface)
                 TableColumn("品詞", value: \.pos).width(min: 70, ideal: 100)
                 TableColumn("コスト") { Text(String($0.cost)).monospacedDigit() }.width(min: 50, ideal: 70)
             }
             .overlay {
-                if model.words.isEmpty {
+                if model.state.words.isEmpty {
                     Text("登録した単語はありません。＋ で登録します。").foregroundStyle(.secondary)
                 }
             }
@@ -113,7 +104,7 @@ struct WordsPane: View {
                 }
                 .disabled(readingFile)
                 Spacer()
-                Text("\(model.words.count) 件").foregroundStyle(.secondary)
+                Text("\(model.state.words.count) 件").foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
             .padding(.horizontal, 12)
@@ -180,9 +171,9 @@ struct AddWord: View {
                 TextField("読み", text: $reading)
                 TextField("単語", text: $surface)
                 Picker("品詞", selection: $pos) {
-                    ForEach(model.pos, id: \.self) { Text($0) }
+                    ForEach(model.state.pos, id: \.self) { Text($0) }
                 }
-                TextField("コスト", text: $cost, prompt: Text(String(model.defaultCost)))
+                TextField("コスト", text: $cost, prompt: Text(String(model.state.default_cost)))
             }
             Text("コストは小さいほど上位に出ます。").font(.callout).foregroundStyle(.secondary)
             if !error.isEmpty { Text(error).font(.callout).foregroundStyle(.red) }
@@ -213,9 +204,9 @@ struct LearningPane: View {
 
     private var shown: [Learned] {
         let text = query.trimmingCharacters(in: .whitespaces)
-        return text.isEmpty ? model.learned : model.learned.filter { $0.reading.contains(text) || $0.surface.contains(text) }
+        return text.isEmpty ? model.state.learned : model.state.learned.filter { $0.reading.contains(text) || $0.surface.contains(text) }
     }
-    private var selected: Learned? { model.learned.first { $0.id == selection } }
+    private var selected: Learned? { model.state.learned.first { $0.id == selection } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -231,14 +222,14 @@ struct LearningPane: View {
             }
             .overlay {
                 if shown.isEmpty {
-                    Text(model.learned.isEmpty ? "学習した変換はまだありません。" : "見つかりません。").foregroundStyle(.secondary)
+                    Text(model.state.learned.isEmpty ? "学習した変換はまだありません。" : "見つかりません。").foregroundStyle(.secondary)
                 }
             }
             Divider()
             HStack(spacing: 12) {
                 Button("忘れる") { forgetting = selected }.disabled(selected == nil)
                 Menu("個人辞書に登録") {
-                    ForEach(model.pos, id: \.self) { pos in
+                    ForEach(model.state.pos, id: \.self) { pos in
                         Button(pos) {
                             if let pair = selected {
                                 Task { await model.act("promote", ["reading": pair.reading, "surface": pair.surface, "pos": pos]) }
@@ -250,7 +241,7 @@ struct LearningPane: View {
                 .disabled(selected == nil)
                 .help("選んだ変換を、品詞を選んで単語登録します。学習履歴を消しても残ります。")
                 Spacer()
-                Text(model.counts).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Text(model.state.counts).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

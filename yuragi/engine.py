@@ -11,7 +11,7 @@ Broker → engine:
       op as for yuragi.ime.server: down/up/timeout/reset/set_direct/set_mode/suggest
       resolve asks for a conversion the engine said was ready (lm_done); it is no key
       reload_keymap reloads the key settings for all sessions
-      reload_data reads the learning history and the word list again
+      reload_data reads the settings, learning history and word list again
 Engine → broker:
   {"ready":true,"proto":1,"warnings":[...],"keymap":{...}}
   {"sid":3,"seq":17, ...the reply of yuragi.ime.server...}   one per request, in order
@@ -39,7 +39,7 @@ import threading
 import time
 import traceback
 
-from yuragi.ime.config import DEFAULT_RUNTIME_DIR
+from yuragi.ime import config
 
 PROTO = 1
 MAX_TOKENS = 200  # DESIGN「定数」: the input length a conversion handles
@@ -142,7 +142,7 @@ class Channel:
 def argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m yuragi.engine",
                                      description=__doc__.splitlines()[0])
-    parser.add_argument("--data-dir", type=Path, default=DEFAULT_RUNTIME_DIR,
+    parser.add_argument("--data-dir", type=Path, default=config.DEFAULT_RUNTIME_DIR,
                         help="the user's data: config.json, learning.jsonl, "
                              "personal_lexicon.jsonl (default ~/.yuragi-ime)")
     parser.add_argument("--dict-dir", type=Path, default=None,
@@ -345,15 +345,22 @@ class Engine:
                                    retry_after=self.lm_retry_after, timing=settings.lm_timing)
 
     # -- sessions ----------------------------------------------------------------
+    def apply_timings(self, sessions) -> None:
+        timings = config.load(self.data_dir / config.CONFIG_NAME)
+        for sess in sessions:
+            sess.fsm.chord_wait_ms = timings["chord_wait"]
+            sess.fsm.sequential_split_ms = timings["sequential_split"]
+            sess.fsm.thumb_join_ms = timings["thumb_join"]
+
     def new_session(self):
         from yuragi.ime.session import ImeSession
         loaded = self.loaded
-        from yuragi.ime.server import new_fsm
         sess = ImeSession(
-            fsm=new_fsm(self.settings), _lex=loaded._lex,
+            _lex=loaded._lex,
             _learning=loaded._learning, personal=loaded.personal,
             prediction=loaded.prediction, predict_index=loaded.predict_index, keymap=self.keymap,
             layouts=self.layouts, max_tokens=MAX_TOKENS)
+        self.apply_timings((sess,))
         sess.use_keyboard(None)
         return sess
 
@@ -430,10 +437,11 @@ class Engine:
                 self.channel.warning("keymap")
                 reply = {"keymap_reload": "failed", "reason": "キー設定を読み直せませんでした"}
         elif msg.get("op") == "reload_data":
-            # The settings window wrote the learning history or the word list.
+            # The settings window wrote the settings, learning history or word list.
             if self.loaded._learning is not None:
                 self.loaded._learning.sync()
             self.loaded._sync_personal()
+            self.apply_timings([connection.sess for connection in self.connections.values()])
             reply = {}
         elif connection is None:
             log(f"request for a session that is not open (op {msg.get('op')!r})")

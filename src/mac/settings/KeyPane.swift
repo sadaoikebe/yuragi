@@ -1,5 +1,5 @@
 // The key editor: the table of keys by phase, the selected key's commands, and picking a key by pressing it.
-// The list at the top chooses the keys typing uses, as the first pane's row does.
+// The list at the top chooses the keys typing uses.
 // Every change is written at once. A preset is not changed: a row changed on one makes a copy of
 // it, the user's own, which can be renamed and deleted.
 import SwiftUI
@@ -21,12 +21,13 @@ struct KeyPane: View {
                     table(keys)
                         .task(id: selection) {
                             if let selection { scroll.scrollTo(selection) }
-                            await model.loadKeys(selected: selection)
+                            await model.loadDetail(selection)
                         }
                 }
                 Divider()
-                if let detail = model.detail, detail.key == selection {
-                    KeyDetailView(detail: detail)
+                if let detail = model.detail, detail.key == selection,
+                   let row = keys.rows.first(where: { $0.key == detail.key }) {
+                    KeyDetailView(label: row.label, detail: detail)
                     Divider()
                 }
                 footer(keys)
@@ -34,11 +35,11 @@ struct KeyPane: View {
                 ProgressView()
             }
         }
-        .task { await model.loadKeys(selected: selection, keyboard: Keys.keyboard(0)) }
+        .task { await model.loadKeys(keyboard: Keys.keyboard(0)) }
         .sheet(isPresented: $pressing) {
             KeyPress { key in
                 Task {
-                    await model.loadKeys(selected: key)
+                    await model.loadKeys()
                     selection = key
                 }
             }
@@ -55,7 +56,9 @@ struct KeyPane: View {
         HStack(spacing: 12) {
             Picker("キー設定", selection: Binding(
                 get: { keys.selected },
-                set: { index in Task { await model.keyAct("key_preset", ["index": index], selected: selection) } }
+                set: { index in Task {
+                    await model.keyAct("set_setting", ["name": "keys", "value": index], selected: selection)
+                } }
             )) {
                 ForEach(Array(keys.presets.enumerated()), id: \.offset) { index, label in Text(label).tag(index) }
             }
@@ -121,17 +124,18 @@ struct KeyPane: View {
 /// What the selected key does in each phase.
 struct KeyDetailView: View {
     @EnvironmentObject private var model: Model
+    let label: String
     let detail: KeyDetail
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(detail.label).font(.headline)
+            Text(label).font(.headline)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: 4),
                       alignment: .leading, spacing: 8) {
                 ForEach(detail.phases) { phase in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(phase.label).font(.caption).foregroundStyle(.secondary)
-                        if phase.allowed {
+                        if !phase.choices.isEmpty {
                             Picker(phase.label, selection: Binding(
                                 get: { phase.picked },
                                 set: { choice in

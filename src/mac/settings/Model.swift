@@ -35,10 +35,18 @@ struct Setting: Decodable, Identifiable {
     var name: String
     var label: String
     var help: String
-    var value: String
+    var index: Int
     var choices: [String]
-    /// The choices are the steps of a range, in order.
-    var slider: Bool
+    var id: String { name }
+}
+
+struct Timing: Decodable, Identifiable {
+    var name: String
+    var label: String
+    var help: String
+    var value: Int
+    var first: Int
+    var last: Int
     var id: String { name }
 }
 
@@ -47,8 +55,12 @@ struct Everything: Decodable {
     var learned: [Learned]
     var counts: String
     var settings: [Setting]
+    var timings: [Timing]
     var pos: [String]
     var default_cost: Int
+
+    static let empty = Everything(words: [], learned: [], counts: "", settings: [], timings: [], pos: [],
+                                  default_cost: 0)
 }
 
 struct Status: Decodable {
@@ -78,7 +90,6 @@ struct KeyTable: Decodable {
 struct PhaseChoice: Decodable, Identifiable {
     var id: String
     var label: String
-    var allowed: Bool
     var picked: String
     var now: String
     var choices: [String]
@@ -86,7 +97,6 @@ struct PhaseChoice: Decodable, Identifiable {
 
 struct KeyDetail: Decodable {
     var key: String
-    var label: String
     var phases: [PhaseChoice]
 }
 
@@ -98,12 +108,7 @@ struct Pressed: Decodable {
 
 @MainActor
 final class Model: ObservableObject {
-    @Published var words: [Word] = []
-    @Published var learned: [Learned] = []
-    @Published var counts = ""
-    @Published var settings: [Setting] = []
-    @Published var pos: [String] = []
-    @Published var defaultCost = 0
+    @Published var state = Everything.empty
     @Published var status: Status?
     @Published var keys: KeyTable?
     @Published var detail: KeyDetail?
@@ -129,13 +134,7 @@ final class Model: ObservableObject {
     }
 
     func reload() async {
-        guard let all: Everything = await get("state") else { return }
-        words = all.words
-        learned = all.learned
-        counts = all.counts
-        settings = all.settings
-        pos = all.pos
-        defaultCost = all.default_cost
+        if let all: Everything = await get("state") { state = all }
     }
 
     func loadStatus() async {
@@ -148,7 +147,6 @@ final class Model: ObservableObject {
         let outcome: Outcome = await get(op, args) ?? Outcome(ok: false, message: "ゆらぎの設定を読み書きできません")
         if !quiet || !outcome.ok { notice = outcome }
         await reload()
-        keys = nil  // the keys typing uses may have changed: the key pane reads them again
         return outcome
     }
 
@@ -156,21 +154,23 @@ final class Model: ObservableObject {
 
     private var keyLayout = Keys.keyboard(0)
 
-    func loadKeys(selected key: String?, keyboard: String? = nil) async {
+    func loadKeys(keyboard: String? = nil) async {
         if let keyboard { keyLayout = keyboard }
         if let table: KeyTable = await get("keys", ["keyboard": keyLayout]) { keys = table }
-        if let key, keys?.rows.contains(where: { $0.key == key }) == true {
-            detail = await get("key_detail", ["key": key])
-        } else {
+    }
+
+    func loadDetail(_ key: KeyRow.ID?) async {
+        guard let key, keys?.rows.contains(where: { $0.key == key }) == true else {
             detail = nil
+            return
         }
+        detail = await get("key_detail", ["key": key])
     }
 
     func keyAct(_ op: String, _ args: [String: Any] = [:], selected key: String?) async {
-        let outcome: Outcome = await get(op, args) ?? Outcome(ok: false, message: "ゆらぎの設定を読み書きできません")
-        notice = outcome
-        await loadKeys(selected: key)
-        await reload()  // the first pane lists the user's own keys by name
+        await act(op, args)
+        await loadKeys()
+        await loadDetail(key)
     }
 
     func press(_ vk: UInt32, _ mods: [String], _ keyboard: String) async -> Pressed {

@@ -66,7 +66,7 @@ public sealed partial class KeysPage : UserControl, IPane
             var box = new ComboBox
             {
                 Header = phase.Label, ItemsSource = phase.Choices, SelectedItem = phase.Picked,
-                IsEnabled = phase.Allowed, PlaceholderText = "割り当てられません",
+                IsEnabled = phase.Choices.Length > 0, PlaceholderText = "割り当てられません",
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             box.SelectionChanged += async (_, _) =>
@@ -81,7 +81,7 @@ public sealed partial class KeysPage : UserControl, IPane
 
     private async void OnPreset(object sender, SelectionChangedEventArgs e)
     {
-        await App.Main.Do("key_preset", ("index", Presets.SelectedIndex));
+        await App.Main.Do("set_setting", ("name", "keys"), ("value", Presets.SelectedIndex));
     }
 
     private async void OnRename(object sender, RoutedEventArgs e)

@@ -17,12 +17,11 @@ import sys
 
 from yuragi.chord.keys import Chord, modifier_bits
 from . import broker_client, keymap, personal
-from .admin_ui import SETTINGS, AdminModel, Outcome
+from .admin_ui import AdminModel, Outcome
 from .commands import COMMANDS
 from .key_display import KeyDisplay
 from .keyboard_setting import key_keyboards, system_keyboard
 
-KEYS = "keys"  # the first pane's row for the keys typing uses: keymap.json's, not config.json's
 FOLLOW_PRESET = "プリセットに従う"
 REMOVE = "割り当てを外す"
 PHASES = {
@@ -32,25 +31,21 @@ PHASES = {
 }
 
 
-def cell(rows, phase, chord) -> str:
+def cell(rows, compiled, phase, chord) -> str:
     """What a key does in a phase, as the table shows it."""
-    current = phase
-    while current:
-        command_id = rows.get((current, chord))
-        if command_id is not None:
-            command = COMMANDS[command_id]
-            if keymap.implemented(command):
-                return command.label if current == phase else command.label + "（継承）"
-            if current == phase:
-                return command.label + "（未実装）"
-        current = keymap.PARENT.get(current)
-    return "–"
+    command_id = rows.get((phase, chord))
+    if command_id is not None and not keymap.implemented(COMMANDS[command_id]):
+        return COMMANDS[command_id].label + "（未実装）"
+    command = compiled.lookup(phase, chord)
+    if command is None:
+        return "–"
+    return command.label if command_id is not None else command.label + "（継承）"
 
 
 class KeyEditor:
     """The key settings, as the window shows and changes them. Every change is written and
     told to the engine at once. The 「キー」 pane shows the keys typing uses: a preset, or one of
-    the user's own, picked in its list (select()) or on the first pane (use())."""
+    the user's own, picked in its list (select())."""
 
     def __init__(self, model: AdminModel):
         self.model = model
@@ -63,41 +58,45 @@ class KeyEditor:
             self.settings = self.model.key_settings()
         return self.settings
 
-    def _targets(self) -> list[str | int]:
+    def _options(self) -> list[tuple[str, str | int]]:
+        """Each key setting's shown name and what choosing it uses: a preset's name, or a
+        custom's place in customs."""
         settings = self._open()
-        return [*settings.presets, *range(len(settings.customs))]
+        return ([(preset.label, name) for name, preset in settings.presets.items()]
+                + [(custom.name or "ユーザー定義", index)
+                   for index, custom in enumerate(settings.customs)])
 
-    def labels(self) -> list[str]:
-        """The names of the presets and of the user's own keys, in the order of _targets()."""
-        settings = self._open()
-        return [*(preset.label for preset in settings.presets.values()),
-                *(custom.name or "ユーザー定義" for custom in settings.customs)]
+    def _selection(self) -> tuple[list[str], int]:
+        options = self._options()
+        used = self._open().used
+        return ([label for label, _ in options],
+                next(i for i, (_, target) in enumerate(options) if target == used))
 
-    def used(self) -> str:
-        return self.labels()[self._targets().index(self._open().used)]
+    def setting(self) -> dict:
+        """The first pane's row for the keys typing uses: the same choice as view()."""
+        choices, selected = self._selection()
+        return {
+            "name": "keys", "label": "キー操作",
+            "help": "キーボードとは別に選びます。切り替えても自分の設定は残ります。",
+            "index": selected, "choices": choices,
+        }
 
     def _save(self) -> Outcome:
         settings = self._open()
-        outcome = self.model.save_keys(settings)
-        if outcome.ok:
-            settings.error = None
-            settings.notes.clear()
-        return outcome
-
-    def use(self, label: str) -> Outcome:
-        labels = self.labels()
-        if label not in labels:
-            return Outcome(False, "「キー操作」は一覧から選んでください")
-        return self.select(labels.index(label))
+        self.settings = None  # the next view or change reads keymap.json as it is now
+        return self.model.save_keys(settings)
 
     def select(self, index: int) -> Outcome:
         """What typing uses from now."""
-        self._open().choose(self._targets()[index])
+        options = self._options()
+        if type(index) is not int or not 0 <= index < len(options):
+            return Outcome(False, "「キー操作」は一覧から選んでください")
+        self._open().choose(options[index][1])
         return self._save()
 
     def _display_for(self, keyboard: str | None) -> KeyDisplay:
         # Mac and Ubuntu supply the layout. Windows uses the system's Japanese driver.
-        layouts = key_keyboards(self.model.keyboard_choice())
+        layouts = key_keyboards(self.model.values()["keyboard"])
         layout = layouts.get(keyboard or self.keyboard.name, self.keyboard)
         if layout == self.display.keyboard and sys.platform == self.display.platform:
             return self.display
@@ -107,19 +106,21 @@ class KeyEditor:
         self.display = self._display_for(keyboard)
         settings = self._open()
         rows = settings.bindings()
+        compiled = settings.compile()
         self.display.set_rows(key for _, key in rows)
         own = settings.use == keymap.CUSTOM
+        presets, selected = self._selection()
         return {
             "keyboard": self.display.title,
             "modifiers": self.display.modifiers,
-            "presets": self.labels(),
-            "selected": self._targets().index(settings.used),
+            "presets": presets,
+            "selected": selected,
             "custom": own,
             "name": settings.customs[settings.selected].name if own else "",
             "notes": ([settings.error] if settings.error else []) + settings.notes,
             "phases": list(PHASES.values()),
             "rows": [{"key": name, "label": self.display.label(key),
-                      "cells": [cell(rows, phase, key) for phase in PHASES]}
+                      "cells": [cell(rows, compiled, phase, key) for phase in PHASES]}
                      for name, key in self.display.chords.items()],
         }
 
@@ -129,9 +130,7 @@ class KeyEditor:
             return Outcome(False, "名前を変えられるのは、自分で作ったキー設定です")
         if not name:
             return Outcome(False, "名前を入れてください")
-        labels = self.labels()
-        del labels[self._targets().index(settings.used)]
-        if name in labels:
+        if any(label == name and target != settings.used for label, target in self._options()):
             return Outcome(False, f"「{name}」という名前のキー設定が、もうあります")
         settings.customs[settings.selected].name = name
         return self._save()
@@ -152,6 +151,7 @@ class KeyEditor:
         settings, chord = self._open(), self.display.chords[key]
         active = settings.customs[settings.selected].overrides if settings.use == keymap.CUSTOM else {}
         rows = settings.bindings()
+        compiled = settings.compile()
         phases = []
         for phase, label in PHASES.items():
             allowed = keymap.chord_allowed(phase, chord)
@@ -159,8 +159,8 @@ class KeyEditor:
             if (phase, chord) in active:
                 command = active[phase, chord]
                 picked = REMOVE if command is None else COMMANDS[command].label
-            phases.append({"id": phase, "label": label, "allowed": allowed, "picked": picked,
-                           "now": cell(rows, phase, chord),
+            phases.append({"id": phase, "label": label, "picked": picked,
+                           "now": cell(rows, compiled, phase, chord),
                            "choices": [FOLLOW_PRESET, REMOVE, *self._choices(phase, chord)]
                            if allowed else []})
         return {"key": key, "label": self.display.label(chord), "phases": phases}
@@ -210,55 +210,25 @@ class Service:
 
     def state(self) -> dict:
         m = self.model
+        values = m.values()
         words = m.words()
         pairs = m.learned()
-        learned = []
-        for pair in pairs:
-            reading, surface, when, word = m.learned_row(pair)
-            learned.append({"reading": reading, "surface": surface, "when": when, "word": bool(word)})
+        learned = [m.learned_row(pair) for pair in pairs]
+        rows = m.setting_rows(self.keys.setting(), values)
         return {
             "words": [{"reading": w.reading, "surface": w.surface, "pos": w.pos, "cost": w.cost}
                       for w in words],
             "learned": learned,
-            "counts": m.learning_counts(pairs, len(words)),
-            "settings": self.settings(),
+            "counts": m.learning_counts(pairs, len(words), values),
+            **rows,
             "pos": list(personal.POS),
             "default_cost": personal.DEFAULT_COST,
         }
 
-    def settings(self) -> list[dict]:
-        """The rows of the first pane: config.json's, and after the keyboard the keys typing uses."""
-        rows = []
-        for row in self.model.setting_rows():
-            rows.append({"name": row.name, "label": row.label, "help": row.help,
-                         "value": row.edit, "choices": row.choices, "slider": row.slider})
-            if row.name == "keyboard":
-                rows.append({"name": KEYS, "label": "キー操作", "slider": False,
-                             "help": "変換や確定などのキーの割り当てを選びます。割り当てを変えたり、"
-                                     "自分用のものを作ったりするのは「キー」の画面です。",
-                             "value": self.keys.used(), "choices": self.keys.labels()})
-        return rows
-
     def status(self) -> dict:
         broker = broker_client.status()
         return {"engine": broker["state"] if broker else "",
-                "rows": [list(row) for row in self.model.status_rows()]}
-
-    def set_setting(self, name: str, value: str) -> Outcome:
-        """Write the setting and start the engine again: it reads the file when it starts."""
-        if name == KEYS:
-            return self.keys.use(value)  # the engine reads the keys again: it is not started again
-        if name not in SETTINGS:
-            return Outcome(False, f"知らない設定です: {name}")
-        outcome = self.model.set_setting(name, value)
-        if not outcome.ok:
-            return outcome
-        # The keyboard and the keys are chosen apart: the keys that go with this keyboard are named.
-        if name == "keyboard" and value == SETTINGS[name].values["kb232"] and self.keys.used() != "Japanist":
-            outcome = Outcome(True, outcome.message + "Japanist のキー操作にするときは、「キー操作」で選んでください。")
-        if self.model.restart_engine().ok:
-            return outcome
-        return Outcome(True, outcome.message + "変換エンジンが次に起動したときに反映されます。")
+                "rows": [list(row) for row in self.model.status_rows(broker)]}
 
     def handle(self, msg: dict):
         m, keys, op = self.model, self.keys, msg.get("op")
@@ -279,13 +249,13 @@ class Service:
         if op == "promote":
             return m.promote(msg["reading"], msg["surface"], msg["pos"])
         if op == "set_setting":
-            return self.set_setting(msg["name"], msg["value"])
+            if msg["name"] == "keys":
+                return keys.select(msg["value"])
+            return m.set_setting(msg["name"], msg["value"])
         if op == "restart":
             return m.restart_engine()
         if op == "keys":
             return keys.view(msg.get("keyboard"))
-        if op == "key_preset":
-            return keys.select(msg["index"])
         if op == "key_rename":
             return keys.rename(msg["name"])
         if op == "key_delete":

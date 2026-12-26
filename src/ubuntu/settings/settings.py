@@ -272,60 +272,53 @@ class Window(Gtk.ApplicationWindow):
     # -- 一般 -----------------------------------------------------------------------------------
 
     def general(self, box: Gtk.Box) -> None:
-        grid = Gtk.Grid(column_spacing=24, row_spacing=14, margin=20)
-        for row, setting in enumerate(self.state.get("settings", [])):
-            texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-            texts.pack_start(label(setting["label"]), False, False, 0)
-            texts.pack_start(label(setting["help"], "dim-label", wrap=True), False, False, 0)
-            grid.attach(texts, 0, row, 1, 1)
-            grid.attach(self.slider(setting) if setting["slider"] else self.choice(setting), 1, row, 1, 1)
+        def grid(settings, control):
+            view = Gtk.Grid(column_spacing=24, row_spacing=14, margin=16)
+            for row, setting in enumerate(settings):
+                texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+                texts.pack_start(label(setting["label"]), False, False, 0)
+                texts.pack_start(label(setting["help"], "dim-label", wrap=True), False, False, 0)
+                view.attach(texts, 0, row, 1, 1)
+                view.attach(control(setting), 1, row, 1, 1)
+            return view
+
+        expander = Gtk.Expander(label="打鍵の調整")
+        expander.add(grid(self.state.get("timings", []), self.timing_scale))
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.pack_start(grid(self.state.get("settings", []),
+                                lambda setting: self.choice(setting["name"], setting["choices"], setting["index"])),
+                           False, False, 0)
+        content.pack_start(expander, False, False, 0)
         scroll = Gtk.ScrolledWindow(vexpand=True)
-        scroll.add(grid)
+        scroll.add(content)
         box.pack_start(scroll, True, True, 0)
 
-    def choice(self, setting: dict) -> Gtk.Widget:
+    def choice(self, name: str, choices: list[str], selected: int) -> Gtk.Widget:
         combo = Gtk.ComboBoxText(valign=Gtk.Align.CENTER)
-        for text in setting["choices"]:
+        for text in choices:
             combo.append_text(text)
-        if setting["value"] in setting["choices"]:
-            combo.set_active(setting["choices"].index(setting["value"]))
-        combo.connect("changed", lambda c: GLib.idle_add(
-            lambda: self.act("set_setting", name=setting["name"], value=c.get_active_text()) and False))
+        combo.set_active(selected)
+        combo.connect("changed", lambda c: GLib.idle_add(self.pick, name, c.get_active()))
         return combo
 
-    def slider(self, setting: dict) -> Gtk.Widget:
-        """The choices are the milliseconds of a range, one each. The knob stops every 5; it is
-        saved once it has stayed still for 0.4 seconds, and goes back when saving fails."""
-        choices, saved = setting["choices"], setting["value"]
-        box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
-        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, len(choices) - 1, 5)
-        scale.set_draw_value(False)
+    def pick(self, name: str, index: int) -> bool:
+        """Save the choice picked in the first pane. False stops GLib's idle call."""
+        if index >= 0:
+            self.act("set_setting", name=name, value=index)
+        return False
+
+    def timing_scale(self, setting: dict) -> Gtk.Widget:
+        """A timing in milliseconds: a slider, saved when it moves."""
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, setting["first"], setting["last"], 5)
         scale.set_size_request(200, -1)
-        scale.set_value(choices.index(saved))
-        shown = label(saved, xalign=1)
-        shown.set_width_chars(8)
-        pending = {"source": 0}
-
-        def moved(_):
-            index = int(round(scale.get_value() / 5) * 5)
-            index = min(max(index, 0), len(choices) - 1)
-            shown.set_text(choices[index])
-            if pending["source"]:
-                GLib.source_remove(pending["source"])
-                pending["source"] = 0
-            if choices[index] != saved:
-                pending["source"] = GLib.timeout_add(400, save, index)
-
-        def save(index):
-            pending["source"] = 0
-            if not self.act("set_setting", name=setting["name"], value=choices[index])["ok"]:
-                scale.set_value(choices.index(saved))
-            return False
-
-        scale.connect("value-changed", moved)
-        box.pack_start(scale, False, False, 0)
-        box.pack_start(shown, False, False, 0)
-        return box
+        scale.connect("format-value", lambda _, value: f"{int(value)} ミリ秒")
+        scale.set_value(setting["value"])
+        def changed(s):
+            setting["value"] = int(s.get_value())
+            self.tell(self.service.call("set_setting", name=setting["name"], value=setting["value"])
+                      or {"ok": False, "message": UNREACHABLE})
+        scale.connect("value-changed", changed)
+        return scale
 
     # -- 単語登録 -------------------------------------------------------------------------------
 
@@ -502,12 +495,7 @@ class Window(Gtk.ApplicationWindow):
         keys = self.get("keys", keyboard=Keys.keyboard())
         if keys is None:
             return
-        presets = Gtk.ComboBoxText()
-        for text in keys["presets"]:
-            presets.append_text(text)
-        presets.set_active(keys["selected"])
-        presets.connect("changed", lambda c: GLib.idle_add(lambda: self.key_act("key_preset", index=c.get_active())
-                                                           and False))
+        presets = self.choice("keys", keys["presets"], keys["selected"])
         header = [label("キー設定"), presets]
         if keys["custom"]:
             rename = Gtk.Button(label="名前を変更…")
@@ -515,7 +503,7 @@ class Window(Gtk.ApplicationWindow):
             delete = Gtk.Button(label="削除…")
             delete.connect("clicked", lambda *_: confirm(
                 self, f"「{keys['presets'][keys['selected']]}」を削除しますか？", "削除",
-                "このキー設定で変えた割り当ては消えます。もとにしたプリセットに戻ります。") and self.key_act("key_delete"))
+                "このキー設定で変えた割り当ては消えます。もとにしたプリセットに戻ります。") and self.act("key_delete"))
             header += [rename, delete]
         if keys["notes"]:
             notes = Gtk.Button(label=f"読み込みの記録（{len(keys['notes'])}）")
@@ -570,7 +558,7 @@ class Window(Gtk.ApplicationWindow):
         for index, phase in enumerate(detail["phases"]):
             cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             cell.pack_start(label(phase["label"], "dim-label"), False, False, 0)
-            if phase["allowed"]:
+            if phase["choices"]:
                 combo = Gtk.ComboBoxText()
                 for number, choice in enumerate(phase["choices"]):
                     # "As the preset", when picked, says what that is here.
@@ -580,16 +568,12 @@ class Window(Gtk.ApplicationWindow):
                     combo.append(choice, shown)
                 combo.set_active_id(phase["picked"])
                 combo.connect("changed", lambda c, p=phase["id"]: GLib.idle_add(
-                    lambda: self.key_act("key_assign", key=detail["key"], phase=p, choice=c.get_active_id()) and False))
+                    lambda: self.act("key_assign", key=detail["key"], phase=p, choice=c.get_active_id()) and False))
                 cell.pack_start(combo, False, False, 0)
             else:
                 cell.pack_start(label("割り当てられません", "dim-label"), False, False, 0)
             grid.attach(cell, index % 4, index // 4, 1, 1)
         box.pack_start(grid, False, False, 0)
-
-    def key_act(self, op: str, **args) -> None:
-        self.tell(self.service.call(op, **args) or {"ok": False, "message": UNREACHABLE})
-        self.reload()  # the first pane lists the user's own keys by name
 
     def press_key(self) -> None:
         """Waits for a key: its row is selected, or added when the table has none."""
@@ -641,7 +625,7 @@ class Window(Gtk.ApplicationWindow):
         if dialog.run() == Gtk.ResponseType.OK:
             text = name.get_text()
             dialog.destroy()
-            self.key_act("key_rename", name=text)
+            self.act("key_rename", name=text)
         else:
             dialog.destroy()
 

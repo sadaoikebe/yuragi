@@ -70,21 +70,21 @@ class KeymapFileTest(unittest.TestCase):
             ["global", "Ctrl+M", "send_enter"],
         ]}}
         path.write_text(json.dumps(raw), encoding="utf-8")
-        settings = keymap.load_keymap(self.dir)
-        self.assertEqual((settings.used, settings.customs[0].name), (0, ""))
-        original = settings.compile().eat_table(ANSI)
-
-        settings.customs[0].name = "親指シフト用"
-        settings.choose(keymap.DEFAULT_PRESET)
+        settings = keymap.load_keymap(self.dir, list_presets=True)
+        self.assertEqual(settings.use, keymap.CUSTOM)
+        settings.customs[settings.selected].name = "親指シフト用"
+        settings.choose("ms-ime")
         settings.copy()  # a change on the preset in use: a copy of it, used
         settings.save(self.dir)
         settings = keymap.load_keymap(self.dir)
-        self.assertEqual([custom.name for custom in settings.customs], ["親指シフト用", "MS-IME のコピー"])
-        self.assertEqual(settings.used, 1)
-        settings.choose(0)
-        self.assertEqual(settings.compile().eat_table(ANSI), original)
+        self.assertEqual(settings.use, keymap.CUSTOM)
+        self.assertEqual(settings.customs[settings.selected].base, "ms-ime")
+        original = next(i for i, custom in enumerate(settings.customs) if custom.name == "親指シフト用")
+        settings.choose(original)
+        self.assertEqual(settings.compile().command_for("global", Chord.parse("Ctrl+M")).id, "send_enter")
         settings.remove()  # the preset it was made from is used
-        self.assertEqual((settings.used, len(settings.customs)), ("macos", 1))
+        self.assertEqual(settings.used, "macos")
+        self.assertIn("ms-ime", [custom.base for custom in settings.customs])
 
     def test_rows_that_cannot_work_are_skipped_with_a_note(self):
         rows = [["composing", "Alt+F5", "commit"],                 # Alt chords are global only

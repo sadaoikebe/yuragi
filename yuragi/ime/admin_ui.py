@@ -1,13 +1,13 @@
 """What the settings window does: word registration, learning, settings, keys, status.
 
-A thin shell over personal, learning_admin and config, on the same files the engine uses.
+A thin shell over personal and config, on the same files the engine uses.
 The windows (Windows: src/settings, macOS: src/mac/settings) reach it through admin_service.
 
 Everything the window shows is Japanese: setting names, values, descriptions,
 status and messages come from the tables here.
 
 Word and learning changes reach a running engine at its next conversion or
-keystroke; settings are read when the engine starts.
+keystroke; timings at reload_data, and other settings when the engine starts.
 """
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ import io
 from pathlib import Path
 from uuid import uuid4
 
-from . import broker_client, config, keymap, learning_admin, personal, word_import
-from .learning import LearningStore
+from . import broker_client, config, keymap, personal, word_import
+from .learning import Confirmation, LearningStore
 
 
 
@@ -34,12 +34,7 @@ class Outcome:
 class SettingText:
     label: str
     help: str
-    values: dict  # value in config.json -> shown
-    slider: bool = False  # the values are the steps of a range, in order
-
-
-def _milliseconds(name: str) -> dict:
-    return {value: f"{value} ミリ秒" for value in sorted(config.SETTINGS[name])}
+    values: dict | None = None  # config value -> label for choices, None for timings
 
 
 # The settings config.json holds, in the order the window lists them.
@@ -52,7 +47,7 @@ SETTINGS: dict[str, SettingText] = {
         {"on": "学習する", "off": "使わない"}),
     "prediction": SettingText(
         "入力の予測", "学習した内容と辞書から続きの候補を出します。"
-        "「キー操作」で「入力中」の「予測候補」に割り当てたキーで選べます。",
+        "「キー」画面で「入力中」の「予測候補」に割り当てたキーで選べます。",
         {"auto": "自動で出す", "tab": "キー操作で出す", "off": "使わない"}),
     "lm_rescore": SettingText(
         "言語モデル", "変換するとき、言語モデル（zenz-v2.5）が読みと直前に確定した文から"
@@ -62,15 +57,13 @@ SETTINGS: dict[str, SettingText] = {
         "スペースバーの親指", "スペースバーを押す親指を決めます。US キーボードでは使いません。",
         {"auto": "ゆらぎ（自動）", "right": "右親指", "left": "左親指"}),
     "chord_wait": SettingText(
-        "同時打鍵待機時間", "文字キーと親指キーを押す時刻のずれがこの時間より短ければ、同時打鍵になります。",
-        _milliseconds("chord_wait"), slider=True),
+        "同時打鍵待機時間", "文字キーと親指キーを押す時刻のずれがこの時間より短ければ、同時打鍵になります。"),
     "sequential_split": SettingText(
         "逐次打鍵分離時間", "先のキーを離す直前に次のキーを押したとき、両方を押していた時間がこの時間より短ければ、"
-        "同時打鍵ではなく順に打ったものとして扱います。", _milliseconds("sequential_split"), slider=True),
+        "同時打鍵ではなく順に打ったものとして扱います。"),
     "thumb_join": SettingText(
         "親指キー重複時間", "1 回の親指の打鍵でスペースバーと無変換・変換の両方を押したとき、"
-        "押す時刻のずれがこの時間までなら、1 回の打鍵として扱います。US キーボードでは使いません。",
-        _milliseconds("thumb_join"), slider=True),
+        "押す時刻のずれがこの時間までなら、1 回の打鍵として扱います。US キーボードでは使いません。"),
 }
 
 LEARNING_STATES = {"on": "学習中", "off": "使わない設定"}
@@ -83,17 +76,6 @@ STOP_REASONS = {
     "exited": "変換エンジンが繰り返し止まった（理由は記録のフォルダの engine.log）",
     "hang": "変換エンジンが反応しなくなった",
 }
-
-
-@dataclass(frozen=True)
-class SettingRow:
-    name: str  # the key in config.json
-    label: str
-    value: str  # as shown, with （既定） when nothing is stored
-    edit: str  # what the list starts with
-    choices: list[str]  # shown values to offer
-    help: str
-    slider: bool  # the window offers the choices as a slider's steps
 
 
 def import_summary(name: str, source: word_import.WordList, plan: word_import.ImportPlan) -> tuple[str, str]:
@@ -142,7 +124,7 @@ class AdminModel:
     # -- word registration (personal lexicon) --------------------------------
 
     def words(self) -> list[personal.Word]:
-        return personal.read_words(self.personal_file)
+        return personal.scan_words(self.personal_file)[0]
 
     def preview_import(self, path: Path) -> dict:
         self._preview = None
@@ -193,44 +175,43 @@ class AdminModel:
 
     # -- learning --------------------------------------------------------------
 
-    def _values(self) -> dict:
+    def values(self) -> dict:
         """The settings the engine would use (a broken file: its note is the engine's)."""
         with contextlib.redirect_stderr(io.StringIO()):
             return config.load(self.config_file)
-
-    def keyboard_choice(self) -> str:
-        return self._values()["keyboard"]
-
-    def learning_state(self) -> str:
-        return self._values()["learning"]
 
     def learning_store(self) -> LearningStore | None:
         """The history read once: what one refresh of the window shows comes from it."""
         return LearningStore(self.learning_file) if self.learning_file.exists() else None
 
-    def learned(self) -> list[learning_admin.LearnedPair]:
+    @staticmethod
+    def pairs(store: LearningStore) -> list[Confirmation]:
+        """The surviving (reading, surface) pairs of a history read once, most recent first."""
+        return sorted(store.records(), key=lambda row: -row.timestamp)
+
+    def learned(self) -> list[Confirmation]:
         store = self.learning_store()
-        return learning_admin.pairs(store) if store is not None else []
+        return self.pairs(store) if store is not None else []
 
     @staticmethod
-    def learned_row(pair: learning_admin.LearnedPair) -> tuple[str, str, str, str]:
-        """reading, surface, last confirmed (empty for a time no date can show: a hand edit),
-        ○ if learned from kana as a word."""
+    def learned_row(pair: Confirmation) -> dict:
+        """A learned pane row: last confirmed is empty for a time no date can show (a hand edit)."""
         try:
-            when = datetime.fromtimestamp(pair.last).strftime("%Y-%m-%d %H:%M")
+            when = datetime.fromtimestamp(pair.timestamp).strftime("%Y-%m-%d %H:%M")
         except (OverflowError, OSError, ValueError):
             when = ""
-        return (pair.reading, pair.surface, when, "○" if pair.user_word else "")
+        return {"reading": pair.reading, "surface": pair.surface, "when": when,
+                "word": pair.user_word}
 
-    def learning_counts(self, pairs: list[learning_admin.LearnedPair], registered: int) -> str:
+    def learning_counts(self, pairs: list[Confirmation], registered: int, values: dict) -> str:
         words = sum(p.user_word for p in pairs)
-        return (f"学習: {LEARNING_STATES[self.learning_state()]} ・ 学習した変換 {len(pairs)} 件"
+        return (f"学習: {LEARNING_STATES[values['learning']]} ・ 学習した変換 {len(pairs)} 件"
                 f"（うち未知語の自動学習 {words} 件） ・ 登録した単語 {registered} 件")
 
     def forget(self, reading: str, surface: str) -> Outcome:
         if not self.learning_file.exists():
             return Outcome(False, "学習履歴がまだありません")
-        if not learning_admin.forget(self.learning_file, reading, surface):
+        if not LearningStore(self.learning_file).suppress_pairs([(reading, surface)]):
             return Outcome(False, f"学習していません: {reading} → {surface}")
         broker_client.reload_data()
         return Outcome(True, f"忘れました: {reading} → {surface}")
@@ -239,42 +220,57 @@ class AdminModel:
         if not self.learning_file.exists():
             return Outcome(False, "学習履歴がまだありません")
         try:
-            word = learning_admin.promote(self.learning_file, self.personal_file,
-                                          reading, surface, pos)
+            if not LearningStore(self.learning_file).has_pair(reading, surface):
+                return Outcome(False, f"学習していません: {reading} → {surface}")
+            word = personal.add_word(self.personal_file, reading, surface, pos)
         except ValueError as exc:
             return Outcome(False, str(exc))
-        if word is None:
-            return Outcome(False, f"学習していません: {reading} → {surface}")
         broker_client.reload_data()
         return Outcome(True, f"単語登録しました: {word.reading} → {word.surface}（{word.pos}）。"
                              "学習履歴を消しても残ります")
 
     # -- settings --------------------------------------------------------------
 
-    def setting_rows(self) -> list[SettingRow]:
-        values = self._values()
-        try:
-            stored = config.stored(self.config_file)
-        except (OSError, ValueError):
-            stored = {}
-        rows = []
+    def setting_rows(self, key_row: dict, values: dict) -> dict:
+        """The first pane's rows. key_row: the keys typing uses, listed after the keyboard."""
+        settings, timings = [], []
         for name, text in SETTINGS.items():
-            shown = text.values[values[name]]
-            rows.append(SettingRow(name, text.label, shown + ("" if name in stored else "（既定）"),
-                                   shown, list(text.values.values()), text.help, text.slider))
-        return rows
+            row = {"name": name, "label": text.label, "help": text.help}
+            if text.values is None:
+                _, first, last = config.TIMINGS[name]
+                timings.append(dict(row, value=values[name], first=first, last=last))
+            else:
+                settings.append(dict(row, choices=list(text.values.values()),
+                                     index=list(text.values).index(values[name])))
+            if name == "keyboard":
+                settings.append(key_row)
+        return {"settings": settings, "timings": timings}
 
-    def set_setting(self, name: str, shown: str) -> Outcome:
-        """Write a value to config.json."""
+    def set_setting(self, name: str, value: int) -> Outcome:
+        """Write a setting by choice index or timing in ms. Timings apply at once, others on restart."""
+        if name not in SETTINGS:
+            return Outcome(False, f"知らない設定です: {name}")
         text = SETTINGS[name]
-        value = {v: k for k, v in text.values.items()}.get(shown.strip())
-        if value is None:
-            return Outcome(False, f"「{text.label}」は一覧から選んでください")
+        timing = text.values is None
+        if timing:
+            _, first, last = config.TIMINGS[name]
+        else:
+            keys = list(text.values)
+            first, last = 0, len(keys) - 1
+        if type(value) is not int or not first <= value <= last:
+            return Outcome(False, f"「{text.label}」は {first}〜{last} の値にしてください")
+        value, shown = (value, f"{value} ミリ秒") if timing else (keys[value], text.values[keys[value]])
         try:
-            config.set_setting(self.config_file, name, value)
-        except ValueError:
-            return Outcome(False, f"設定ファイル {self.config_file} が壊れているため保存できません")
-        return Outcome(True, f"「{text.label}」を「{shown.strip()}」にしました。")
+            if not config.set_setting(self.config_file, name, value):
+                return Outcome(True, f"「{text.label}」は変更ありません。")
+        except ValueError as exc:
+            return Outcome(False, f"設定ファイル {self.config_file} を保存できません（{exc}）")
+        message = f"「{text.label}」を「{shown}」にしました。"
+        if timing:
+            broker_client.reload_data()
+        elif not self.restart_engine().ok:
+            message += "変換エンジンが次に起動したときに反映されます。"
+        return Outcome(True, message)
 
     def key_settings(self) -> keymap.KeymapSettings:
         return keymap.load_keymap(self.runtime_dir, list_presets=True)
@@ -296,10 +292,10 @@ class AdminModel:
 
     # -- status ----------------------------------------------------------------
 
-    def status_rows(self, store: LearningStore | None = None) -> list[tuple[str, str]]:
-        """What the status pane shows (DESIGN「メニュー」), in Japanese."""
+    def status_rows(self, broker: dict | None) -> list[tuple[str, str]]:
+        """What the status pane shows (DESIGN「メニュー」), in Japanese.
+        broker: the broker's status read once for the whole pane."""
         rows = []
-        broker = broker_client.status()
         if broker is None:
             rows.append(("変換エンジン", "ゆらぎの常駐プログラムが動いていません"))
         else:
@@ -312,11 +308,10 @@ class AdminModel:
                      f"（{stop['time'].replace('T', ' ')}）"
                      if stop else "なし"))
 
-        rows.append(("学習", LEARNING_STATES[self.learning_state()]))
-        if store is None:
-            store = self.learning_store()
+        rows.append(("学習", LEARNING_STATES[self.values()["learning"]]))
+        store = self.learning_store()
         if store is not None:
-            pairs = learning_admin.pairs(store)
+            pairs = self.pairs(store)
             rows += [("学習した変換", f"{len(pairs)} 件"),
                      ("　うち未知語の自動学習", f"{sum(p.user_word for p in pairs)} 件"),
                      ("学習履歴の行数", f"{store.lines} 行"),

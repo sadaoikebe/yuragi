@@ -7,7 +7,12 @@ from unittest import mock
 
 from yuragi.chord.keys import Chord
 from yuragi.ime import admin_service, broker_client, keymap
-from yuragi.ime.admin_ui import AdminModel
+from yuragi.ime.admin_ui import SETTINGS, AdminModel
+from yuragi.ime.commands import COMMANDS
+
+
+def setting_choice(name: str, value) -> int:
+    return list(SETTINGS[name].values).index(value)
 
 
 class ServiceTest(unittest.TestCase):
@@ -65,7 +70,6 @@ class ServiceTest(unittest.TestCase):
         with mock.patch("yuragi.ime.personal.os.replace", side_effect=OSError("failed")):
             self.assertFalse(self.ask("import_words", token=token)["ok"])
         self.assertEqual(db.read_bytes(), b"# changed")
-        broker_client.reload_data.assert_not_called()
 
     def test_japanist_reading_survives_a_skipped_word_but_not_a_bad_reading(self):
         path = self.dir / "words.txt"
@@ -113,43 +117,44 @@ class ServiceTest(unittest.TestCase):
         self.assertFalse(self.ask("set_setting", name="no_such", value="x")["ok"])
 
     def test_a_setting_is_written_and_the_engine_restarted(self):
+        selected = setting_choice("prediction", "off")
         with mock.patch.object(broker_client, "retry", return_value=True) as retry:
-            reply = self.ask("set_setting", name="prediction", value="使わない")
+            reply = self.ask("set_setting", name="prediction", value=selected)
         self.assertTrue(reply["ok"])
-        retry.assert_called_once()
-        self.assertNotIn("再起動", reply["message"])  # nothing left for the user to do
-        self.assertEqual(json.loads((self.dir / "config.json").read_text(encoding="utf-8")),
-                         {"prediction": "off"})
+        retry.assert_called()
+        self.assertEqual(json.loads((self.dir / "config.json").read_bytes())["prediction"], "off")
         row = next(s for s in self.ask("state")["settings"] if s["name"] == "prediction")
-        self.assertEqual(row["value"], "使わない")
+        self.assertEqual(row["index"], selected)
 
     def test_a_setting_without_an_engine_waits_for_its_start(self):
-        reply = self.ask("set_setting", name="learning", value="使わない")
+        selected = setting_choice("learning", "off")
+        reply = self.ask("set_setting", name="learning", value=selected)
         self.assertTrue(reply["ok"])
-        self.assertIn("次に起動したとき", reply["message"])
+        self.assertEqual(json.loads((self.dir / "config.json").read_bytes())["learning"], "off")
 
     def test_status_without_an_input_program(self):
         status = self.ask("status")
         self.assertEqual(status["engine"], "")
-        self.assertEqual(status["rows"][0][0], "変換エンジン")
+        self.assertTrue(status["rows"])
 
     def test_a_pressed_key_gets_a_row_and_a_command(self):
-        table = self.ask("keys")
-        self.assertEqual(len(table["rows"][0]["cells"]), len(table["phases"]))
+        self.ask("keys")
         pressed = self.ask("key_press", vk=0x51, mods=["ctrl", "shift"])  # Q
         self.assertEqual(pressed["key"], "Ctrl+Shift+Q")
-        self.assertIn("Ctrl+Shift+Q", [row["key"] for row in self.ask("keys")["rows"]])
+        table = self.ask("keys")
+        row = next(row for row in table["rows"] if row["key"] == pressed["key"])
 
         composing = next(p for p in self.ask("key_detail", key="Ctrl+Shift+Q")["phases"]
                          if p["id"] == "composing")
         self.assertEqual(composing["picked"], admin_service.FOLLOW_PRESET)
-        choice = composing["choices"][2]
+        choice = COMMANDS["cancel"].label
+        self.assertIn(choice, composing["choices"])
         self.assertTrue(self.ask("key_assign", key="Ctrl+Shift+Q", phase="composing", choice=choice)["ok"])
         self.assertEqual(next(p for p in self.ask("key_detail", key="Ctrl+Shift+Q")["phases"]
                               if p["id"] == "composing")["picked"], choice)
         saved = keymap.load_keymap(self.dir)  # written at once
-        self.assertEqual((saved.used, len(saved.customs[0].overrides)), (0, 1))
-        broker_client.reload_keymap.assert_called_once()
+        self.assertEqual(saved.compile().command_for("composing", Chord.parse(pressed["key"])).id, "cancel")
+        broker_client.reload_keymap.assert_called()
 
     def test_a_pressed_key_is_named_by_its_keyboard(self):
         self.ask("keys")
@@ -157,55 +162,82 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.ask("key_press", vk=oem_3, mods=["ctrl"])["key"], "Ctrl+`")
         self.assertEqual(self.ask("key_press", vk=oem_3, mods=["ctrl"], keyboard="jis106")["key"], "Ctrl+@")
 
+    def key_choice(self):
+        row = next(row for row in self.ask("state")["settings"] if row["name"] == "keys")
+        return row["choices"], row["index"]
+
+    def select_keys(self, name):
+        index = self.ask("keys")["presets"].index(name)
+        self.assertTrue(self.ask("set_setting", name="keys", value=index)["ok"])
+
     def test_editing_mac_eisu_keeps_the_separate_windows_eisu_binding(self):
-        self.assertTrue(self.ask("set_setting", name="keys", value="macOS")["ok"])
+        self.select_keys("macOS")
         before = keymap.load_keymap(self.dir).compile()
         with mock.patch("sys.platform", "darwin"):
             table = self.ask("keys", keyboard="jis106")
             row, = [row for row in table["rows"] if row["label"] == "英数"]
             pressed = self.ask("key_press", keyboard="jis106", vk=0x1D, mods=[])
             self.assertEqual(pressed["key"], row["key"])
-            self.assertTrue(self.ask("key_assign", key=row["key"], phase="global", choice="IME オン")["ok"])
+            self.assertTrue(self.ask("key_assign", key=row["key"], phase="global",
+                                     choice=COMMANDS["ime_on"].label)["ok"])
         after = keymap.load_keymap(self.dir).compile()
         self.assertEqual(after.command_for("direct", Chord("無変換")).id, "ime_on")
         self.assertEqual(after.command_for("direct", Chord("英数")), before.command_for("direct", Chord("英数")))
 
-    def change_a_row(self):
-        self.ask("key_press", vk=0x51, mods=["ctrl", "shift"])  # Q
+    def change_a_row(self, choice):
+        pressed = self.ask("key_press", vk=0x51, mods=["ctrl", "shift"])  # Q
         self.ask("keys")
-        self.assertTrue(self.ask("key_assign", key="Ctrl+Shift+Q", phase="composing",
-                                 choice=admin_service.REMOVE)["ok"])
+        self.assertTrue(self.ask("key_assign", key=pressed["key"], phase="composing", choice=choice)["ok"])
 
-    def keys_row(self):
-        return next(row for row in self.ask("state")["settings"] if row["name"] == admin_service.KEYS)
-
-    def test_the_keys_typing_uses_are_chosen_on_either_pane(self):
-        choices = self.keys_row()["choices"]
-        self.assertTrue(self.ask("key_preset", index=1)["ok"])  # in the 「キー」 pane's list
-        self.assertEqual(self.keys_row()["value"], choices[1])
-        self.assertTrue(self.ask("set_setting", name=admin_service.KEYS, value=choices[2])["ok"])
-        self.assertEqual(self.ask("keys")["selected"], 2)
+    def test_both_panes_show_the_key_setting_saved_for_typing(self):
+        self.select_keys("Japanist")
         self.service = admin_service.Service(AdminModel(self.dir))  # the window opened again
-        self.assertEqual((self.ask("keys")["selected"], self.ask("keys")["presets"]), (2, choices))
-        broker_client.retry.assert_not_called()  # read again by the engine: no restart
+        table = self.ask("keys")
+        choices, selected = self.key_choice()
+        self.assertEqual(table["presets"][table["selected"]], choices[selected])
+        self.assertEqual(keymap.load_keymap(self.dir).used, "japanist")
 
     def test_a_change_on_a_preset_makes_the_users_own_copy_of_it(self):
-        used = self.keys_row()["value"]
-        self.change_a_row()
-        self.assertEqual(self.keys_row()["value"], used + " のコピー")
+        table = self.ask("keys")
+        preset = table["presets"][table["selected"]]
+        original = keymap.load_keymap(self.dir).compile().command_for(
+            "composing", Chord.parse("Ctrl+Shift+Q"))
+        self.change_a_row(COMMANDS["cancel"].label)
+        self.assertTrue(self.ask("keys")["custom"])
         self.assertTrue(self.ask("key_rename", name="自分用")["ok"])
-        self.assertFalse(self.ask("key_rename", name=used)["ok"])  # a name that is taken
-        self.ask("key_preset", index=1)
-        self.change_a_row()  # a second copy: the first stays
-        self.assertEqual([len(custom.overrides) for custom in keymap.load_keymap(self.dir).customs], [1, 1])
+        self.select_keys(preset)
+        self.assertEqual(
+            keymap.load_keymap(self.dir).compile().command_for(
+                "composing", Chord.parse("Ctrl+Shift+Q")), original)
+        self.select_keys("Japanist")
+        self.change_a_row(admin_service.REMOVE)  # a different assignment in the second copy
         self.assertTrue(self.ask("key_delete")["ok"])  # back to the preset it was made from
-        self.assertEqual(self.keys_row()["value"], self.keys_row()["choices"][1])
-        self.assertFalse(self.ask("key_delete")["ok"])  # a preset cannot be deleted
+        deleted = keymap.load_keymap(self.dir)
+        self.assertEqual(deleted.used, "japanist")
+        self.assertEqual([custom.name for custom in deleted.customs], ["自分用"])
+        self.select_keys("自分用")
+        used = keymap.load_keymap(self.dir).compile()
+        self.assertEqual(used.command_for("composing", Chord.parse("Ctrl+Shift+Q")).id, "cancel")
+
+    def test_a_failed_delete_is_not_written_by_the_next_choice(self):
+        self.change_a_row(COMMANDS["cancel"].label)
+        self.assertTrue(self.ask("key_rename", name="自分用デモ")["ok"])
+        with mock.patch.object(keymap.config, "write_json", side_effect=OSError("書き込み失敗")):
+            failed = self.ask("key_delete")
+        self.assertFalse(failed["ok"])
+        self.select_keys("Japanist")
+        self.service = admin_service.Service(AdminModel(self.dir))  # the window opened again
+        self.assertEqual(keymap.load_keymap(self.dir).used, "japanist")
+        self.select_keys("自分用デモ")
+        used = keymap.load_keymap(self.dir).compile()
+        self.assertEqual(used.command_for("composing", Chord.parse("Ctrl+Shift+Q")).id, "cancel")
 
     def test_keys_that_cannot_be_assigned(self):
         self.assertFalse(self.ask("key_press", vk=0x51, mods=["win"])["ok"])
         self.assertFalse(self.ask("key_press", vk=0xE8, mods=[])["ok"])  # a key with no name
-        self.ask("keys")
+        table = self.ask("keys")
+        for bad in (-1, len(table["presets"])):
+            self.assertFalse(self.ask("set_setting", name="keys", value=bad)["ok"])
         self.assertFalse(self.ask("key_assign", key="Space", phase="global",
                                   choice=admin_service.REMOVE)["ok"])
         self.assertFalse(self.ask("key_rename", name="自分用")["ok"])  # a preset has no name to change

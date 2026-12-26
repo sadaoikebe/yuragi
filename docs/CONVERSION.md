@@ -621,14 +621,15 @@ small は CPU で 82 ms（2 CPU で 156 ms）。文を打つときの 1 回の�
 
 ## 10. 設定
 
-`~/.yuragi-ime/config.json` の項目は 8 つ（`yuragi/ime/config.py`。先頭が既定値）:
+`~/.yuragi-ime/config.json` の項目は 8 つ（`yuragi/ime/config.py`。選択肢の設定は先頭が既定値、時間は `TIMINGS` に既定値と範囲を定義）:
 `learning`（`on`／`off`）、`prediction`（`auto`／`tab`／`off`）、`lm_rescore`（`true`／`false`）、
 `keyboard`（`auto`／`kb232`。[JIS.md](JIS.md) §2）、`space_thumb`（`auto`／`right`／`left`）、
 `chord_wait`（同時打鍵待機時間）・`sequential_split`（逐次打鍵分離時間）・`thumb_join`（親指キー重複時間）（ミリ秒。[JIS-FSM.md](JIS-FSM.md) §3）。
 
 - 知らないキーは無視する。値は確かめない。JSON のオブジェクトでないときは、すべて既定値で動き、ログに 1 行残す。
-- 読むのはエンジンの起動時。設定ウィンドウの「設定」画面で書き換え、知っているキーだけを一時ファイルに書いてから置き換える。
-  反映はエンジンの起動し直し（「変換エンジンを再起動」）で。
+- 選択肢の設定はエンジンの起動時に、時間はセッションを作るときと `reload_data` を受けたときに読む。
+  設定ウィンドウの「設定」画面で書き換え、知っているキーだけを一時ファイルに書いてから置き換える。
+  時間は `reload_data` で開いている全セッションに反映し、それ以外はエンジンの起動し直し（「変換エンジンを再起動」）で。
 - 評価用の `yuragi.ime.server` は、モデル、重み、候補の数、確認の回数と時間、スレッド数、装置、時間の記録を引数で調整できる。エンジン（`yuragi.engine`）には、モデル（`--lm-model`・`--lm-cpu-model`）、時間の記録（`--lm-timing`）、`--require-lm` がある。
 
 利用者の面は `~/.yuragi-ime/kana.json`（`server.own_faces`）。かなの表の `keys` と同じ形で、変える面だけを書く

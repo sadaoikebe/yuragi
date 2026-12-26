@@ -192,13 +192,15 @@ class KeyDispatchTest(EngineCase):
 
     def test_the_users_chord_wait_decides_what_is_a_chord(self):
         # docs/JIS-FSM.md §3: Space 100 ms after the character is its own key in the default
-        # 80 ms wait, and a chord in a 120 ms one.
+        # 80 ms wait, and a chord in a 120 ms one. A reload reaches the open session.
+        engine = self.engine()
+        self.open(engine, 1)
         for wait, typed in ((None, ("宇", "converting")), (120, ("を", "composing"))):
+            self.request(engine, 1, {"op": "reset"})
             if wait is not None:
                 (self.dir / config.CONFIG_NAME).write_text(json.dumps({"chord_wait": wait}),
                                                            encoding="utf-8")
-            engine = self.engine()
-            self.open(engine, 1)
+                self.request(engine, 1, {"op": "reload_data"})
             self.request(engine, 1, {"op": "down", "vk": 65, "t": 0})
             self.request(engine, 1, {"op": "down", "vk": 32, "t": 100})
             self.request(engine, 1, {"op": "up", "vk": 65, "t": 130})

@@ -12,7 +12,11 @@ import unittest
 from unittest import mock
 
 from yuragi.ime import broker_client, config
-from yuragi.ime.admin_ui import AdminModel
+from yuragi.ime.admin_ui import SETTINGS, AdminModel
+
+
+def choice(name: str, value) -> int:
+    return list(SETTINGS[name].values).index(value)
 
 
 class Base(unittest.TestCase):
@@ -36,7 +40,7 @@ class Base(unittest.TestCase):
 class SettingsTest(Base):
     def test_saving_one_setting_keeps_what_another_version_wrote(self):
         self.config.write_text('{"learning": "off", "a_later_setting": "x"}', encoding="utf-8")
-        self.assertTrue(self.model.set_setting("lm_rescore", "使わない").ok)
+        self.assertTrue(self.model.set_setting("lm_rescore", choice("lm_rescore", False)).ok)
         self.assertEqual(json.loads(self.config.read_text(encoding="utf-8")),
                          {"learning": "off", "a_later_setting": "x", "lm_rescore": False})
 
@@ -44,14 +48,14 @@ class SettingsTest(Base):
         self.config.write_text('{"learning":', encoding="utf-8")
         with redirect_stderr(io.StringIO()):
             self.assertEqual(config.load(self.config), config.DEFAULTS)
-        self.assertFalse(self.model.set_setting("lm_rescore", "使わない").ok)
+        self.assertFalse(self.model.set_setting("lm_rescore", choice("lm_rescore", False)).ok)
         self.assertEqual(self.config.read_text(encoding="utf-8"), '{"learning":')
 
 
 class ModelTest(Base):
     def test_what_cannot_be_done_is_an_error(self):
         m = self.model
-        self.assertFalse(m.set_setting("prediction", "ときどき").ok)
+        self.assertFalse(m.set_setting("prediction", 99).ok)
         self.assertFalse(m.add_word("おやゆび", "親指", "名詞", "多め").ok)
         self.assertFalse(self.personal.exists())
         self.assertFalse(m.restart_engine().ok)  # no broker

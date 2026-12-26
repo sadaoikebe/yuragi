@@ -21,18 +21,14 @@ public record Learned(string Reading, string Surface, string When, bool Word)
 {
     public string Mark => Word ? "○" : "";
 }
-public record Setting(string Name, string Label, string Help, string Value, string[] Choices, bool Slider)
-{
-    public bool Picker => !Slider;
-    public double Last => Choices.Length - 1;
-    public double Step => System.Array.IndexOf(Choices, Value);  // the slider's place: the choices are a range's steps
-}
-public record State(Word[] Words, Learned[] Learned, string Counts, Setting[] Settings, string[] Pos, int DefaultCost);
+public record Setting(string Name, string Label, string Help, int Index, string[] Choices);
+public record Timing(string Name, string Label, string Help, int Value, int First, int Last);
+public record State(Word[] Words, Learned[] Learned, string Counts, Setting[] Settings, Timing[] Timings, string[] Pos, int DefaultCost);
 public record Status(string Engine, string[][] Rows);
 public record KeyRow(string Key, string Label, string[] Cells);
 public record KeyTable(string Keyboard, string[] Presets, int Selected, bool Custom, string Name, string[] Notes, string[] Phases,
                        KeyRow[] Rows);
-public record PhaseChoice(string Id, string Label, bool Allowed, string Picked, string Now, string[] Choices);
+public record PhaseChoice(string Id, string Label, string Picked, string Now, string[] Choices);
 public record KeyDetail(string Key, PhaseChoice[] Phases);
 
 public sealed class Service(string engineJson)

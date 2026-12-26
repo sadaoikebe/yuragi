@@ -16,8 +16,8 @@ Eight settings, each one of its values (the first is the default):
 A key the engine does not know is ignored. A timing outside its range becomes the
 nearest one in it, and any other value the setting does not have becomes the default. No file
 means the defaults; a file that cannot be used (broken JSON) means the defaults
-too, and the engine logs why. The engine reads the file when it starts; the management
-window (admin_ui) edits it. The TIP keeps its own tip.json (read by the C++ side).
+too, and the engine logs why. The engine reads the file at startup, and the timings also
+at reload_data and when it makes a session; admin_ui edits it. The TIP keeps its own tip.json.
 """
 from __future__ import annotations
 
@@ -33,34 +33,29 @@ DEFAULT_RUNTIME_DIR = Path.home() / ".yuragi-ime"  # the user's data: config.jso
 CONFIG_NAME = "config.json"
 
 
-def _range(default: int, first: int, last: int) -> tuple:
-    """Every millisecond of a range, the default first."""
-    return (default, *(ms for ms in range(first, last + 1) if ms != default))
-
-
-RANGES = {"chord_wait": (50, 250), "sequential_split": (0, 40), "thumb_join": (10, 60)}
+# name: (default, first, last) milliseconds (docs/JIS-FSM.md §3).
+TIMINGS = {"chord_wait": (CHORD_WAIT_MS, 50, 250), "sequential_split": (SEQUENTIAL_SPLIT_MS, 0, 40),
+           "thumb_join": (THUMB_JOIN_MS, 10, 60)}
 SETTINGS = {
     "learning": ("on", "off"),
     "prediction": ("auto", "tab", "off"),
     "lm_rescore": (True, False),
     "keyboard": ("auto", "kb232"),
     "space_thumb": ("auto", "right", "left"),
-    "chord_wait": _range(CHORD_WAIT_MS, *RANGES["chord_wait"]),
-    "sequential_split": _range(SEQUENTIAL_SPLIT_MS, *RANGES["sequential_split"]),
-    "thumb_join": _range(THUMB_JOIN_MS, *RANGES["thumb_join"]),
 }
-DEFAULTS = {name: values[0] for name, values in SETTINGS.items()}
+DEFAULTS = {**{name: values[0] for name, values in SETTINGS.items()},
+            **{name: default for name, (default, _, _) in TIMINGS.items()}}
 
 
 def _fit(name: str, value):
     """A value the setting has: a timing is brought into its range, and anything else the
     setting does not have is the default."""
-    if name in RANGES:
-        first, last = RANGES[name]
+    if name in TIMINGS:
+        default, first, last = TIMINGS[name]
         try:
             return min(max(int(value), first), last)
         except (TypeError, ValueError, OverflowError):  # no number
-            return DEFAULTS[name]
+            return default
     return value if value in SETTINGS[name] else DEFAULTS[name]
 
 
@@ -77,7 +72,7 @@ def _object(path: Path) -> dict:
 
 def stored(path: Path) -> dict:
     """The file's settings, as written; raises ValueError when it cannot be used."""
-    return {key: value for key, value in _object(path).items() if key in SETTINGS}
+    return {key: value for key, value in _object(path).items() if key in SETTINGS or key in TIMINGS}
 
 
 def load(path: Path) -> dict:
@@ -106,10 +101,13 @@ def write_json(path: Path, raw: dict) -> None:
             tmp.unlink(missing_ok=True)
 
 
-def set_setting(path: Path, key: str, value) -> None:
-    """Write one setting into the file. A broken file raises ValueError (it is
+def set_setting(path: Path, key: str, value) -> bool:
+    """Return whether the effective setting changed. A broken file raises ValueError (it is
     not overwritten). What this version does not know stays in the file: it
     is another version's."""
     raw = _object(path)
+    if _fit(key, raw.get(key, DEFAULTS[key])) == value:
+        return False
     raw[key] = value
     write_json(path, raw)
+    return True
