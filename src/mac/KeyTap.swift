@@ -377,13 +377,7 @@ final class KeyTap {
 
     /// On the main thread, in the order they happened.
     private func send(_ keys: [KeyOrder.Event]) {
-        for key in keys {
-            if key.down {
-                key.receiver.keyTaken(code: key.code, vk: key.vk, flags: key.flags, t: key.t)
-            } else {
-                key.receiver.keyUp(code: key.code, vk: key.vk, t: key.t)
-            }
-        }
+        for key in keys { key.deliver() }
     }
 
     private func scheduleSweep() {

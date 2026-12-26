@@ -27,6 +27,14 @@ struct KeyOrder {
         let flags: UInt
         let t: UInt64
         let down: Bool
+
+        func deliver() {
+            if down {
+                receiver.keyTaken(code: code, vk: vk, flags: flags, t: t)
+            } else {
+                receiver.keyUp(code: code, vk: vk, t: t)
+            }
+        }
     }
 
     struct Held {

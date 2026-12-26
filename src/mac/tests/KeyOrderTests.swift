@@ -16,13 +16,7 @@ func check<T: Equatable>(_ got: T, _ want: T, _ what: String, line: Int = #line)
 }
 
 func deliver(_ keys: [KeyOrder.Event]) {
-    for key in keys {
-        if key.down {
-            key.receiver.keyTaken(code: key.code, vk: key.vk, flags: key.flags, t: key.t)
-        } else {
-            key.receiver.keyUp(code: key.code, vk: key.vk, t: key.t)
-        }
-    }
+    for key in keys { key.deliver() }
 }
 
 let A: UInt16 = 0, B: UInt16 = 11, X: UInt16 = 7, eisu: UInt16 = 102
