@@ -47,7 +47,7 @@ Apple シリコンの Mac、Xcode、Homebrew の `python@3.13`・`python-tk@3.13
 .venv/bin/python -m yuragi.engine --data-dir <空のフォルダ> --require-lm --lm-cpu-model data/cache/model/small
 ```
 
-エンジンは標準入出力で 1 行 1 JSON を話す（`yuragi/engine.py` の冒頭）。選ばれた装置とモデルは標準エラーの `LM calibration` の行に出る。
+エンジンは標準入出力で 1 行 1 JSON を話す（`yuragi/engine.py` の冒頭）。選ばれた装置とモデルは標準エラーの `LM loaded on` の行に出る。
 入力プログラムのビルドと開発用のインストールは [`src/mac/README.md`](../src/mac/README.md)。
 
 ### Ubuntu（入力プログラム。設計は [UBUNTU.md](UBUNTU.md)）

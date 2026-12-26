@@ -155,19 +155,19 @@ TIP → ブローカー（プロトコル 1）:
 |---|---|
 | `composition` / `commit` | 変換中の表示 / この要求で確定した文字 |
 | `converted` | 変換中か。文節内入力も含む |
-| `direct` / `input_mode` / `pass_through` | 直接入力か / 入力モード（`hiragana`・`katakana`・`half_katakana`・`full_alnum`） / この down・up をアプリに渡すか |
+| `direct` / `input_mode` | 直接入力か / 入力モード（`hiragana`・`katakana`・`half_katakana`・`full_alnum`） |
 | `phase` | キー表の局面（`empty` `composing` `converting` `selecting` `resizing` `editing` `predicting` `direct`） |
 | `eat` / `global` | この down を食べたか / TIP が実行するコマンド（`ime_toggle` など）だったときのその名前。英数（`alnum_mode`）の続きが入力ごと終わったときの `ime_off` も（[KEYBIND.md](KEYBIND.md) §6.5）。`global` は up と `timeout` の返事にも付く（単独と決まった無変換・変換。KEYBIND.md §7.6） |
 | `again` | down だけ。単独の親指キーを閉じて `global` が先に決まったので、この down は処理していない。TIP がコマンドのあとで決め直す（KEYBIND.md §7.6） |
 | `eat_pending` / `resolved_keys` | LM 待ちで打鍵を保留した / 保留していた打鍵の元の `seq` と最終の `eat`。コマンドだったときは `global` も（[KEYBIND.md](KEYBIND.md) §8.1） |
 | `fsm` / `n_tokens` / `timer` | 同時打鍵の判定の状態 / トークン数 / 次に `timeout` を送る時刻（無ければ null） |
 | `suggest_at` | 自動予測を問い合わせる時刻。期限があるときだけ返す |
-| `segments` | 各文節・リテラルの `start/end`（トークン位置）、`surface/reading`、`literal/fixed`、`display_start/display_end`（表示のコードポイント位置。TIP が UTF-16 の位置に直す）。半開区間 |
+| `segments` | 各文節・リテラルの `start/end`（トークン位置）、`surface/reading`、`literal`、`display_start/display_end`（表示のコードポイント位置。TIP が UTF-16 の位置に直す）。半開区間 |
 | `ambiguous_ranges` | 変換前のかなのうち、親指キーと交互打鍵の制約を適用しても左右で異なる読みが残る範囲。`display_start/display_end` は `segments` と同じ表示上の半開区間。隣接する範囲はまとめ、該当なしならフィールドを省略。LM の確信度には依存しない |
 | `focus` | 注目文節の `segments` 内の位置。無ければ -1。`editing` ではその文節に入力中の下線を引く |
 | `caret` | 入力中（変換する前）と `editing` のキャレットの位置。表示全体の先頭からのコードポイント数（TIP が UTF-16 の位置に直す）。無ければ、`editing` は注目文節の末尾、ほかは表示全体の末尾 |
 | `commit_caret` | 確定してアプリに通すキーで編集位置を保つ場合のキャレット。`commit` の先頭からのコードポイント数。無ければ確定した文字の末尾 |
-| `candidates` / `cand_index` / `candidate_kinds` | 注目文節の現在のページ（最大 9 件）/ ページ内の選択位置（無ければ -1）/ 各候補の `dictionary`・`kana`・`literal` など |
+| `candidates` / `cand_index` | 注目文節の現在のページ（最大 9 件）/ ページ内の選択位置（無ければ -1） |
 | `candidate_notes` | 候補と同じ順の種類の注記。空文字は注記なし。全件に注記がなければ省略する |
 | `candidate_page` / `has_next_page` | 0 始まりのページ / 次のページの有無 |
 | `predicting` / `suggesting` | 予測候補にフォーカスがある / 自動予測をフォーカスなしで表示する |
@@ -294,7 +294,7 @@ TIP → ブローカー（プロトコル 1）:
 | `learning.jsonl` の壊れた行 | その行だけ飛ばす | 設定ウィンドウに件数 |
 | 辞書キャッシュが読めない | 辞書を読み直し、キャッシュの作り直しを試みる。その間は準備中 | 準備中の表示 |
 | 辞書ファイルが無い | **止まる** | 停止の通知 |
-| LM のモデル・torch が読めない、またはどの装置・モデルも遅すぎる（CONVERSION「装置とモデル」） | LM なしで動く | 設定ウィンドウの注意（`lm`） |
+| LM のモデル・torch が読めない、またはどの装置・モデルも読み込めない（CONVERSION「装置とモデル」） | LM なしで動く | 設定ウィンドウの注意（`lm`） |
 | `keymap.json` や選んだプリセットが使えない（KEYBIND §5.4） | 起動時は同梱の `ms-ime.json` を使い、稼働中の読み直しでは前の表を使い続ける | 設定ウィンドウの注意（`keymap`） |
 | Python のモジュールが読めない | **止まる** | 停止の通知 |
 

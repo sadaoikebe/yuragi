@@ -10,7 +10,7 @@ from unittest.mock import patch
 from tests.test_engine_sessions import EngineCase
 from tests.test_lm_async import ManualWorker
 from tests.support import Keys
-from yuragi.ime.lm_async import ConnectionPipeline
+from yuragi.ime.lm_async import DEADLINE_MS, ConnectionPipeline
 from yuragi.ime.server import dispatch, process_request
 from yuragi.ime.session import ImeSession
 from yuragi.ime.zenz import ZenzConverter
@@ -280,7 +280,7 @@ class PipelineContextTest(ContextCase):
         self.assertEqual(k.send("timeout")["commit"], "語尾")
         k.tap("W", left_context="外語尾", after_commit_seq=k.seq)
         self.assertTrue(k.tap(SPACE)["pending"])
-        self.worker.clock.now += 1
+        self.worker.clock.now += DEADLINE_MS / 1000
         with redirect_stderr(io.StringIO()):
             r = k.send("timeout")
         self.assertEqual((r["pending"], r["composition"]), (False, "川"))

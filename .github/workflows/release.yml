@@ -406,7 +406,7 @@ jobs:
               -ArgumentList @("--selftest", "`"$lmEngine`"", "--data-dir", "`"$lmTest`"") `
               -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $lmOutput
           Get-Content -LiteralPath $lmOutput
-          # The calibration (which model this machine gets, and its time) for the record.
+          # The LM lines (which model and device this machine uses) for the record.
           $engineLog = Join-Path $lmTest "logs\engine.log"
           if (Test-Path -LiteralPath $engineLog) { Get-Content -LiteralPath $engineLog | Select-String "LM " }
           if ($lmProcess.ExitCode -ne 0) {

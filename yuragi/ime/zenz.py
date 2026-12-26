@@ -63,15 +63,13 @@ DEFAULT_K = 4
 DEFAULT_STEPS = None  # reviews per kana run: until the draft passes
 # Reviews after a run's first stop this long after the conversion started, so
 # that one more review and the remaining runs' first reviews stay within the
-# LM deadline (lm_async.deadline_ms). A GPU (median 30 ms per conversion) does
+# LM deadline (lm_async.DEADLINE_MS). A GPU (median 30 ms per conversion) does
 # not reach it.
 REVIEW_BUDGET_MS = 400
 # The model's tokens tried at a position where the draft differs: its 1st
 # to 5th. Not measured.
 GUESSES = 5
 DEFAULT_THREADS = 4  # torch CPU threads (fewer if the process has fewer CPUs)
-# Maximum median conversion time for a device/model to be used.
-CALIBRATION_LIMIT_MS = 200
 COST_PER_NAT = 500  # Mozc cost scale: cost ~ -500 ln p
 CONTEXT_CHARS = 200  # left context kept per connection (characters)
 PROMPT_CONTEXT_CHARS = 40  # what the prompt takes of it (Zenzai's default)
@@ -130,6 +128,7 @@ class ZenzModel:
             torch.set_num_threads(max(1, min(threads, usable_cpus() or threads)))
         self.torch = torch
         # float32 on either device: the GPU changes the speed, not the picks.
+        self.name = model
         self.device = device
         # local_files_only: the IME never goes to the network (DESIGN「エンジン」);
         # the model is fetched at install (packaging/fetch_model.py).
@@ -146,12 +145,6 @@ class ZenzModel:
         # prompt; the KV cache then holds the prompt and ids[:-1].
         self._draft: tuple[list[int], list[tuple[list[int], object]]] | None = None
         self._readings: dict[bytes, float] = {}
-
-    def forget(self) -> None:
-        """Drop the KV and reading caches (calibration times uncached work)."""
-        self._prompt = None
-        self._draft = None
-        self._readings.clear()
 
     def _ids(self, rows: list[list[int]]):
         return self.torch.tensor(rows, device=self.device)
@@ -289,7 +282,6 @@ class ZenzConverter:
     review_budget_ms: float = REVIEW_BUDGET_MS
     last: dict = field(default_factory=dict)  # stats of the most recent conversion
     rank_candidates: bool = True
-    calibration_ms: float | None = None  # calibrate(); sets the engine's LM deadline
 
     def reading(self, context: str, best: DecodeResult, tokens: list[dict], lex: MozcLex,
                 left_id: int, learning=None) -> DecodeResult:

@@ -59,7 +59,7 @@ yuragi/             OS に依る箇所だけ分ける（下の表）
 | `yuragi/ime/keyboard_setting.py` | `kbd101`／`kbd106` の判定 | 判定は使わない。キーボードは打鍵ごとに入力プログラムが伝える（§5.1） |
 | `yuragi/ime/learning.py` | ファイルのロック | 変えない。Windows 以外では POSIX のロックを使う |
 | `yuragi/ime/admin_ui.py` | 設定ウィンドウの処理（`AdminModel`） | そのまま使う。窓は SwiftUI（§4.5） |
-| `yuragi/ime/zenz.py`・`server.py` | LM の装置の候補 | 変えない。Mac では CPU だけになる（§4.4） |
+| `yuragi/ime/zenz.py`・`loading.py` | LM の装置の候補 | 変えない。Mac では CPU だけになる（§4.4） |
 | `yuragi/ime/host_win32.py` | 試験用の窓 | 対象外 |
 
 変換の中身（`chord/`、`lattice/`、`session.py`）は OS に依らない。
@@ -156,7 +156,7 @@ macOS には IME のオン・オフが無く、入力ソースを切り替える
 | キーコード | 入力プログラムが、macOS のキーコードを、エンジンが使う Win32 の仮想キーに直して送る（§5.1） |
 | キーボード | エンジンは起動時に 1 つ決めず、打鍵に付いたキーボードを使う（§5.1） |
 
-- LM は CPU の small を、実測して使うかを決める（CONVERSION「装置とモデル」）。Mac の GPU（MPS）は試さない。M1 で、MPS は CPU より遅い（PERFORMANCE §5.1）〔実機〕。
+- LM は CPU の small を使う（CONVERSION「装置とモデル」）。Mac の GPU（MPS）は試さない。M1 で、MPS は CPU より遅い（PERFORMANCE §5.1）〔実機〕。
 - 同梱の Python は、移動できる形の CPython（arm64）を使う。版とハッシュを固定する規則は Windows 版と同じ。
 - **将来の選択肢**: zenz を Python と PyTorch なしで動かす（llama.cpp や Core ML）。同梱物が小さくなり、起動が速くなる。最初の版では採らない。
 

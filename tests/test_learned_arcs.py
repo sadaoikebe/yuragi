@@ -14,10 +14,11 @@ from unittest.mock import patch
 
 from tests.support import Keys, ingest_plain, small_lex
 from tests.test_lm_async import TERMINAL
-from yuragi.ime import learning_admin
+from yuragi.ime.admin_ui import AdminModel
 from yuragi.ime.learning import ALLOW_SLACK, Confirmation, LearningStore, default_allow
 from yuragi.ime.lm_async import ConnectionPipeline, LmWorker
-from yuragi.ime.server import argument_parser, dispatch, load_session
+from yuragi.ime.loading import load_session
+from yuragi.ime.server import dispatch
 from yuragi.ime.session import ImeSession
 from yuragi.ime.zenz import ZenzConverter, ZenzModel, spell
 from yuragi.lattice.table import load_table
@@ -198,7 +199,7 @@ class CostTest(Case):
         self.assertEqual(self.shown(s, "する"), "する")  # する is too cheap to beat alone
         self.assertEqual(self.shown(s, "はんがをする"), "版画を刷る")
         # Forgetting the right clause forgets the pair too.
-        self.assertTrue(self.store().suppress("する", "刷る"))
+        self.assertTrue(self.store().suppress_pairs([("する", "刷る")]))
         s._learning.sync()
         self.assertEqual(self.shown(s, "はんがをする"), "版画をする")
 
@@ -340,15 +341,12 @@ class HistoryFileTest(Case):
     lex = CostTest.lex
 
     def test_learning_off_ignores_history_and_does_not_record_a_choice(self):
-        parser = argument_parser()
-
         def open_candidates(learning):
-            args = parser.parse_args([
-                "--learning", learning, "--learning-file", str(self.path),
-                "--personal-file", str(self.path.with_name("personal.jsonl")),
-                "--prediction", "off",
-            ])
-            session = load_session(args, lex=self.lex)
+            settings = {
+                "learning": learning, "learning_file": self.path,
+                "personal_file": self.path.with_name("personal.jsonl"), "prediction": "off",
+            }
+            session = load_session(settings, lex=self.lex)
             keys = Keys(lambda msg: dispatch(session, msg))
             for key in "RAGL":  # こうせい
                 keys.tap(key)
@@ -417,11 +415,13 @@ class HistoryFileTest(Case):
         self.write(row("げんこうのこうせい", "原稿の校正", 600, 9851, kind="pair", head=1,
                        parts=(("げんこうの", "原稿の", NOUN, 433, 4714),
                               ("こうせい", "校正", NOUN, NOUN, 5033))))
-        pairs = learning_admin.pairs(self.store())
+        model = AdminModel(self.path.parent)
+        pairs = AdminModel.pairs(self.store())
         self.assertEqual([(p.reading, p.surface) for p in pairs],
                          [("げんこうのこうせい", "原稿の校正")])
-        self.assertTrue(learning_admin.forget(self.path, "げんこうのこうせい", "原稿の校正"))
-        self.assertEqual(learning_admin.pairs(self.store()), [])
+        with patch("yuragi.ime.broker_client.reload_data"):
+            self.assertTrue(model.forget("げんこうのこうせい", "原稿の校正").ok)
+        self.assertEqual(model.learned(), [])
 
 
 class KanaPreferenceTest(Case):

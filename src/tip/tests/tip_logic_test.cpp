@@ -16,11 +16,11 @@ static Message Parse(const std::string& line) {
 
 static void ReadingReplies() {
     // An engine reply as the broker forwards it (with the sid it added).
-    Message r = Parse(R"({"sid":4,"seq":17,"direct":false,"pass_through":false,
+    Message r = Parse(R"({"sid":4,"seq":17,"direct":false,
         "composition":"か","commit":"","converted":true,"fsm":"S1","n_tokens":1,
         "timer":1234,"candidates":["花","x"],"cand_index":1,"segments":[
         {"start":0,"end":1,"display_start":0,"display_end":1}],"focus":0,
-        "candidate_page":2,"candidate_kinds":["dictionary"],"has_next_page":true,
+        "candidate_page":2,"has_next_page":true,
         "predicting":false,"pending":true})");
     assert(r.has_seq && r.seq == 17 && r.engine && !r.hello);
     assert(r.composition == "\xE3\x81\x8B" && r.converted && r.pending);

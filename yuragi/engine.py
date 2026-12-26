@@ -45,13 +45,6 @@ PROTO = 1
 MAX_TOKENS = 200  # DESIGN「定数」: the input length a conversion handles
 # At exit, an LM worker that does not stop (stuck in the LM) is not waited for longer.
 WORKER_EXIT_S = 5
-# CONVERSION「装置とモデル」: an LM found too slow is calibrated once more, this long
-# after, if it was within LM_RETRY_FACTOR times the limit (a busy moment at sign-in,
-# 2026-11-20: 351 ms there, 186 ms on the same PC when it was quiet). A PC far
-# slower is not tried again.
-LM_RETRY_DELAY_S = 300
-LM_RETRY_FACTOR = 2
-LM_RETRIES = 1
 # The TIP is told this long after a job's deadline at the latest: past it by any clock.
 LM_DONE_SLACK_S = 0.005
 # Warm-up input (DESIGN「暖機」): かいはつしてきた on the NICOLA-A plain layer, then Space.
@@ -203,13 +196,12 @@ class Engine:
         self.keymap = None
         self.connections: dict[object, Connection] = {}
         self.loaded = None
-        self.layouts = {}  # what sessions type with, by the keyboard a key names (server.load_layouts)
+        self.layouts = {}  # what sessions type with, by the keyboard a key names (loading.load_layouts)
         self.worker = None
         self.settings = None
         # One request at a time with its reply written, or a "lm_done" sent: the TIP
         # is told only after the reply that left the conversion waiting.
         self.lock = threading.Lock()
-        self.lm_retries = 0
 
     # -- startup -----------------------------------------------------------------
     def load(self, args: argparse.Namespace) -> None:
@@ -220,7 +212,7 @@ class Engine:
             if args.cache_dir is not None:
                 mozc_dict.CACHE_DIR = args.cache_dir
             # Imported after the directories are set: some modules read them at import.
-            from yuragi.ime import config, server
+            from yuragi.ime import loading
             from yuragi.ime.keymap import load_keymap
             import yuragi.ime.lm_async  # noqa: F401  (its worker starts after the warm-up)
             self.keymap = self.read_keymap(load_keymap(self.data_dir))
@@ -233,20 +225,20 @@ class Engine:
             log(f"dictionary: missing {', '.join(missing)}")
             fatal("dictionary-missing")
 
-        settings = self.read_settings(args, config, server)
+        settings = self.read_settings(args, config)
         self.settings = settings
         from yuragi.ime.keyboard_setting import system_keyboard
-        keyboard = system_keyboard(settings.keyboard)
+        keyboard = system_keyboard(settings["keyboard"])
         log(f"keyboard: {keyboard.name}")
 
-        with server.freeze_after_dictionary_load():
+        with loading.freeze_after_dictionary_load():
             try:
                 lex = mozc_dict.load_lex()
             except (OSError, ValueError) as exc:  # not UTF-8, a bad line, cannot be opened
                 log(where(exc))
                 fatal("dictionary-unreadable")
-            loaded = server.load_session(settings, lex=lex)
-            self.layouts = server.load_layouts(settings, keyboard)
+            loaded = loading.load_session(settings, lex=lex)
+            self.layouts = loading.load_layouts(settings, keyboard)
         store = loaded._learning
         if store is not None:
             log(f"learning on: {store.lines} lines, "
@@ -261,56 +253,38 @@ class Engine:
         if loaded.personal is not None and loaded.personal.skipped:
             log(f"personal lexicon: {loaded.personal.skipped} line(s) skipped")
         self.loaded = loaded
-        if not settings.lm_rescore:
+        if not settings["lm_rescore"]:
             log("LM off (setting)")
 
-    def read_settings(self, args, config, server) -> argparse.Namespace:
-        """config.json in the data directory (DESIGN「起動時の読み込み」); everything else as the
-        stdio host's defaults."""
-        settings = server.argument_parser().parse_args([])
-        settings.learning_file = args.data_dir / "learning.jsonl"
-        settings.personal_file = args.data_dir / "personal_lexicon.jsonl"
-        settings.kana_file = args.data_dir / "kana.json"
-        settings.lm_model = args.lm_model
-        settings.lm_cpu_model = args.lm_cpu_model
-        settings.lm_timing = args.lm_timing
-        for key, value in config.load(args.data_dir / config.CONFIG_NAME).items():
-            setattr(settings, key, value)
-        settings.require_lm = args.require_lm
-        if settings.require_lm:
-            settings.lm_rescore = True
+    def read_settings(self, args, config) -> dict:
+        """config.json in the data directory (DESIGN「起動時の読み込み」); the rest from the
+        engine's command line and the defaults in config.DEFAULTS."""
+        settings = config.load(args.data_dir / config.CONFIG_NAME)
+        settings.update(
+            learning_file=args.data_dir / "learning.jsonl",
+            personal_file=args.data_dir / "personal_lexicon.jsonl",
+            kana_file=args.data_dir / "kana.json",
+            lm_model=args.lm_model,
+            lm_cpu_model=args.lm_cpu_model,
+            lm_timing=args.lm_timing,
+            require_lm=args.require_lm,
+        )
+        if settings["require_lm"]:
+            settings["lm_rescore"] = True
         return settings
 
-    def load_lm(self, server, settings, warm):
+    def load_lm(self, settings, warm):
         """Load and run a sample conversion on the LM worker (DESIGN「暖機」)."""
+        from yuragi.ime import loading
         start = time.perf_counter()
 
         def warm_conversion(converter):
             loaded = time.perf_counter()
             warm.decode(self.loaded._lex, converter)
-            log(f"LM loaded on {converter.model.device} in {loaded - start:.1f} s; "
+            log(f"LM loaded on {converter.model.device} ({converter.model.name}) in {loaded - start:.1f} s; "
                 f"warm-up conversion {1000 * (time.perf_counter() - loaded):.0f} ms")
 
-        def calibration(converter):
-            from yuragi.ime.conversion import calibrate
-            from yuragi.lattice.table import reverse_table
-            return calibrate(converter, self.loaded._lex, reverse_table(self.layouts[None].table))
-
-        return server.build_converter(settings, warm_conversion=warm_conversion,
-                                      calibration=calibration, log=log)
-
-    def lm_retry_after(self, exc: Exception) -> float | None:
-        """Seconds until the LM is loaded and calibrated again, or None (given up)."""
-        from yuragi.ime.server import LmTooSlow
-        from yuragi.ime.zenz import CALIBRATION_LIMIT_MS
-        if (not isinstance(exc, LmTooSlow) or exc.fastest_ms is None
-                or exc.fastest_ms > LM_RETRY_FACTOR * CALIBRATION_LIMIT_MS
-                or self.lm_retries >= LM_RETRIES):
-            return None
-        self.lm_retries += 1
-        log(f"LM too slow for now ({exc.fastest_ms:.0f} ms); "
-            f"calibrating again in {LM_RETRY_DELAY_S} s")
-        return LM_RETRY_DELAY_S
+        return loading.build_converter(settings, warm_conversion=warm_conversion, log=log)
 
     def lm_disabled(self) -> None:
         log("LM not used (it could not be loaded, or it kept failing)")
@@ -338,11 +312,11 @@ class Engine:
         process_request(sess, {"op": "reset"})
         log(f"warm-up conversion {1000 * (time.perf_counter() - start):.0f} ms "
             f"(converted: {reply['converted']})")
-        if self.settings.lm_rescore:
+        if self.settings["lm_rescore"]:
             settings = self.settings
-            self.worker = LmWorker(loader=lambda: self.load_lm(server, settings, warm),
+            self.worker = LmWorker(loader=lambda: self.load_lm(settings, warm),
                                    lex=self.loaded._lex, on_disabled=self.lm_disabled,
-                                   retry_after=self.lm_retry_after, timing=settings.lm_timing)
+                                   timing=settings["lm_timing"])
 
     # -- sessions ----------------------------------------------------------------
     def apply_timings(self, sessions) -> None:
@@ -367,11 +341,11 @@ class Engine:
     def new_pipeline(self, sess):
         if self.worker is None:
             return None
-        from yuragi.ime.lm_async import ConnectionPipeline, REQUIRED_LM_DEADLINE_MS
+        from yuragi.ime.lm_async import ConnectionPipeline, DEADLINE_MS, REQUIRED_LM_DEADLINE_MS
         s = self.settings
-        deadline = REQUIRED_LM_DEADLINE_MS if s.require_lm else None
+        deadline = REQUIRED_LM_DEADLINE_MS if s["require_lm"] else DEADLINE_MS
         return ConnectionPipeline(sess, self.worker, deadline_ms=deadline,
-                                  require_lm=s.require_lm, timing=s.lm_timing)
+                                  require_lm=s["require_lm"], timing=s["lm_timing"])
 
     def read_keymap(self, settings):
         for note in settings.notes:

@@ -8,8 +8,9 @@ import unittest
 
 from tests.test_document_context import ENTER, SPACE
 from tests.support import Keys
-from yuragi.ime.personal import DEFAULT_COST, PersonalLexicon, add_word, read_words, remove_word, scan_words
-from yuragi.ime.server import argument_parser, dispatch, load_session
+from yuragi.ime.personal import DEFAULT_COST, PersonalLexicon, add_word, remove_word, scan_words
+from yuragi.ime.loading import load_session
+from yuragi.ime.server import dispatch
 from yuragi.ime.session import ImeSession
 from yuragi.lattice.mozc_dict import Entry, MozcLex, pos_ids
 
@@ -36,11 +37,11 @@ class PersonalFileTest(TempFile):
         self.path.write_text("\n".join([*mine, '{"reading":"かか","surface":"花歌"}']) + "\n", encoding="utf-8")
         add_word(self.path, "きき", "機器")
         add_word(self.path, "かか", "花歌", cost=100)  # the row is replaced, not doubled
-        self.assertEqual([(w.surface, w.cost) for w in read_words(self.path)], [("機器", DEFAULT_COST), ("花歌", 100)])
+        self.assertEqual([(w.surface, w.cost) for w in scan_words(self.path)[0]], [("機器", DEFAULT_COST), ("花歌", 100)])
         self.assertTrue(remove_word(self.path, "かか", "花歌"))
         self.assertFalse(remove_word(self.path, "かか", "花歌"))
         self.assertEqual(self.path.read_text(encoding="utf-8").splitlines()[:3], mine)
-        self.assertEqual([w.surface for w in read_words(self.path)], ["機器"])
+        self.assertEqual([w.surface for w in scan_words(self.path)[0]], ["機器"])
 
     def test_a_word_that_cannot_be_typed_is_not_registered(self):
         for reading, surface, pos in (("oyayubi", "親指", "名詞"), ("オヤユビ", "親指", "名詞"),
@@ -89,11 +90,9 @@ class PersonalFileTest(TempFile):
     def test_conversion_survives_an_unreadable_personal_dictionary(self):
         size = pos_ids().noun + 1
         lex = MozcLex({}, set(), array("h", [0]) * (size * size), size)
-        args = argument_parser().parse_args([
-            "--personal-file", str(self.path), "--learning", "off", "--prediction", "tab",
-        ])
+        settings = {"personal_file": self.path, "learning": "off", "prediction": "tab"}
         self.path.mkdir()  # stat works, but the directory cannot be read as a file
-        session = load_session(args, lex=lex)
+        session = load_session(settings, lex=lex)
         keys = Keys(lambda msg: dispatch(session, msg))
 
         self.assertEqual(keys.tap("W")["composition"], "か")

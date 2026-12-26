@@ -314,34 +314,6 @@ class LearnedContextTest(unittest.TestCase):
             self.assertEqual(model.candidate_nll.call_count, 1)
 
 
-class LoadRetryTest(unittest.TestCase):
-    """The worker loads the LM again when retry_after says so (engine.lm_retry_after)."""
-
-    def test_loaded_on_the_second_try(self):
-        loads = []
-
-        def loader():
-            loads.append(None)
-            if len(loads) == 1:
-                raise RuntimeError("too slow")
-            return object()
-
-        worker = LmWorker(loader, None, retry_after=lambda exc: 0.01)
-        self.assertTrue(worker.wait_until_loaded())
-        self.assertEqual(len(loads), 2)
-        worker.stop()
-        worker.thread.join(5)
-
-    def test_engine_exit_does_not_wait_out_the_delay(self):
-        def loader():
-            raise RuntimeError("too slow")
-
-        worker = LmWorker(loader, None, retry_after=lambda exc: 3600)
-        worker.stop()
-        worker.thread.join(5)  # engine.main joins it on exit
-        self.assertFalse(worker.thread.is_alive())
-
-
 class DeadlineTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -471,18 +443,6 @@ class DeadlineTest(unittest.TestCase):
         for event in Typist().kana("きしゃ").space().events:
             reply = pipe.handle(event)
         self.assertEqual((reply["pending"], reply["converted"]), (False, True))
-
-    def test_without_a_deadline_the_machines_calibration_sets_it(self):
-        pipe, worker, clock = self.pipeline(prefetch="off", deadline_ms=None)
-        worker.template.calibration_ms = 100  # a slow PC: 10 x 100 ms
-        for event in Typist().kana("きしゃ").space().events:
-            reply = pipe.handle(event)
-        job = pipe.job
-        clock.now = job.wanted_at + 0.9
-        worker.complete(job)
-        with redirect_stderr(io.StringIO()) as log:
-            reply = pipe.handle(TERMINAL)
-        self.assertEqual((reply["pending"], log.getvalue()), (False, ""))
 
     def test_disconnect_drops_pending_enter_before_and_after_completion(self):
         for completed in (False, True):

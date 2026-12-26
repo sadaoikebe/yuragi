@@ -8,10 +8,9 @@ queued in order and replayed once the conversion is resolved, so the
 result equals the synchronous one.
 
 A conversion waits for the LM worker to return the segments. The deadline
-(deadline_ms(): DEADLINE_MS, or more for a slower machine's LM) is not a quality
-cut but a fault detector, set above every normal conversion; a
-conversion that reaches it (a stuck or broken LM) is logged and takes the
-Viterbi 1-best so that typing goes on.
+(DEADLINE_MS) is not a quality cut but a fault detector, set above every normal
+conversion; a conversion that reaches it (a stuck or broken LM) is logged and
+takes the Viterbi 1-best so that typing goes on.
 
 After a commit that learned, the LM measures the allowance of the learned
 arcs it used (CONVERSION「LM の余裕」) as a chore: it runs when no conversion
@@ -38,14 +37,9 @@ from .keymap import Keymap
 from .conversion import ConversionRequest, ConversionResult
 from .session import ImeSession, apply_measure
 
-# The least deadline (a fast LM, e.g. on a GPU: median about 30 ms). Reviews
-# after a run's first stop at zenz.REVIEW_BUDGET_MS, which keeps a conversion
-# under the deadline.
-DEADLINE_MS = 600
-# The deadline scales with the machine (conversion.calibrate): typing sentences, a
-# conversion took up to about 5.5 times the calibration time (small on a CPU,
-# 2026-11-20), so a normal one stays under it on a slow PC too.
-DEADLINE_CALIBRATIONS = 10
+# The fault deadline: reviews after a run's first stop at zenz.REVIEW_BUDGET_MS,
+# so a normal conversion stays under it.
+DEADLINE_MS = 2000
 REQUIRED_LM_DEADLINE_MS = 10_000
 LM_FAULTS = 2  # in a row: the LM is not used any more
 PREFETCH_DELAY_MS = 30
@@ -74,15 +68,12 @@ class Job:
 class LmWorker:
     """One daemon thread; the only user of the model."""
 
-    def __init__(self, loader, lex, *, clock=time.monotonic, on_disabled=None, retry_after=None,
-                 timing=False):
-        """The loader returns a warmed converter. If it raises, retry_after(exc) gives the
-        seconds to wait before loading again, or None: then on_disabled() is called once.
+    def __init__(self, loader, lex, *, clock=time.monotonic, on_disabled=None, timing=False):
+        """The loader returns a warmed converter. If it raises, on_disabled() is called once.
         It is also called once after LM_FAULTS faults in a row (fault()).
         Conversions go without the LM until it is loaded."""
         self.loader = loader
         self.on_disabled = on_disabled
-        self.retry_after = retry_after
         self.lex = lex
         self.timing = timing
         self.clock = clock
@@ -203,25 +194,17 @@ class LmWorker:
 
     # -- worker thread ------------------------------------------------------
     def _run(self) -> None:
-        while True:
-            try:
-                template = self.loader()
-                break
-            except Exception as exc:
-                delay = self.retry_after(exc) if self.retry_after is not None else None
-                if delay is None:
-                    print(f"LM unavailable ({type(exc).__name__})",
-                          file=sys.stderr, flush=True)
-                    with self._cond:
-                        self.state = "disabled"
-                        self._cond.notify_all()
-                    if self.on_disabled is not None:
-                        self.on_disabled()
-                    return
-            # Still "loading" while waiting; stop() ends the wait (engine exit joins this thread).
+        try:
+            template = self.loader()
+        except Exception as exc:
+            print(f"LM unavailable ({type(exc).__name__})",
+                  file=sys.stderr, flush=True)
             with self._cond:
-                if self._cond.wait_for(lambda: self._stopped, delay):
-                    return
+                self.state = "disabled"
+                self._cond.notify_all()
+            if self.on_disabled is not None:
+                self.on_disabled()
+            return
         gc.freeze()  # the model's objects must not be traversed by full GC
         with self._cond:
             self.template = template
@@ -300,14 +283,6 @@ class LmWorker:
                   file=sys.stderr, flush=True)
 
 
-def deadline_ms(converter) -> float:
-    """The fault deadline for this machine's LM (DEADLINE_MS at least)."""
-    calibration = converter.calibration_ms
-    if calibration is None:
-        return DEADLINE_MS
-    return max(DEADLINE_MS, DEADLINE_CALIBRATIONS * calibration)
-
-
 PENDING = object()
 
 
@@ -315,7 +290,7 @@ class ConnectionPipeline:
     """Per connection. Called with the server's dispatch lock held."""
 
     def __init__(self, sess: ImeSession, worker, *,
-                 deadline_ms: float | None = DEADLINE_MS,
+                 deadline_ms: float = DEADLINE_MS,
                  prefetch: str = "thumb",  # thumb | off
                  clock=time.monotonic,
                  require_lm: bool = False, timing: bool = False):
@@ -331,7 +306,6 @@ class ConnectionPipeline:
         self.await_keymap: Keymap | None = None
         self.job: Job | None = None  # the awaited conversion's job
         self.spec: Job | None = None  # the last prefetch
-        self.spec_key: tuple | None = None
         self.chores: list[Job] = []  # allowance measurements not yet written
 
     def handle(self, msg: dict) -> dict:
@@ -446,15 +420,11 @@ class ConnectionPipeline:
         self.sess._await = None
         self.sess._continuation = None
         self.job = self.spec = None
-        self.spec_key = None
 
     def _submit_convert(self) -> None:
         request = self.sess._await
         wanted_at = self.clock()
-        limit = self.deadline_ms
-        if limit is None:  # from the LM's calibration (the worker is ready here)
-            limit = deadline_ms(self.worker.template)
-        deadline = wanted_at + limit / 1000
+        deadline = wanted_at + self.deadline_ms / 1000
         spec = self.spec
         if (spec is not None and not spec.cancelled and not spec.error
                 and spec.request.key == request.key):
@@ -462,7 +432,6 @@ class ConnectionPipeline:
             self.worker.promote(spec, deadline)
             self.job = spec
             self.spec = None
-            self.spec_key = None
         else:
             self.worker.cancel_owner(self)
             self.job = Job(self, request, wanted=True, deadline=deadline, wanted_at=wanted_at)
@@ -512,15 +481,13 @@ class ConnectionPipeline:
             # for the next one instead of finishing it.
             self.worker.cancel_owner(self)
             self.spec = None
-            self.spec_key = None
         if self.prefetch == "off" or sess.converted or not sess.tokens:
             return
         if not sess.lone_thumb_converts():
             return  # only a thumb key that converts is down, awaiting the chord decision
         request = sess.conversion_request()
-        if request is None or request.key == self.spec_key:
+        if request is None or (self.spec is not None and request.key == self.spec.request.key):
             return
         self.spec = Job(self, request,
                         not_before=self.clock() + PREFETCH_DELAY_MS / 1000)
-        self.spec_key = request.key
         self.worker.submit(self.spec)

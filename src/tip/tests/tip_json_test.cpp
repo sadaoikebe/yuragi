@@ -27,7 +27,7 @@ int main() {
     assert(Parse("\"\xe3\x81\xa8\xf0\x9f\x98\x80\"").text ==
            Parse(R"("\u3068\ud83d\ude00")").text);
 
-    auto reply = Parse(R"({"direct":false,"pass_through":false,"composition":"\u3068",
+    auto reply = Parse(R"({"direct":false,"composition":"\u3068",
       "commit":"","converted":true,"n_tokens":1,"timer":null,"candidates":["a\"b","c\\d"],
       "segments":[{"display_start":0,"display_end":1}],"focus":0,"candidate_page":2,
       "has_next_page":true,"cand_index":0})");

@@ -54,7 +54,7 @@ class ServerTest(unittest.TestCase):
                          (True, "", ""))
         for op in ("down", "up"):
             reply = send(op, vk=65, t=20)
-            self.assertTrue(reply["pass_through"])
+            self.assertTrue(reply["direct"])
             self.assertEqual(reply["phase"], "direct")
             if op == "down":
                 self.assertIs(reply["eat"], False)
@@ -63,7 +63,7 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(send("reset")["direct"])
         self.assertEqual(send("timeout", t=100)["composition"], "")
         self.assertFalse(send("set_direct", direct=False)["direct"])
-        self.assertFalse(send("down", vk=65, t=200)["pass_through"])
+        self.assertTrue(send("down", vk=65, t=200)["eat"])
         send("up", vk=65, t=230)
         self.assertEqual(send("down", vk=13, t=300)["commit"], "う")
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from itertools import islice
 from math import isfinite
-import statistics
 import time
 
 from yuragi.lattice.alternation import SIDES, Plan, restrict
@@ -239,37 +238,3 @@ def candidate_context(segment: Segment, pins: dict, left: int, right: int,
     return (segment.start, segment.end, left, right, pins,
             learning.revision if learning is not None else None, personal_revision,
             candidate_head(segment), segment.selected.reading)
-
-
-# Calibration (CONVERSION「装置とモデル」): after its warm-up, each device/model
-# is timed on these readings, typed with the thumb side unknown, after a left
-# context, with its caches cleared each time. The median of a pass, the lower
-# of two passes (a busy moment at sign-in should not decide). A model is used
-# only if that is at most CALIBRATION_LIMIT_MS; else the next one is tried.
-# Measured on a Ryzen AI 9 HX 370 (2026-11-20): medium 38 ms on an RTX 4060
-# Laptop, 345 ms on the CPU; small 82 ms on the CPU (156 ms with one core).
-# Typing sentences there, a conversion took 2 to 2.5 times this (median:
-# medium on the CPU 634 ms, small 214 ms), so the limit keeps it near 0.5 s.
-CALIBRATION_READINGS = ("きょうはすこしはやくおきた", "あさごはんはぱんとたまごにした",
-                        "えきまであるくとかぜがきもちいい")
-CALIBRATION_CONTEXT = "週末は天気が良かったので、家族で近くの公園まで出かけた。"
-
-
-def calibrate(converter: ZenzConverter, lex: MozcLex, reverse: dict[str, dict]) -> float:
-    """The device/model's time for a typical conversion, in ms (CALIBRATION_READINGS).
-
-    reverse: lattice.table.reverse_table() of the layout."""
-    forget = getattr(converter.model, "forget", lambda: None)
-    passes = []
-    for _ in range(2):
-        times = []
-        for reading in CALIBRATION_READINGS:
-            forget()
-            tokens = [reverse[kana] for kana in reading]
-            start = time.perf_counter()
-            convert_parts([tokens], lex, None, CALIBRATION_CONTEXT, converter)
-            times.append((time.perf_counter() - start) * 1000)
-        passes.append(statistics.median(times))
-    forget()
-    converter.last = {}
-    return min(passes)

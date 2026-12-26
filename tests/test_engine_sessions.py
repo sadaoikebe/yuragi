@@ -16,7 +16,7 @@ from unittest import mock
 
 from yuragi.engine import Engine, argument_parser, encode_line
 from yuragi.chord.keys import DEFAULT_KEYBOARD, KEYBOARDS, VK_OEM_102, Chord
-from yuragi.ime import config, server
+from yuragi.ime import config, loading
 from yuragi.ime.keymap import load_keymap
 from yuragi.ime.lm_async import LmWorker
 from yuragi.ime.zenz import ZenzConverter
@@ -64,8 +64,8 @@ class EngineCase(unittest.TestCase):
         engine.loaded = loaded or loaded_session()
         engine.keymap = engine.loaded.keymap
         engine.worker = worker
-        engine.settings = engine.read_settings(args, config, server)
-        engine.layouts = server.load_layouts(engine.settings, keyboard)
+        engine.settings = engine.read_settings(args, config)
+        engine.layouts = loading.load_layouts(engine.settings, keyboard)
         return engine
 
     def open(self, engine, sid):
@@ -184,7 +184,7 @@ class KeyDispatchTest(EngineCase):
         (self.dir / config.CONFIG_NAME).write_text('{"keyboard": "kb232", "space_thumb": "right"}',
                                                    encoding="utf-8")
         engine = self.engine()
-        layouts = server.load_layouts(engine.settings, DEFAULT_KEYBOARD)
+        layouts = loading.load_layouts(engine.settings, DEFAULT_KEYBOARD)
         self.assertIs(layouts["jis106"].keyboard, KEYBOARDS["kb232"])
         self.assertEqual(layouts["jis106"].sides["space"], "right")
         self.assertIs(layouts["ansi101"].keyboard, DEFAULT_KEYBOARD)

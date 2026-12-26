@@ -213,9 +213,10 @@ class CandidateRowsTest(unittest.TestCase):
             keys = Keys(ImeSession(_lex=lex, clock=lambda: NOW))
             type_plain(keys.s, reading)
             keys.convert()
-            return {text for page in self.pages(keys)
-                    for text, kind in zip(page["candidates"], page["candidate_kinds"], strict=True)
-                    if kind == "date"}
+            found = set()
+            for _ in self.pages(keys):
+                found.update(row.surface for row in keys.s.rows if row.kind == "date")
+            return found
 
         self.assertLessEqual({
             "2026/11/13", "2026-11-13", "2026年11月13日",
