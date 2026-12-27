@@ -283,7 +283,8 @@ void Input::Receive(const tip_logic::Message& m) {
     }
     if (!m.composition.empty() || !shown_.empty()) UpdatePreedit(m);
     ShowCandidates(m);
-    if (m.global) Run(*m.global);
+    // KEYBIND §7.2: the key of a reply whose command ran is eaten.
+    if (m.global && Run(*m.global) && asked_.count(seq)) answers_[seq].eat = true;
     for (const auto& key : m.resolved_keys) {
         auto down = undecided_.find(key.seq);
         if (down == undecided_.end()) continue;
