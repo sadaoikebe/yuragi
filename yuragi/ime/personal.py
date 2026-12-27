@@ -183,8 +183,14 @@ def _replace(path: Path, reading: str, surface: str, word: Word | None) -> bool:
 
 
 def add_word(path: Path, reading: str, surface: str, pos: str = "名詞",
-             cost: int = DEFAULT_COST) -> Word:
+             cost: int | None = None) -> Word:
+    """Add a word; an existing pair is kept unless cost is given."""
     validate(reading, surface, pos)
+    if cost is None:
+        existing, _ = scan_words(path)
+        if any(w.key == (reading, surface) for w in existing):
+            raise ValueError(f"登録済みです: {reading} → {surface}")
+        cost = DEFAULT_COST
     word = Word(reading, surface, pos, cost)
     _replace(path, reading, surface, word)
     return word

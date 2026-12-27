@@ -53,6 +53,17 @@ class SettingsTest(Base):
 
 
 class ModelTest(Base):
+    def test_promoting_a_registered_word_keeps_its_pos_and_cost(self):
+        self.personal.write_text(
+            '{"reading":"かか","surface":"花歌","pos":"固有名詞","cost":1200}\n', encoding="utf-8")
+        self.learning.write_text(
+            '{"reading":"かか","surface":"花歌","timestamp":1,"cost":2000,"lid":1851,"rid":1851,'
+            '"kind":"span","choice":true}\n', encoding="utf-8")
+        outcome = self.model.promote("かか", "花歌", "名詞")
+        self.assertFalse(outcome.ok)
+        self.assertIn("登録済み", outcome.message)
+        self.assertEqual([(w.pos, w.cost) for w in self.model.words()], [("固有名詞", 1200)])
+
     def test_what_cannot_be_done_is_an_error(self):
         m = self.model
         self.assertFalse(m.set_setting("prediction", 99).ok)
