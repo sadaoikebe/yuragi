@@ -101,6 +101,19 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(self.ask("remove_word", reading="おやゆび", surface="親指")["ok"])
         self.assertEqual(self.ask("state")["words"], [])
 
+    def test_registering_the_same_word_twice_keeps_the_first_and_says_it_is_registered(self):
+        self.assertTrue(self.ask("add_word", reading="おやゆび", surface="親指", pos="名詞")["ok"])
+        duplicate = self.ask("add_word", reading="おやゆび", surface="親指", pos="姓")
+        self.assertFalse(duplicate["ok"])
+        self.assertIn("登録済み", duplicate["message"])
+        self.assertEqual([(w["surface"], w["pos"]) for w in self.ask("state")["words"]],
+                         [("親指", "名詞")])
+
+    def test_registering_a_known_word_with_a_cost_replaces_it(self):
+        self.ask("add_word", reading="おやゆび", surface="親指", pos="名詞")
+        self.assertTrue(self.ask("add_word", reading="おやゆび", surface="親指", pos="姓", cost="3000")["ok"])
+        self.assertEqual([(w["pos"], w["cost"]) for w in self.ask("state")["words"]], [("姓", 3000)])
+
     def test_a_learned_row_with_a_time_no_date_can_show_is_listed_without_it(self):
         row = {"reading": "おやゆび", "surface": "親指", "cost": 0, "lid": 0, "rid": 0, "choice": True}
         lines = [{**row, "timestamp": 1e20}, {**row, "surface": "オヤユビ", "timestamp": 1.7e9}]

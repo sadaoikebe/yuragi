@@ -159,6 +159,8 @@ class AdminModel:
             cost_value = int(cost) if cost else personal.DEFAULT_COST
         except ValueError:
             return Outcome(False, f"コストは整数で入力してください（「{cost}」は使えません）")
+        if not cost and any(w.reading == reading and w.surface == surface for w in self.words()):
+            return Outcome(False, f"登録済みです: {reading} → {surface}")
         try:
             word = personal.add_word(self.personal_file, reading, surface, pos, cost_value)
         except ValueError as exc:

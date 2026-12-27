@@ -1,0 +1,24 @@
+<Window x:Class="Yuragi.Settings.RegisterWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="単語登録">
+    <Grid x:Name="Root" Padding="16" RowSpacing="10" PreviewKeyDown="OnKeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBox x:Name="WordBox" Header="単語" Grid.Row="0"/>
+        <TextBox x:Name="ReadingBox" Header="読み" Grid.Row="1"/>
+        <ComboBox x:Name="PosBox" Header="品詞" Grid.Row="2" HorizontalAlignment="Stretch"/>
+        <TextBlock x:Name="Message" Grid.Row="3" TextWrapping="Wrap"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button x:Name="RegisterButton" Content="登録" Click="OnRegister" IsEnabled="False"
+                    Style="{StaticResource AccentButtonStyle}"/>
+            <Button x:Name="ContinuousButton" Content="連続登録" Click="OnContinuous" IsEnabled="False"/>
+        </StackPanel>
+    </Grid>
+</Window>
