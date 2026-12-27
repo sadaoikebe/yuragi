@@ -158,8 +158,8 @@ TIP → ブローカー（プロトコル 1）:
 | `converted` | 変換中か。文節内入力も含む |
 | `direct` / `input_mode` | 直接入力か / 入力モード（`hiragana`・`katakana`・`half_katakana`・`full_alnum`） |
 | `phase` | キー表の局面（`empty` `composing` `converting` `selecting` `resizing` `editing` `predicting` `direct`） |
-| `eat` / `global` | この down を食べたか / TIP が実行するコマンド（`ime_toggle` など）だったときのその名前。英数（`alnum_mode`）の続きが入力ごと終わったときの `ime_off` も（[KEYBIND.md](KEYBIND.md) §6.5）。`global` は up と `timeout` の返事にも付く（単独と決まった無変換・変換。KEYBIND.md §7.6） |
-| `again` | down だけ。単独の親指キーを閉じて `global` が先に決まったので、この down は処理していない。TIP がコマンドのあとで決め直す（KEYBIND.md §7.6） |
+| `eat` / `global` | この down を食べたか / TIP が実行するコマンド（`ime_toggle` など）だったときのその名前。英数（`alnum_mode`）の続きが入力ごと終わったときの `ime_off` も（[KEYBIND.md](KEYBIND.md) §6.5）。`global` は up・`timeout`・`resolve` の返事にも付く（単独と決まった無変換・変換。KEYBIND.md §7.6） |
+| `again` | down だけ。この down より先に `global` か `resolved_keys` のコマンドが決まった（この down が単独の親指キーを閉じた、または LM を待っていた打鍵で決まった）ので、この down は処理していない。TIP がコマンドのあとで決め直す（KEYBIND.md §7.6） |
 | `word` / `reading` | `global` が `open_word_register` のときの単語と読み。予測候補・変換中は注目している候補と空、読みを入力中は空と打った読み。入力がないときは両方空で、TIP がアプリで選択中の語を読む（読み取れないとき・改行を含むとき・長すぎるときは空） |
 | `eat_pending` / `resolved_keys` | LM 待ちで打鍵を保留した / 保留していた打鍵の元の `seq` と最終の `eat`。コマンドだったときは `global` も（[KEYBIND.md](KEYBIND.md) §8.1） |
 | `fsm` / `n_tokens` / `timer` | 同時打鍵の判定の状態 / トークン数 / 次に `timeout` を送る時刻（無ければ null） |

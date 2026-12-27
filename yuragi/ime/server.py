@@ -154,8 +154,9 @@ def snapshot(sess: ImeSession, op, *, eat: bool | None = None,
         reply["eat"] = eat
         if again:
             reply["again"] = True
-    # A key's own command, or a lone thumb key found alone by this event (up, timeout, a down).
-    if op in ("down", "up", "timeout") and key_global is not None:
+    # A key's own command, or a lone thumb key found alone by this event (up, timeout, a down)
+    # or by one that waited for the LM (resolve).
+    if op in ("down", "up", "timeout", "resolve") and key_global is not None:
         reply["global"] = key_global
         if key_global == "open_word_register":
             reply["word"], reply["reading"] = sess.word_registration()

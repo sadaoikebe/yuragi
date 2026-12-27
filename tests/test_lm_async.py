@@ -400,6 +400,27 @@ class DeadlineTest(unittest.TestCase):
         self.assertEqual(entry["global"], "open_word_register")
         self.assertEqual((entry["word"], entry["reading"]), (reply["composition"], ""))
 
+    def test_a_key_typed_after_a_lone_thumb_key_turned_the_ime_off_reaches_the_application(self):
+        pipe, worker, _ = self.pipeline(prefetch="off")
+        preset = keymap._read_preset("ms-ime")
+        pipe.sess.keymap = keymap.Keymap(
+            {**preset.bindings, ("converting", Chord.parse("無変換")): "ime_off"},
+            preset.unbound_input)
+        keys = Typist().kana("きしゃ").space().tap(0x1D).kana("う")
+        for seq, event in enumerate(keys.events):
+            reply = pipe.handle({**event, "seq": seq})
+        self.assertTrue(reply["pending"])
+        worker.complete(pipe.job)
+        reply = pipe.handle({"op": "resolve", "t": keys.t + 20, "seq": seq + 1})
+        self.assertEqual(reply.get("global"), "ime_off")
+        self.assertTrue(reply["commit"])
+        self.assertEqual(reply["composition"], "")
+        self.assertFalse(reply["resolved_keys"][-1]["eat"])
+        pipe.handle({"op": "reset", "t": keys.t + 30})
+        for event in Typist().kana("う").events:
+            reply = pipe.handle({**event, "t": event["t"] + keys.t + 40})
+        self.assertEqual(reply["composition"], "う")
+
     def test_replay_pauses_at_next_conversion_and_resumes_in_order(self):
         pipe, worker, _ = self.pipeline(prefetch="off")
         keys = Typist().kana("きしゃ").key("down", VK_SPACE, 150)

@@ -346,25 +346,41 @@ class ConnectionPipeline:
         op = msg.get("op")
         commit = ""
         eat = key_global = None
+        word = reading = ""
         again = False
+        decided = False  # a command was decided by an event that waited for the LM
+        restore_direct = False
         resolved_keys = []
 
+        def take_global() -> None:
+            nonlocal key_global, word, reading, decided
+            command = self.sess.key_global
+            if command is None:
+                return
+            decided = True
+            if key_global is None:
+                key_global = command
+                if command == "open_word_register":
+                    word, reading = self.sess.word_registration()
+
         def key_result(m: dict) -> None:
-            nonlocal eat, key_global, again
+            nonlocal eat, again, decided
             if m.get("op") != "down":
-                if m is msg:
-                    key_global = self.sess.key_global
+                # A lone thumb key's command, found by an event that waited for the LM too.
+                if m.get("op") in ("up", "timeout"):
+                    take_global()
                 return
             result = self.sess.key_eat
             if result is None:
                 self.deferred_down = m
             elif m is msg:
                 eat = result
-                key_global = self.sess.key_global
                 again = self.sess.key_again
+                take_global()
             elif type(m.get("seq")) is int:
                 resolved = {"seq": m["seq"], "eat": result}
                 if self.sess.key_global is not None:
+                    decided = True
                     resolved["global"] = self.sess.key_global
                     if self.sess.key_global == "open_word_register":
                         resolved["word"], resolved["reading"] = self.sess.word_registration()
@@ -388,11 +404,26 @@ class ConnectionPipeline:
                 break
             m, self.sess.keymap = self.queue.popleft()
             self.sess.lm_deferred = self.worker.available()
+            if m is msg and m.get("op") == "down" and decided:
+                # A command decided by an event that waited for the LM: leave this down for
+                # the input program to decide again after the command (KEYBIND §7.6).
+                eat = False
+                again = True
+                continue
             commit += apply_op(self.sess, m)
+            if m is not msg and self.sess.key_global == "ime_off" and (
+                    m.get("op") != "down" or self.sess.key_again):
+                # A lone thumb key that waited for the LM: the keys behind it go to the application.
+                take_global()
+                commit += self.sess.set_direct(True, commit=True) or ""
+                self.sess.key_global = None
+                restore_direct = True
             key_result(m)
             if self.sess._await is not None:
                 self.await_keymap = self.sess.keymap
                 self._submit_convert()
+        if restore_direct:
+            self.sess.direct = False
         self.sess.keymap = current_keymap
         self._chores()
         self._prefetch()
@@ -402,6 +433,8 @@ class ConnectionPipeline:
             # when it runs, even if preceding queued keys changed the input.
             eat = self.sess.pending_key_eat(int(msg["vk"]), msg.get("mods"))
         reply = snapshot(self.sess, op, eat=eat, key_global=key_global, again=again)
+        if key_global == "open_word_register":
+            reply["word"], reply["reading"] = word, reading
         if deferred:
             reply["eat_pending"] = True
         if resolved_keys:
