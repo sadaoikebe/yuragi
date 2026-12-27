@@ -32,10 +32,22 @@ struct Thread : ITfThreadMgr {
     UNUSED_METHOD(GetGlobalCompartment, ITfCompartmentMgr**)
 };
 
+struct View : ITfContextView {
+    OBJECT(ITfContextView)
+    STDMETHODIMP GetTextExt(TfEditCookie, ITfRange*, RECT* rect, BOOL*) override {
+        *rect = {100, 100, 101, 120};
+        return S_OK;
+    }
+    UNUSED_METHOD(GetRangeFromPoint, TfEditCookie, const POINT*, DWORD, ITfRange**)
+    UNUSED_METHOD(GetScreenExt, RECT*)
+    UNUSED_METHOD(GetWnd, HWND*)
+};
+
 struct Field : ITfDocumentMgr, ITfContext, ITfRange, ITfInsertAtSelection, ITfContextComposition,
                ITfReadOnlyProperty, ITfInputScope {
     explicit Field(TfEditCookie cookie) : cookie(cookie) {}
     TfEditCookie cookie;
+    View view;
     std::wstring text;
     bool readable = true, password = false;
     bool deferRead = false, deferWrite = false;
@@ -132,7 +144,7 @@ struct Field : ITfDocumentMgr, ITfContext, ITfRange, ITfInsertAtSelection, ITfCo
     UNUSED_METHOD(InWriteSession, TfClientId, BOOL*)
     UNUSED_METHOD(GetStart, TfEditCookie, ITfRange**)
     UNUSED_METHOD(GetEnd, TfEditCookie, ITfRange**)
-    UNUSED_METHOD(GetActiveView, ITfContextView**)
+    STDMETHODIMP GetActiveView(ITfContextView** out) override { *out = &view; return S_OK; }
     UNUSED_METHOD(EnumViews, IEnumTfContextViews**)
     UNUSED_METHOD(GetStatus, TF_STATUS*)
     UNUSED_METHOD(GetProperty, REFGUID, ITfProperty**)
@@ -397,6 +409,26 @@ struct TipFocusTest {
         // The host already ended the sheet composition. Don't end it twice.
         assert(!next.ended && editor.text == L"し" && !composition.ended);
     }
+
+    void wordRegistrationKeepsTheInputAndHidesItsCandidates() {
+        captureRequests();
+        const auto seq = tip.SendRequest("resolve");
+        Message reply;
+        assert(tip_logic::ParseMessage("{\"seq\":" + std::to_string(seq) + R"(,"phase":"selecting",
+            "composition":"戸","converted":true,"candidates":["戸","都"],"cand_index":0})", reply));
+        tip.Handle(reply, true, seq);
+        const auto shown = [this] { return IsWindowVisible(tip.candidate_.Window()) != FALSE; };
+        assert(shown());
+
+        tip.RunGlobal(tip_logic::GlobalCommand::Words, "戸");
+        tip.OnSetFocus(FALSE);  // the registration window comes to the front
+        settle();
+        assert(!shown() && !composition.ended);
+
+        tip.OnSetFocus(TRUE);
+        settle();
+        assert(shown() && !composition.ended && sheet.text == L"戸");
+    }
 };
 
 int main() {
@@ -413,5 +445,6 @@ int main() {
     TipFocusTest{}.delayedScope(true);
     TipFocusTest{}.noDestination();
     TipFocusTest{}.hostTerminationAllowsNewInput();
+    TipFocusTest{}.wordRegistrationKeepsTheInputAndHidesItsCandidates();
     std::puts("tip_focus: ok");
 }

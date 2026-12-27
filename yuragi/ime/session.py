@@ -471,7 +471,8 @@ class ImeSession:
         return self._run_command(command)
 
     def _run_command(self, command: Command | None) -> str | None:
-        if command is None or command.id not in ("cycle_kana_conversion", "next_kana_reading"):
+        if command is None or command.id not in (
+                "cycle_kana_conversion", "next_kana_reading", "open_word_register"):
             self._kana_all = False
         if command is None or command.run is None:
             return None
@@ -1004,6 +1005,14 @@ class ImeSession:
         self._spell(segment, chosen)
         if show:
             self._open_cands()
+
+    def word_registration(self) -> tuple[str, str]:
+        """The word and reading for the word registration window; input is left as it is."""
+        if self.converted:
+            return (self.segments[self.focus].selected.surface if self.focus >= 0 else ""), ""
+        if self.tokens:
+            return "", "".join(segment.selected.reading for segment in self.segments)
+        return "", ""
 
     def forget_candidate(self) -> None:
         """Suppress the highlighted pair, then choose the newly ranked first row."""

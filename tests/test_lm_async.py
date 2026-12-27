@@ -16,7 +16,8 @@ import unittest
 from unittest.mock import Mock
 
 from yuragi.chord.fsm import AmbShift, Plain
-from yuragi.chord.keys import KEYBOARDS
+from yuragi.chord.keys import KEYBOARDS, Chord
+from yuragi.ime import keymap
 from yuragi.ime.learning import Confirmation, LearningStore
 from yuragi.ime.lm_async import DEADLINE_MS, ConnectionPipeline, Job, LmWorker
 from yuragi.ime.zenz import ZenzConverter
@@ -380,6 +381,24 @@ class DeadlineTest(unittest.TestCase):
             {"seq": 13, "eat": False},
         ])
         self.assertNotIn("resolved_keys", pipe.handle({"op": "timeout", "t": keys.t + 30}))
+
+    def test_a_word_registration_key_waiting_for_the_lm_reports_the_converted_word(self):
+        pipe, worker, _ = self.pipeline(prefetch="off")
+        preset = keymap._read_preset("ms-ime")
+        pipe.sess.keymap = keymap.Keymap(
+            {**preset.bindings, ("converting", Chord.parse("Ctrl+T")): "open_word_register"},
+            preset.unbound_input)
+        keys = Typist().kana("きしゃ").space()
+        for event in keys.events:
+            pipe.handle(event)
+        waiting = pipe.handle({"op": "down", "vk": 0x54, "mods": ["ctrl"], "seq": 7,
+                               "t": keys.t + 10})
+        self.assertTrue(waiting["eat_pending"])
+        worker.complete(pipe.job)
+        reply = pipe.handle({"op": "timeout", "t": keys.t + 20, "seq": 8})
+        entry, = reply["resolved_keys"]
+        self.assertEqual(entry["global"], "open_word_register")
+        self.assertEqual((entry["word"], entry["reading"]), (reply["composition"], ""))
 
     def test_replay_pauses_at_next_conversion_and_resumes_in_order(self):
         pipe, worker, _ = self.pipeline(prefetch="off")

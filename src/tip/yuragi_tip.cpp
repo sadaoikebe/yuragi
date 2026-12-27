@@ -634,6 +634,7 @@ class Tip final : public ComObject<Tip, ITfTextInputProcessorEx, ITfKeyEventSink
         bool again = false;
         long long replay_after = 0;
         std::optional<tip_logic::GlobalCommand> run_after;
+        std::string word, reading;
     };
     struct Registration { GUID guid; TF_PRESERVEDKEY key; unsigned code; };
     static constexpr LPARAM kReplayMarker = 0x59555247; // YURG, in KEYBDINPUT.dwExtraInfo
@@ -707,6 +708,7 @@ public:
         DropHeld(L"deactivate");
         tested_.reset();
         menu_generation_.reset();
+        word_register_open_ = false;
         FinishLocal();
         link_.Stop();
         UnadviseLayout();
@@ -1126,7 +1128,7 @@ private:
                 return;
             }
             if (FocusChanged()) {
-                FocusMoved();
+                if (!word_register_open_) FocusMoved();
                 return;
             }
             if (direct_) return;
@@ -1214,14 +1216,29 @@ private:
 
     // The settings window, also when there is no connection yet: the request waits for the
     // connection the user's action starts, and goes when it is made (DESIGN「接続」).
-    void OpenAdmin(const char* request) {
+    void SendAdminRequest(std::string request, bool register_window) {
         if (link_.Connected()) {
             link_.AllowForeground();
-            link_.Write(request, Remaining());
+            if (link_.Write(request, Remaining()) && register_window) BeginWordRegister();
             return;
         }
-        admin_request_ = request;
+        admin_request_ = std::move(request);
+        admin_register_ = register_window;
         TryConnect(true);
+    }
+    void OpenAdmin(const char* request) { SendAdminRequest(request, false); }
+    void OpenWordRegister(std::string request) { SendAdminRequest(std::move(request), true); }
+    void BeginWordRegister() {
+        word_register_open_ = true;
+        CancelFocusCheck();
+        if (state_) state_->suspended = false;
+    }
+
+    // The registration window closed (or could not open): the field's composition can end as usual.
+    void WordRegisterClosed() {
+        if (!word_register_open_) return;
+        word_register_open_ = false;
+        if (!foreground_ || FocusChanged()) FocusNotice(L"word_register_closed");
     }
 
     // Apply link changes and replies in order, synchronously when TSF allows it.
@@ -1236,11 +1253,13 @@ private:
                     link_state_ = Link::Connected;
                     broker_state_.clear();
                     in_flight_.Clear();
-                    if (admin_request_) {
+                    if (!admin_request_.empty()) {
                         link_.AllowForeground();
-                        link_.Write(admin_request_, Remaining());
+                        if (link_.Write(admin_request_, Remaining()) && admin_register_)
+                            BeginWordRegister();
                     }
-                    admin_request_ = nullptr;
+                    admin_request_.clear();
+                    admin_register_ = false;
                     break;
                 case BrokerLink::Item::Connecting:
                     link_state_ = Link::Connecting;
@@ -1248,7 +1267,8 @@ private:
                 case BrokerLink::Item::Unreachable:
                 case BrokerLink::Item::NotAllowed:
                     link_state_ = item.kind == BrokerLink::Item::NotAllowed ? Link::NotAllowed : Link::Unreachable;
-                    admin_request_ = nullptr;
+                    admin_request_.clear();
+                    admin_register_ = false;
                     break;
                 case BrokerLink::Item::Lost:
                     // DESIGN「見えている文字の確定」: the broker is gone; what is shown stays.
@@ -1256,8 +1276,9 @@ private:
                     link_state_ = Link::Connecting;
                     broker_state_.clear();
                     in_flight_.Clear();
+                    word_register_open_ = false;
                     FinishLocal();
-                    if (admin_request_) TryConnect(true);  // asked for as the link went
+                    if (!admin_request_.empty()) TryConnect(true);  // asked for as the link went
                     break;
                 case BrokerLink::Item::Line: {
                     Message m;
@@ -1295,6 +1316,7 @@ private:
             // once, even with keys waiting: "resolve" is neither a key nor a deadline, so it
             // overtakes nothing, and the keys that wait behind the conversion are decided by it.
             if (m.event == "lm_done") SendRequest("resolve", "\"t\":" + std::to_string(NowMs()));
+            if (m.event == "word_register_closed") WordRegisterClosed();
             if (tip_logic::CommitsVisibleText(m)) FinishLocal();
             return false;
         }
@@ -1303,7 +1325,7 @@ private:
             return false;
         }
         if (m.engine && FocusChanged()) {
-            FocusMoved();
+            if (!word_register_open_) FocusMoved();
             return false;
         }
         if (!m.engine) {
@@ -1341,8 +1363,9 @@ private:
         if (settings_.log_text)  // the typed text only on request (tip.json "log_text")
             Log(L"reply text seq=%lld comp=%ls commit=%ls", m.seq,
                 Utf8ToWide(m.composition).c_str(), Utf8ToWide(m.commit).c_str());
-        if (!m.eat_pending) KeyResult(m.seq, m.eat.value_or(true), m.global, m.seq, m.again);
-        for (const auto& [seq, eat, global] : m.resolved_keys) KeyResult(seq, eat, global, m.seq, false);
+        if (!m.eat_pending) KeyResult(m.seq, m.eat.value_or(true), m.global, m.seq, m.again, m.word, m.reading);
+        for (const auto& key : m.resolved_keys)
+            KeyResult(key.seq, key.eat, key.global, m.seq, false, key.word, key.reading);
         if (pending_mode_seq_ && m.seq >= pending_mode_seq_ && !m.pending) {
             pending_mode_seq_ = 0;
             mode_edit_seq_ = m.seq;
@@ -1491,6 +1514,10 @@ private:
         }
         if (!SameObject(ctx.Get(), scope_ctx_.Get()) ||
             (state_ && !SameObject(state_->ctx.Get(), ctx.Get()))) {
+            if (word_register_open_) {
+                if (state_) state_->BreakContinuity();
+                return;
+            }
             FocusMoved();
             return;
         }
@@ -1588,6 +1615,12 @@ private:
     void FocusNotice(const wchar_t* reason) {
         Log(L"focus %ls composition=%d writing=%d judging=%d", reason,
             state_ && state_->composition, state_ && state_->writing, !fsm_idle_);
+        if (word_register_open_) {
+            // The conversion stays; its candidate list is shown only in front.
+            if (foreground_) RequestCandidatePosition();
+            else candidate_.Hide();
+            return;
+        }
         if (focus_timer_) return;
         if (!hwnd_ || direct_ || replay_ || retry_replay_ || carry_.Active() || !HasInput()) {
             FocusMoved();
@@ -1704,6 +1737,7 @@ private:
 
     void CheckScope();
     tip_logic::KeyContext ReadContext(ITfContext* ctx);
+    std::string ReadSelectedWord();
     bool CanReadContext(ITfContext* ctx) {
         return ctx && ctx == scope_ctx_.Get() && scope_ == Scope::Allowed && Eligible() && !direct_
             && !composing_ && fsm_idle_ && !pending_ && !timer_pending_ && !in_flight_.Waiting()
@@ -1854,7 +1888,8 @@ private:
             Buffer(key);
     }
     void KeyResult(long long seq, bool eat, std::optional<tip_logic::GlobalCommand> global,
-                   long long reply_seq, bool again) {
+                   long long reply_seq, bool again, const std::string& word = "",
+                   const std::string& reading = "") {
         if (!sent_key_ || sent_key_->seq != seq) return;
         if (!global && !again && (eat || !sent_key_->held)) {
             sent_key_.reset();
@@ -1862,10 +1897,13 @@ private:
             sent_key_->run_after = global;
             sent_key_->replay_after = reply_seq;
             sent_key_->again = again && sent_key_->held;
+            sent_key_->word = word;
+            sent_key_->reading = reading;
         }
     }
     void PumpKeys() {
         if (!tm_ || menu_generation_) return;
+        if (word_register_open_ && (!foreground_ || FocusChanged())) return;
         if (AwaitFocus()) return;
         if (FocusChanged() || (carry_.Active() && !carry_.SameRoot(RootOwner()))) {
             FocusMoved();
@@ -1881,7 +1919,7 @@ private:
             const auto sent = *sent_key_;
             if (!sent.replay_after || !state_ || state_->applied_seq < sent.replay_after) return;
             sent_key_.reset();
-            const bool ran = sent.run_after && RunGlobal(*sent.run_after);
+            const bool ran = sent.run_after && RunGlobal(*sent.run_after, sent.word, sent.reading);
             if (sent.again) {
                 // The engine left this down for after the command: decide it again, first.
                 down_sent_[sent.key->raw].reset();
@@ -2055,7 +2093,8 @@ private:
         return ReplayResult::Sent;
     }
 
-    bool RunGlobal(tip_logic::GlobalCommand command) {
+    bool RunGlobal(tip_logic::GlobalCommand command, const std::string& word = {},
+                   const std::string& reading = {}) {
         using tip_logic::GlobalCommand;
         if (auto sent = tip_logic::SentKeyOf(command)) {
             // The pressed key stays eaten. Replay lifts the held modifiers around the sent
@@ -2080,9 +2119,15 @@ private:
             menu_generation_ = focus_generation_;
             return true;
         }
-        if (command == GlobalCommand::Settings || command == GlobalCommand::Words) {
-            OpenAdmin(command == GlobalCommand::Words ? R"({"op":"open_admin","pane":"words"})"
-                                                     : R"({"op":"open_admin"})");
+        if (command == GlobalCommand::Settings) {
+            OpenAdmin(R"({"op":"open_admin"})");
+            return true;
+        }
+        if (command == GlobalCommand::Words) {
+            const std::string selected = phase_ == tip_logic::Phase::Empty ? ReadSelectedWord() : word;
+            OpenWordRegister("{\"op\":\"open_word_register\",\"word\":" + tip_json::Quote(selected) +
+                             ",\"reading\":" + tip_json::Quote(phase_ == tip_logic::Phase::Empty ? "" : reading) +
+                             "}");
             return true;
         }
         if (!tip_logic::Toggles(CurrentMode())) return false;
@@ -2246,7 +2291,9 @@ private:
     ComPtr<ITfContext> layout_ctx_;
     bool notice_ = false;
     bool stopped_told_ = false;
-    const char* admin_request_ = nullptr;  // waiting for the connection (OpenAdmin)
+    std::string admin_request_;  // waiting for the connection (OpenAdmin, OpenWordRegister)
+    bool admin_register_ = false;  // that request opens the word registration window
+    bool word_register_open_ = false;  // keep the field's composition until it closes
     bool direct_ = true;  // kept across Deactivate and ActivateEx: the on/off of this window
     std::string input_mode_ = "hiragana";
     bool composing_ = false, pending_ = false, timer_pending_ = false;
@@ -2276,7 +2323,7 @@ private:
 // Read-only sessions for the input scope, notices, and the input's left context.
 class ReadSession final : public ComObject<ReadSession, ITfEditSession> {
 public:
-    enum Kind { Scope, Caret, Document };
+    enum Kind { Scope, Caret, Document, Selection };
     void* InterfaceFor(REFIID id) {
         if (id != IID_IUnknown && id != IID_ITfEditSession) return nullptr;
         return static_cast<ITfEditSession*>(this);
@@ -2290,6 +2337,10 @@ public:
         }
         if (kind_ == Document) {
             ReadDocument(ec);
+            return S_OK;
+        }
+        if (kind_ == Selection) {
+            ReadSelection(ec);
             return S_OK;
         }
         ComPtr<ITfRange> caret;
@@ -2308,9 +2359,32 @@ public:
     }
 
     tip_logic::KeyContext context;
+    std::string word;  // Selection: the selected text as the word to register
     bool called_get_text = false;
 
 private:
+    static constexpr size_t kWordLimit = 256;
+
+    void ReadSelection(TfEditCookie ec) {
+        if (generation_ != tip_->focus_generation_ || tip_->FocusChanged()) return;
+        TF_SELECTION selection{};
+        ULONG fetched = 0;
+        if (FAILED(ctx_->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) || !fetched)
+            return;
+        ComPtr<ITfRange> range;
+        range.Attach(selection.range);
+        wchar_t buffer[kWordLimit + 1];
+        ULONG count = 0;
+        if (range->GetText(ec, 0, buffer, (ULONG)kWordLimit + 1, &count) != S_OK ||
+            count > kWordLimit || std::wstring_view(buffer, count).find_first_of(L"\r\n") !=
+                                      std::wstring_view::npos)
+            return;
+        char utf8[3 * kWordLimit];
+        int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, buffer, (int)count, utf8,
+                                       sizeof(utf8), nullptr, nullptr);
+        if (size != 0) word.assign(utf8, size);
+    }
+
     void ReadDocument(TfEditCookie ec) {
         if (generation_ != tip_->focus_generation_ || !tip_->CanReadContext(ctx_.Get()) ||
             tip_->FocusChanged()) return;
@@ -2417,6 +2491,15 @@ tip_logic::KeyContext Tip::ReadContext(ITfContext* ctx) {
     Log(L"document context t=%llu elapsed=%llu get_text=%d acquired=%d hr=%08lx result=%08lx",
         start, NowMs() - start, es->called_get_text, data.text.has_value(), hr, result);
     return data;
+}
+
+std::string Tip::ReadSelectedWord() {
+    if (!scope_ctx_ || client_ == TF_CLIENTID_NULL) return {};
+    ComPtr<ReadSession> es;
+    es.Attach(new ReadSession(ReadSession::Selection, this, scope_ctx_.Get()));
+    HRESULT result = E_FAIL;
+    HRESULT hr = scope_ctx_->RequestEditSession(client_, es.Get(), TF_ES_SYNC | TF_ES_READ, &result);
+    return hr == S_OK && result == S_OK ? es->word : std::string();
 }
 
 void Tip::ShowNotice() {

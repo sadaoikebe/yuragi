@@ -211,6 +211,7 @@ struct ResolvedKey {
     long long seq;
     bool eat;
     std::optional<GlobalCommand> global;
+    std::string word, reading;
 };
 
 // One line from the broker. Every field has a default; a field that is absent
@@ -227,6 +228,7 @@ struct Message {
     // The engine's reply (yuragi.ime.server.snapshot).
     bool engine = false;  // carries the engine's state (not just {"seq","state"})
     std::string composition, commit;  // UTF-8
+    std::string word, reading;  // open_word_register
     bool direct = false, converted = false, pending = false;
     bool eat_pending = false;
     bool again = false;  // the down was left unprocessed after global: decide it again
@@ -284,6 +286,8 @@ inline bool ParseMessage(const std::string& line, Message& m) {
     m.engine = m.has_seq && m.state.empty();
     ReadText(v, "composition", m.composition);
     ReadText(v, "commit", m.commit);
+    ReadText(v, "word", m.word);
+    ReadText(v, "reading", m.reading);
     ReadBool(v, "direct", m.direct);
     ReadBool(v, "converted", m.converted);
     ReadBool(v, "pending", m.pending);
@@ -293,8 +297,12 @@ inline bool ParseMessage(const std::string& line, Message& m) {
     m.global = ReadGlobal(v);
     for (const auto& result : v.Get("resolved_keys").array) {
         long long seq;
-        if (result.Get("seq").Int(seq) && result.Get("eat").kind == tip_json::Value::Boolean)
-            m.resolved_keys.push_back({seq, result.Get("eat").boolean, ReadGlobal(result)});
+        if (result.Get("seq").Int(seq) && result.Get("eat").kind == tip_json::Value::Boolean) {
+            ResolvedKey key{seq, result.Get("eat").boolean, ReadGlobal(result)};
+            ReadText(result, "word", key.word);
+            ReadText(result, "reading", key.reading);
+            m.resolved_keys.push_back(std::move(key));
+        }
     }
     for (size_t i = 0; i < kPhaseNames.size(); ++i)
         if (v.Get("phase").text == kPhaseNames[i]) m.phase = (Phase)i;
@@ -549,14 +557,15 @@ inline GlobalUse UseGlobal(unsigned code, const Local& local, const KeyTable& ta
     // is known to be alone (KEYBIND §4.2, §7.6).
     if (ThumbVk(code)) return GlobalUse::Ask;
     // A key sent in place of another goes after the input: the engine commits it first.
-    const bool sent = SentKeyOf(found->second) != nullptr;
+    // 単語登録 takes the word and reading from the engine's reply.
+    const bool ask = SentKeyOf(found->second) || found->second == GlobalCommand::Words;
     if (!local.unsettled) {
         if (table.Overrides(local.phase, code)) return GlobalUse::None;
-        return sent && local.phase != Phase::Empty ? GlobalUse::Ask : GlobalUse::Run;
+        return ask && local.phase != Phase::Empty ? GlobalUse::Ask : GlobalUse::Run;
     }
     for (size_t i = 0; i < table.phases.size(); ++i)
         if (table.Overrides(static_cast<Phase>(i), code)) return GlobalUse::Ask;
-    return sent ? GlobalUse::Ask : GlobalUse::Run;
+    return ask ? GlobalUse::Ask : GlobalUse::Run;
 }
 
 enum class Take { Pass, Send };

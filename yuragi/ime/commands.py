@@ -51,7 +51,7 @@ COMMANDS = MappingProxyType({c.id: c for c in (
     Command("mode_katakana", "カタカナ入力", GLOBAL, where="tip"),
     Command("mode_full_alnum", "全角英数入力", GLOBAL, where="tip"),
     Command("open_settings", "設定を開く", GLOBAL, where="tip"),
-    Command("open_word_register", "単語登録を開く", GLOBAL | EMPTY, where="tip"),
+    Command("open_word_register", "単語登録を開く", GLOBAL | KANA, where="tip"),
     Command("open_menu", "IME メニューを開く", EMPTY, where="tip"),
     # The TIP sends this key to the application in place of the pressed one; with
     # input, the engine commits first (KEYBIND §7.5).

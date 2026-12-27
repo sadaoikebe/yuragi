@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,8 @@ public:
     virtual void OnEngineStderrLine(const std::string& line) = 0;
     virtual void OnEngineExit(int code) = 0;
     virtual void OnTimer() = 0;
+    // The word registration window closed (or could not open).
+    virtual void OnWordRegisterClosed() {}
     virtual int64_t NextDeadline() const = 0;
     virtual void Retry() {}
 };
@@ -60,6 +63,13 @@ public:
     virtual void NotifyStopped(Stop reason) = 0;  // the one notice (DESIGN「通知」), once per stop
     virtual void ClearStopped() = 0;  // the stop the user was told about is over
     virtual void OpenAdmin(bool words) = 0;
+    // Open the word registration window for this client; true when it is open
+    // (the window may already be showing). The word is not written to the log.
+    virtual bool OpenWordRegister(const std::string& word, const std::string& reading) {
+        (void)word;
+        (void)reading;
+        return false;
+    }
     virtual void Log(const std::string& line) = 0;
     virtual void Quit() = 0;
 };
@@ -78,6 +88,7 @@ public:
     void OnEngineExit(int code) override;
     void OnTimer() override;
     int64_t NextDeadline() const override;
+    void OnWordRegisterClosed() override;
     void Retry() override;  // the user asked: "もう一度試す", or a settings restart (DESIGN「メニュー」)
 
     EngineState State() const { return state_; }
@@ -116,6 +127,7 @@ private:
     std::string last_fatal_;  // the engine's last "fatal ..." stderr line
     std::vector<std::string> warnings_;  // of this engine, in the hello reply (the management window shows them)
     std::string keymap_;  // retained across engine restarts
+    std::set<ClientId> word_register_requesters_;  // told when the registration window closes
 };
 
 }  // namespace broker

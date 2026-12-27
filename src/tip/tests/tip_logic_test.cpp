@@ -131,18 +131,35 @@ static void EatingKeys() {
         assert(WantKey({0x1C, none}, {Phase::Direct, false}, ime_keys) == Take::Pass);
     }
     assert(table.GlobalAt(Phase::Direct, width.Code()) == GlobalCommand::FullAlnum);
+    {
+        // 単語登録 set for every phase: with input the engine must get the key, or the window
+        // opens without the word and reading. Also right after a character key.
+        auto words = table;
+        const Chord key = NormalizeKey(0x76, {true, true});  // Ctrl+Shift+F7
+        words.global[key.Code()] = GlobalCommand::Words;
+        assert(WantKey(key, {Phase::Composing, false}, words) == Take::Send);
+        assert(WantKey(key, {Phase::Empty, true}, words) == Take::Send);
+    }
     assert(!HoldDuringCarry({0xEB, none}, 0xEB, 0x7B0000, false));
     assert(HoldDuringCarry({0x1D, none}, 0x1D, 0x7B0000, false));
 
     auto toggle = Parse(R"({"seq":1,"eat":false,"global":"ime_toggle"})");
     assert(toggle.eat == false && toggle.global == GlobalCommand::Toggle);
+    auto registered = Parse(R"({"seq":5,"global":"open_word_register",
+        "word":"親指","reading":"おやゆび"})");
+    assert(registered.global == GlobalCommand::Words && registered.word == "親指" &&
+           registered.reading == "おやゆび");
     auto final = Parse(R"({"seq":4,"phase":"empty","commit":"x","global":"future_command",
         "resolved_keys":[{"seq":2,"eat":false,"global":"ime_toggle"},{"seq":3,"eat":false}]})");
     assert(final.phase == Phase::Empty && !final.eat && final.commit == "x");
     assert(!final.global && final.resolved_keys.size() == 2);
-    const auto& [seq, eat, global] = final.resolved_keys[0];
-    assert(seq == 2 && !eat && global == GlobalCommand::Toggle);
+    const auto& first = final.resolved_keys[0];
+    assert(first.seq == 2 && !first.eat && first.global == GlobalCommand::Toggle);
     assert(!final.resolved_keys[1].global);
+    auto deferred = Parse(R"({"seq":8,"resolved_keys":[{"seq":7,"eat":false,
+        "global":"open_word_register","word":"語","reading":"ご"}]})");
+    assert(deferred.resolved_keys[0].global == GlobalCommand::Words &&
+           deferred.resolved_keys[0].word == "語" && deferred.resolved_keys[0].reading == "ご");
     auto pending = Parse(R"({"seq":2,"eat":true,"eat_pending":true,"pending":true})");
     assert(pending.eat_pending && pending.eat == true);
     auto again = Parse(R"({"seq":3,"eat":false,"global":"ime_toggle","again":true})");

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import unittest
 
+from unittest.mock import patch
+
 from yuragi.chord.fsm import AmbShift, Plain
-from yuragi.ime import server
+from yuragi.ime import keymap, server
+from yuragi.ime.bunsetsu import Candidate
 from yuragi.ime.session import ImeSession, Literal
 from yuragi.lattice.mozc_dict import Entry, MozcLex
 from yuragi.lattice.table import load_table
@@ -146,6 +149,63 @@ class ServerTest(unittest.TestCase):
         self.send("up", vk=ord("K"), t=200)
         self.assertEqual(self.send("down", vk=0x20, t=300)["phase"], "composing")
         self.assertEqual(self.send("timeout", t=380)["phase"], "converting")
+
+
+class WordRegistrationTest(unittest.TestCase):
+    def session(self, preset_name):
+        preset = keymap._read_preset(preset_name)
+        lex = support.small_lex("きょう 今日 100\nは は 10 283\nいく 行く 100 731")
+        return ImeSession(_table=load_table(), _lex=lex,
+                          keymap=keymap.Keymap(preset.bindings, preset.unbound_input))
+
+    def press(self, session, vk, mods):
+        return server.dispatch(session, {"op": "down", "vk": vk, "mods": mods, "t": 100})
+
+    def state(self, session):
+        reply = server.snapshot(session, "up")
+        return {key: reply[key] for key in (
+            "phase", "composition", "converted", "n_tokens", "focus",
+            "candidates", "cand_index", "segments")}
+
+    def check(self, session, phase, word, reading):
+        self.assertEqual(session.phase, phase)
+        before = self.state(session)
+        reply = self.press(session, 0x54, ["ctrl"])  # Ctrl+T
+        self.assertEqual((reply["global"], reply["word"], reply["reading"]),
+                         ("open_word_register", word, reading))
+        self.assertEqual(self.state(session), before)
+
+    def test_ctrl_t_reports_the_word_and_reading_for_each_phase_and_keeps_the_input(self):
+        session = self.session("japanist")
+        self.check(session, "empty", "", "")
+
+        support.type_plain(session, "きょう")
+        self.check(session, "composing", "", "きょう")
+
+        session._convert()
+        self.check(session, "converting", "今日", "")
+
+        session._open_cands()
+        self.check(session, "selecting", "今日", "")
+
+        session.reset()
+        support.type_plain(session, "きょう")
+        with patch("yuragi.ime.session.predict",
+                   return_value=[Candidate("キーワード", "きーわーど", 1, 1, "predict")]):
+            self.press(session, 0x1C, ["ctrl"])  # Ctrl+変換
+        self.check(session, "predicting", "キーワード", "")
+
+    def test_muhenkan_still_changes_the_whole_input_after_word_registration(self):
+        session = self.session("japanist")
+        support.type_plain(session, "きょうはいく")
+        for vk, mods, t in ((0x1D, [], 100), (0x54, ["ctrl"], 400), (0x1D, [], 700)):  # 無変換, Ctrl+T, 無変換
+            server.dispatch(session, {"op": "down", "vk": vk, "mods": mods, "t": t})
+            reply = server.dispatch(session, {"op": "up", "vk": vk, "mods": mods, "t": t + 100})
+        self.assertEqual(reply["composition"], "キョウハイク")
+
+    def test_ms_ime_ctrl_f7_opens_word_registration_without_input(self):
+        reply = self.press(self.session("ms-ime"), 0x76, ["ctrl"])
+        self.assertEqual(reply["global"], "open_word_register")
 
 
 if __name__ == "__main__":

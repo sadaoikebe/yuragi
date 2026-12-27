@@ -91,6 +91,7 @@ void Broker::OnClientClosed(ClientId id) {
     if (it == clients_.end()) return;
     if (it->second.hello && state_ == EngineState::Ready)
         platform_.WriteEngine("{\"op\":\"close\",\"sid\":" + std::to_string(id) + "}");
+    word_register_requesters_.erase(id);
     clients_.erase(it);
 }
 
@@ -128,6 +129,14 @@ void Broker::OnClientLine(ClientId id, const std::string& line) {
     if (op == "open_admin") {
         Log("opening the management window");
         platform_.OpenAdmin(msg.Get("pane").text == "words");
+        return;
+    }
+    if (op == "open_word_register") {
+        Log("opening the word registration window");
+        if (platform_.OpenWordRegister(msg.Get("word").text, msg.Get("reading").text))
+            word_register_requesters_.insert(id);
+        else
+            platform_.WriteClient(id, "{\"event\":\"word_register_closed\"}");
         return;
     }
     if (op == "quit") {
@@ -246,6 +255,13 @@ void Broker::Kill(Stop reason) {
 }
 
 void Broker::OnEngineExit(int code) { EngineGone(code); }
+
+void Broker::OnWordRegisterClosed() {
+    for (ClientId id : word_register_requesters_)
+        if (clients_.count(id))
+            platform_.WriteClient(id, "{\"event\":\"word_register_closed\"}");
+    word_register_requesters_.clear();
+}
 
 // DESIGN「見張り」: an engine that ends is started again at once, unless it is the
 // ENGINE_MAX_EXITS-th exit in a row: then it stays down and the user is told

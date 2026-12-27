@@ -30,6 +30,7 @@
 #include <thread>
 #include <vector>
 
+#include "../tip/tip_json.h"
 #include "broker_core.h"
 #include "support.h"
 
@@ -53,6 +54,7 @@ constexpr UINT WM_APP_TRAY = WM_APP + 3;
 constexpr UINT WM_APP_EXIT = WM_APP + 4;
 constexpr ULONG_PTR KEY_IO = 1, KEY_ENGINE = 2, KEY_UI = 3;
 constexpr ULONG_PTR UI_RETRY = 1;  // carried in the OVERLAPPED pointer
+constexpr ULONG_PTR UI_WORD_REGISTER_EXIT = 2;
 constexpr int BUTTON_RETRY = 101, BUTTON_LOGS = 102;
 
 std::wstring Wide(const std::string& s) {
@@ -498,6 +500,7 @@ public:
     // The engine goes first (the job's KILL_ON_JOB_CLOSE): an engine that reads nothing would
     // otherwise keep input_'s writer in WriteFile, and the broker from ending.
     ~WinPlatform() {
+        if (word_register_process_) CloseHandle(word_register_process_);
         if (job_) CloseHandle(job_);
     }
 
@@ -650,6 +653,86 @@ public:
         }
     }
 
+    // One small registration window, fed the word and reading through its standard input.
+    bool OpenWordRegister(const std::string& word, const std::string& reading) override {
+        if (word_register_process_) {
+            if (WaitForSingleObject(word_register_process_, 0) == WAIT_TIMEOUT) {
+                BringWordRegisterToFront();
+                return true;
+            }
+            FinishWordRegister();
+        }
+        if (config_.settings.empty()) return false;
+        SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
+        HANDLE read_end = nullptr, write_end = nullptr, nul = nullptr;
+        if (!CreatePipe(&read_end, &write_end, &inherit, 64 * 1024)) {
+            Log(LastError("CreatePipe"));
+            return false;
+        }
+        nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
+                          OPEN_EXISTING, 0, nullptr);
+        if (nul == INVALID_HANDLE_VALUE) {
+            Log(LastError("CreateFile NUL"));
+            CloseHandle(read_end);
+            CloseHandle(write_end);
+            return false;
+        }
+        SetHandleInformation(write_end, HANDLE_FLAG_INHERIT, 0);
+        HANDLE handles[] = {read_end, nul};
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        std::vector<BYTE> attributes(size);
+        auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+        InitializeProcThreadAttributeList(list, 1, 0, &size);
+        UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles,
+                                  sizeof handles, nullptr, nullptr);
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof si;
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = read_end;
+        si.StartupInfo.hStdOutput = nul;
+        si.StartupInfo.hStdError = nul;
+        si.lpAttributeList = list;
+        std::wstring command = CommandLine(config_.settings, {"--register", config_.file.u8string()});
+        std::vector<wchar_t> environment = EngineEnvironment();
+        std::wstring app = Wide(config_.app);
+        PROCESS_INFORMATION pi{};
+        BOOL created = CreateProcessW(
+            Wide(config_.settings).c_str(), command.data(), nullptr, nullptr, TRUE,
+            CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, environment.data(),
+            app.c_str(), &si.StartupInfo, &pi);
+        if (!created) Log(LastError("starting the word registration window"));
+        DeleteProcThreadAttributeList(list);
+        CloseHandle(read_end);
+        CloseHandle(nul);
+        if (!created) {
+            CloseHandle(write_end);
+            return false;
+        }
+        std::string payload = "{\"word\":" + tip_json::Quote(word) + ",\"reading\":" +
+                              tip_json::Quote(reading) + "}\n";
+        DWORD written = 0;
+        WriteFile(write_end, payload.data(), (DWORD)payload.size(), &written, nullptr);
+        CloseHandle(write_end);
+        // The TIP that asked passed its right to come to the front; pass it on.
+        AllowSetForegroundWindow(pi.dwProcessId);
+        CloseHandle(pi.hThread);
+        word_register_process_ = pi.hProcess;
+        word_register_pid_ = pi.dwProcessId;
+        HANDLE waited = nullptr;
+        if (DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &waited, 0,
+                            FALSE, DUPLICATE_SAME_ACCESS)) {
+            HANDLE iocp = iocp_;
+            std::thread([iocp, waited] {
+                WaitForSingleObject(waited, INFINITE);
+                CloseHandle(waited);
+                PostQueuedCompletionStatus(iocp, 0, KEY_UI,
+                                           reinterpret_cast<LPOVERLAPPED>(UI_WORD_REGISTER_EXIT));
+            }).detach();
+        }
+        return true;
+    }
+
     void Log(const std::string& line) override { broker_log_.Write(Timestamp() + " " + line); }
     void Quit() override { quit_ = true; }
     void Finish(int code) override {
@@ -693,6 +776,12 @@ public:
                 else if (key == KEY_ENGINE) Engine(reinterpret_cast<EngineEvent*>(overlapped));
                 else if (key == KEY_UI && reinterpret_cast<ULONG_PTR>(overlapped) == UI_RETRY)
                     handler_->Retry();
+                else if (key == KEY_UI &&
+                         reinterpret_cast<ULONG_PTR>(overlapped) == UI_WORD_REGISTER_EXIT) {
+                    if (word_register_process_ &&
+                        WaitForSingleObject(word_register_process_, 0) == WAIT_OBJECT_0)
+                        FinishWordRegister();
+                }
             }
             if (!quit_ && handler_->NextDeadline() <= Now()) handler_->OnTimer();
             ReportClosedClients();
@@ -703,6 +792,35 @@ public:
     }
 
 private:
+    void FinishWordRegister() {
+        if (word_register_process_) CloseHandle(word_register_process_);
+        word_register_process_ = nullptr;
+        word_register_pid_ = 0;
+        handler_->OnWordRegisterClosed();
+    }
+
+    void BringWordRegisterToFront() {
+        struct Search {
+            DWORD pid;
+            HWND window;
+        } search{word_register_pid_, nullptr};
+        EnumWindows([](HWND window, LPARAM data) -> BOOL {
+            auto* search = reinterpret_cast<Search*>(data);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(window, &pid);
+            if (pid == search->pid && IsWindowVisible(window) &&
+                GetWindowTextLengthW(window) > 0) {
+                search->window = window;
+                return FALSE;
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&search));
+        if (!search.window) return;
+        if (IsIconic(search.window)) ShowWindow(search.window, SW_RESTORE);
+        AllowSetForegroundWindow(search.pid);
+        SetForegroundWindow(search.window);
+    }
+
     bool NextInstance(bool first, std::string& error) {
         SECURITY_ATTRIBUTES sa{sizeof sa, security_, FALSE};
         HANDLE pipe = CreateNamedPipeW(
@@ -898,6 +1016,8 @@ private:
     int generation_ = 0;
     std::unique_ptr<EngineInput> input_;
     std::unique_ptr<NotifyUi> ui_;
+    HANDLE word_register_process_ = nullptr;
+    DWORD word_register_pid_ = 0;
     bool quit_ = false;
     int finish_code_ = 0;
 };

@@ -366,6 +366,8 @@ class ConnectionPipeline:
                 resolved = {"seq": m["seq"], "eat": result}
                 if self.sess.key_global is not None:
                     resolved["global"] = self.sess.key_global
+                    if self.sess.key_global == "open_word_register":
+                        resolved["word"], resolved["reading"] = self.sess.word_registration()
                 resolved_keys.append(resolved)
 
         while True:

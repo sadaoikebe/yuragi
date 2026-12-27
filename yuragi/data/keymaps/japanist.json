@@ -19,6 +19,7 @@
     ["empty", "変換", "reconvert"],
     ["empty", "Ctrl+T", "open_word_register"],
 
+    ["composing", "Ctrl+T", "open_word_register"],
     ["composing", "変換", "convert"],
     ["composing", "無変換", "cycle_kana_conversion"],
     ["composing", "Shift+無変換", "next_kana_reading"],
@@ -49,6 +50,7 @@
     ["predicting", "英数", "ime_toggle"],
     ["predicting", "半角/全角", "ime_toggle"],
 
+    ["converting", "Ctrl+T", "open_word_register"],
     ["converting", "変換", "next_candidate"],
     ["converting", "Ctrl+無変換", "prev_candidate"],
     ["converting", "無変換", "cycle_kana_conversion"],
