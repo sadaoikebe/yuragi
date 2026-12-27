@@ -7,12 +7,11 @@ import tempfile
 import unittest
 
 from yuragi.ime.learning import LearningStore
-from yuragi.ime.server import dispatch
 from yuragi.ime.session import ImeSession
 from yuragi.lattice.symbol_readings import parse
-from tests.support import small_lex, type_plain
+from tests.support import Keys, small_lex, type_plain
 
-VK_RETURN, VK_DELETE = 0x0D, 0x2E
+VK_RETURN, VK_SPACE, VK_DELETE = 0x0D, 0x20, 0x2E
 
 
 class ParseTest(unittest.TestCase):
@@ -66,30 +65,39 @@ class SymbolConversionTest(unittest.TestCase):
         self.assertIn("記号", surfaces)
         self.assertEqual(surfaces.count("゛"), 1)
 
-    def test_a_chosen_symbol_comes_first_next_time(self):
-        s = self.session("かっこ", learning=True)
-        rows = self.rows(s, 200)
-        s._select(next(i for i, c in enumerate(rows) if c.surface == "「」"))
-        self.assertEqual(dispatch(s, {"op": "down", "vk": VK_RETURN})["commit"], "「」")
-        rows = self.rows(self.session("かっこ", learning=True), 200)
-        self.assertEqual(rows[0].surface, "「」")
-        self.assertIn("括弧", [c.surface for c in rows])
+    def choose_brackets(self):
+        keys = Keys(self.session("かっこ", learning=True))
+        for _ in range(40):
+            if keys.tap(VK_SPACE)["composition"] == "「」":
+                break
+        self.assertEqual(keys.tap(VK_RETURN)["commit"], "「」")
+
+    def test_a_chosen_symbol_is_the_next_candidate_next_time(self):
+        self.choose_brackets()
+        keys = Keys(self.session("かっこ", learning=True))
+        self.assertEqual(keys.tap(VK_SPACE)["composition"], "括弧")
+        self.assertEqual(keys.tap(VK_SPACE)["composition"], "「」")
+
+    def test_a_chosen_symbol_that_is_the_first_candidate_is_not_repeated(self):
+        self.choose_brackets()
+        lex = small_lex("かっこ 括弧 1000\nかっこ 「」 100")
+        lex.symbols = {"かっこ": ("（）", "「」")}
+        s = ImeSession(_lex=lex, _learning=LearningStore(self.path))
+        type_plain(s, "かっこ")
+        keys = Keys(s)
+        first = keys.tap(VK_SPACE)["composition"]
+        self.assertEqual(first, "「」")
+        self.assertNotEqual(keys.tap(VK_SPACE)["composition"], first)
 
     def test_ctrl_delete_forgets_a_chosen_symbol(self):
-        s = self.session("かっこ", learning=True)
-        rows = self.rows(s, 200)
-        original = rows[0].surface
-        s._select(next(i for i, c in enumerate(rows) if c.surface == "「」"))
-        dispatch(s, {"op": "down", "vk": VK_RETURN})
-        s = self.session("かっこ", learning=True)
-        self.rows(s)
-        s._select(0)
-        self.assertEqual(s.segments[s.focus].selected.surface, "「」")
-        dispatch(s, {"op": "down", "vk": VK_DELETE, "mods": ["ctrl"]})
-        self.assertEqual(s.composition, original)
-        rows = self.rows(self.session("かっこ", learning=True), 200)
-        self.assertEqual(rows[0].surface, original)
-        self.assertEqual(sum(c.surface == "「」" for c in rows), 1)  # still offered
+        self.choose_brackets()
+        keys = Keys(self.session("かっこ", learning=True))
+        original = keys.tap(VK_SPACE)["composition"]
+        self.assertEqual(keys.tap(VK_SPACE)["composition"], "「」")
+        self.assertEqual(keys.tap(VK_DELETE, ["ctrl"])["composition"], original)
+        keys = Keys(self.session("かっこ", learning=True))
+        keys.tap(VK_SPACE)
+        self.assertNotEqual(keys.tap(VK_SPACE)["composition"], "「」")
 
 
 if __name__ == "__main__":

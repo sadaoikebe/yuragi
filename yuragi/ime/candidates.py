@@ -15,7 +15,8 @@ from .dates import date_spellings
 PAGE_SIZE = 9
 # Symbols from the reading (Mozc's symbol rewriter simplified):
 # at most SYMBOL_HEAD symbols after SYMBOL_OFFSET ordinary rows; the rest
-# last. The learned symbol comes first overall.
+# last. The learned symbol comes right after the first row, which is what the
+# conversion shows: the next candidate is then the symbol.
 SYMBOL_OFFSET = 3
 SYMBOL_HEAD = 6
 
@@ -106,8 +107,8 @@ def candidates(tokens: list[dict], lex: MozcLex, left: int, right: int, *,
 
     ordinary = unique(rows)
     if chosen in symbols:
-        seen.add(chosen)
-        yield anchor.spelling(chosen, "symbol")
+        yield from islice(ordinary, 1)
+        yield from unique((anchor.spelling(chosen, "symbol"),))
     if not symbols:
         yield from ordinary
         return

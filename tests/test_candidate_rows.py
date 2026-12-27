@@ -77,7 +77,7 @@ class CandidateRowsTest(unittest.TestCase):
         k.tap(0x27)
         self.choose_and_commit(k, "（）1格好")
         self.assertEqual(convert("２かっこ").s.composition, "2格好")
-        self.assertEqual(convert("かっこ").tap(VK_SPACE)["candidates"][0], "（）")
+        self.assertEqual(convert("かっこ").tap(VK_SPACE)["composition"], "（）")
         self.assertEqual(convert("かっこいい").s.composition, alone("かっこいい").s.composition)
 
     def test_only_consistent_number_choices_update_the_sentence_format(self):

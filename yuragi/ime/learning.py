@@ -24,8 +24,8 @@ any context and even by the LM, the kana is shown instead, until the spelling
 is chosen again or the kana is forgotten (LearningView.kana).
 
 A symbol chosen from its reading (kind "symbol", symbol_readings.py) is
-recorded too, marked "symbol": the one confirmed last leads that reading's
-candidates (LearningView.symbol), and it is nothing else.
+recorded too, marked "symbol": the one confirmed last comes second in that
+reading's candidates (LearningView.symbol), and it is nothing else.
 
 A digit run remembers one format per context (LearningView.number_format).
 Neither the digits nor their spellings are words in the lattice or predictions.
