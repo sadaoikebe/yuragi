@@ -105,6 +105,11 @@ def _half_width_ascii(text: str) -> bool:
     return bool(text) and all("!" <= c <= "~" for c in text)
 
 
+def _is_digit_token(token: dict) -> bool:
+    """A literal token counts as a digit unless it was frozen or typed as alnum."""
+    return not token.get("frozen") and not token.get("alnum") and is_digit(token["text"])
+
+
 def split_parts(lattice: list[dict], learning: LearningView | None, *, fragment: bool) -> list[Part]:
     """Group literals before decoding. Their token ranges survive changes in spelling."""
     parts: list[Part] = []
@@ -120,13 +125,13 @@ def split_parts(lattice: list[dict], learning: LearningView | None, *, fragment:
             continue
 
         text = token["text"]
-        number = not token.get("frozen") and is_digit(text)
+        number = _is_digit_token(token)
         ascii_run = _half_width_ascii(text)
         while i < len(lattice) and lattice[i]["kind"] == "literal":
             following = lattice[i]
             ch = following["text"]
             # Numpad digits are both ASCII and numbers until a letter joins them.
-            number_run = number and not following.get("frozen") and is_digit(ch)
+            number_run = number and _is_digit_token(following)
             ascii_run = ascii_run and _half_width_ascii(ch)
             frozen_run = lattice[i - 1].get("frozen") and following.get("frozen")
             if not (number_run or ascii_run or frozen_run):

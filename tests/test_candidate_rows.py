@@ -10,9 +10,10 @@ import unittest
 from yuragi.ime.learning import LearningStore
 from yuragi.ime.session import ImeSession
 from yuragi.lattice.mozc_dict import Entry, MozcLex
+from yuragi.lattice.table import load_table
 from tests.support import Keys, ingest_plain, kana_session, small_lex, type_plain
 
-VK_SPACE, VK_NEXT = 0x20, 0x22
+VK_SPACE, VK_NEXT, VK_EISU = 0x20, 0x22, 0xF0
 VK_F6, VK_F9, VK_F10 = 0x75, 0x78, 0x79
 NOW = datetime(2026, 11, 12, 9, 30)  # a Thursday
 
@@ -154,6 +155,25 @@ class CandidateRowsTest(unittest.TestCase):
         self.assertEqual(k.tap(VK_F10)["composition"], "1234か")
         self.assertEqual(k.tap(VK_F9)["composition"], "１２３４か")
         self.choose_and_commit(k, "1,234か")
+
+    def test_alnum_mode_digits_stay_as_typed_after_returning_to_hiragana(self):
+        lex = small_lex("か 課 100\nか 蚊 1000\nえん 円 100 2011")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.jsonl"
+            s = ImeSession(_table=load_table(), _lex=lex, _learning=LearningStore(path))
+            ingest_plain(s, "１２３４えん", literals="０１２３４５６７８９～")
+            k = Keys(s)
+            k.convert()
+            self.choose_and_commit(k, "1,234円")
+
+            s = ImeSession(_table=load_table(), _lex=lex, _learning=LearningStore(path))
+            k = Keys(s)
+            k.letters("w")  # か
+            k.press(VK_EISU, ["shift"])  # 英数 mode
+            for digit in "5678":
+                k.tap(digit)
+            k.send("set_mode", mode="hiragana")
+            self.assertEqual(k.tap(VK_SPACE)["composition"], "課5678")
 
     def test_standalone_number_and_number_in_a_sentence_remember_different_choices(self):
         convert = self.conversions(small_lex("ねん 年 100 2011\nえん 円 100 2011"))

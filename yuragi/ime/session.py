@@ -59,7 +59,7 @@ class Literal:
 def to_lattice_token(tok: Token | Literal, table: dict,
                      sides: Mapping[str, str] = THUMB_SIDE) -> dict | None:
     if isinstance(tok, Literal):
-        return {"kind": "literal", "text": tok.text, "frozen": tok.frozen}
+        return {"kind": "literal", "text": tok.text, "frozen": tok.frozen, "alnum": tok.alnum}
     if isinstance(tok, Plain):
         kana = table["keys"].get(tok.key, {}).get("plain")
         if not kana:
