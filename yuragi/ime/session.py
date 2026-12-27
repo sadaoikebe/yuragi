@@ -951,9 +951,11 @@ class ImeSession:
         if not self.converted:
             if surface == original:
                 return  # nothing to make half-width: the input stays, 英数の続き goes on
-            literal = any(isinstance(t, Literal) for t in self.tokens)
-            self.segments = [Segment(0, end, Candidate(original, original, BOS_ID, BOS_ID,
-                                                       "half"), literal=literal)]
+            # A whole input that was one run of digits or symbols keeps its clause and kind.
+            if not (len(self.segments) == 1 and self.segments[0].literal):
+                literal = any(isinstance(t, Literal) for t in self.tokens)
+                self.segments = [Segment(0, end, Candidate(original, original, BOS_ID, BOS_ID,
+                                                           "half"), literal=literal)]
             self.segments[0].mark_shown()
             self.converted = True
             self._input_script = None

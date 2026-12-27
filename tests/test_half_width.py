@@ -61,6 +61,11 @@ class HalfWidthTest(unittest.TestCase):
         self.assertEqual(self.session.phase, "converting")
         self.assertEqual(Keys(lambda msg: dispatch(self.session, msg)).tap(ENTER)["commit"], "1234")
 
+    def test_digits_after_f8_offer_the_number_formats(self):
+        self.assertEqual(self.press("１２３４", [F8]), ["1234"])
+        k = Keys(lambda msg: dispatch(self.session, msg))
+        self.assertIn("1,234", k.tap(SPACE)["candidates"])
+
     def test_the_caret_does_not_matter(self):
         self.assertEqual(self.press("きょうはいいてんきです", [LEFT] * 3 + [F8] * 3)[3:], [
             "ｷｮｳﾊｲｲﾃﾝｷﾃﾞｽ", "ｷｮｳﾊｲｲﾃﾝｷﾃﾞす", "ｷｮｳﾊｲｲﾃﾝｷです"])
