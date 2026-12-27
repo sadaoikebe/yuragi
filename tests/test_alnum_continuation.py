@@ -72,6 +72,14 @@ class AlnumContinuationTest(unittest.TestCase):
         self.assertEqual(k.letters("d")["composition"], "Abcd")
         self.assertEqual(k.committed, "")
 
+    def test_a_hiragana_switch_stays_after_deleting_the_last_letter(self):
+        k = self.keys()
+        k.shift("A")
+        k.letters("b")
+        k.send("set_mode", mode="hiragana")
+        k.tap(VK_BACK)
+        self.assertEqual(k.letters("w")["composition"], "Aか")
+
     def test_ways_back_to_kana(self):
         k = self.keys()
         k.shift("A")

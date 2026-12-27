@@ -182,6 +182,7 @@ class ImeSession:
     _input_script: str | None = None  # current unconverted run styled with NonConvert
     _kana_all: bool = False  # a 無変換 sequence begun before conversion spans all clauses
     _alnum_held: bool = False  # alnum_mode: 英数の続き until the input ends
+    _alnum_ended: bool = False  # 英数の続き was ended while its letters stay
     # F8 pressed again (_to_half): the target and how many of its kana the last press took.
     _half: tuple[tuple, int] | None = None
     _half_last: tuple[tuple, int] | None = None
@@ -452,6 +453,8 @@ class ImeSession:
             return None  # a key or face with nothing on it (JIS :, Shift+0): eaten, the input stays
         if literal is not None:
             continues = alnum or (alnum_key and literal.isascii() and literal.isalpha())
+            if continues:
+                self._alnum_ended = False
             faces = keyboard.width_faces(vk) if not shift else None
             return self._after_pending(
                 lambda: self._ingest([Literal(literal, alnum=continues, faces=faces)]))
@@ -496,7 +499,8 @@ class ImeSession:
             return False
         end = self.segments[self.focus].end if self.editing else len(self.tokens)
         tail = self.tokens[end - 1]
-        return self._alnum_held or (isinstance(tail, Literal) and tail.alnum)
+        return self._alnum_held or (not self._alnum_ended
+                                    and isinstance(tail, Literal) and tail.alnum)
 
     def _hold_alnum(self) -> None:
         """英数 with input (MS-IME's 英数 mode): the input and any
@@ -506,11 +510,7 @@ class ImeSession:
     def _end_alnum(self) -> None:
         """A mode change ends 英数の続き, held or not; the input stays."""
         self._alnum_held = False
-        if self.tokens:
-            end = self.segments[self.focus].end if self.editing else len(self.tokens)
-            tail = self.tokens[end - 1]
-            if isinstance(tail, Literal) and tail.alnum:
-                self.tokens[end - 1] = replace(tail, alnum=False)
+        self._alnum_ended = True
 
     def _end_alnum_hold(self) -> None:
         """The input ended while held: MS-IME is left off, so the reply to an
@@ -1776,6 +1776,7 @@ class ImeSession:
         """The input is gone (committed); the connection's state stays."""
         self._kana_all = False
         self._end_alnum_hold()
+        self._alnum_ended = False
         self._clear_suggestion()
         self._input_script = None
         self._clear_cands()
