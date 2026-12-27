@@ -125,7 +125,7 @@
 |---|---|---|---|
 | `ime_toggle` / `ime_on` / `ime_off` | global（`ime_toggle` は predicting にも、`ime_off` は入力のある局面にも割り当て可） | ○ / ○ / ○ | 直接入力とかな入力の切り替え。入力があれば確定してから切り替える。TIP が実行 |
 | `mode_hiragana` / `mode_katakana` / `mode_full_alnum` | global | ○ | ひらがな／全角カタカナ／全角英数の入力モードにする。直接入力ならオンにする。TIP が実行 |
-| `open_settings` / `open_word_register` | global（`open_word_register` は empty にも割り当て可） | ○ / ○ | 設定ウィンドウを開く（後者は単語登録の画面）。TIP が実行 |
+| `open_settings` / `open_word_register` | global（`open_word_register` は直接入力以外の局面にも割り当て可） | ○ / ○ | 設定ウィンドウを開く／単語登録の窓を開く（後者は局面に応じて単語と読みを渡す）。TIP が実行 |
 | `open_menu` | empty | ○ | タスクバーの右クリックと同じ IME メニューを開く。TIP が実行 |
 | `send_backspace` / `send_delete` / `send_left` / `send_right` / `send_up` / `send_down` / `send_home` / `send_end` / `send_page_up` / `send_page_down` / `send_enter` / `send_escape` / `send_tab` | global | ○ | 押したキーの代わりに、そのキーを修飾なしでアプリに送る（Ctrl+H で Backspace など）。局面の表に同じキーの行があれば、その局面ではそちらが効く。入力があれば確定してから送る。TIP が実行（§7.5） |
 | `insert_space` | empty | ○ | 全角の空白を入れる（入力中の空白は `insert_full_space`・`insert_half_space`） |
@@ -384,7 +384,7 @@ TIP はどちらのファイルも読まない（§8）。
 | 入力予測の次・前の候補（Ctrl+変換・Ctrl+無変換） | `predict`（composing の Ctrl+変換）、`next_candidate`・`prev_candidate`（predicting） | 予測候補が出ていない入力中の Ctrl+変換は、Japanist では語尾変換 |
 | 予測候補の削除（Ctrl+M、Delete） | `forget_candidate`（predicting） | ゆらぎは予測の学習を忘れる。辞書の単語は消さない |
 | 英字に戻す（Ctrl+X） | `to_half_alnum`（composing 以降） | 半角に決まる。確定済みの文字には効かない |
-| 単語登録（Ctrl+T） | `open_word_register`（empty） | 単語登録の画面を開くだけで、読みや候補は渡らない。入力がある間の Ctrl+T は何もしない |
+| 単語登録（Ctrl+T） | `open_word_register`（empty、composing、converting 以降） | 予測候補を選択中はその候補、変換中は注目している文節の候補を「単語」に、読みを入力中は打った読みを「読み」に渡す。入力がないときは選択中の語を「単語」にする |
 | 確定（Enter） | `commit`（composing 以降） | — |
 | 取消（Esc） | `cancel`（composing）、`cancel_conversion`（converting 以降、predicting）、`cancel_resize`（resizing） | — |
 | 後退（BackSpace） | `delete_before`（composing、converting 以降）、`cancel_conversion`（predicting） | — |
@@ -690,12 +690,13 @@ MS-IME と同じく、届いた出来事を 1 つずつ、届いた時点の形�
 `global` の行は、TIP が自分で実行する。直接入力の間も、準備中も効く必要があるため。
 
 - 実行できるコマンドは `where: tip` のものだけ: `ime_toggle`・`ime_on`・`ime_off`・`mode_hiragana`・`mode_katakana`・`mode_full_alnum`（手元の入力モードを変え、`set_direct`・`set_mode` を送る。
-  オフにするときと、ひらがな以外の入力モードにするときは、入力があればエンジンが先に確定する。ひらがなにするときは入力を残す）、`open_settings`・`open_word_register`（ブローカーに `open_admin` を送る）。
+  オフにするときと、ひらがな以外の入力モードにするときは、入力があればエンジンが先に確定する。ひらがなにするときは入力を残す）、`open_settings`・`open_word_register`（`open_settings` はブローカーに `open_admin` を送る。`open_word_register` は局面に応じた単語と読みを付けて `open_word_register` を送り、窓が閉じるまで打ちかけの文字を確定しない）。
 - `send_*`（キーを送る）は、押したキーを食べ、決まったキーを修飾なしで `SendInput` する（送り直しと同じ印を付け、自分では受け取らない。押している修飾は送る間だけ離したことにする）。
   入力なし・直接入力・Windows の意味での IME オフで効く。局面の表に同じキーの行があれば、その局面ではそちらが先（Ctrl+H は入力中なら前字削除）。
   行の無い入力中の局面ではエンジンに送り、エンジンが確定してから返事に `global` を付ける。常時の列にこれを割り当てても、ほかの局面の同じキーの行は残す（ほかの常時のコマンドは、局面の行から外す）。
   ゆらぎが入力方式として選ばれているアプリの中でだけ効き、入力を受け付けない欄（パスワードなど）では元のキーが通る。表はブローカーから届いたものを使うので、アプリを開いてからつながるまでは効かない。
   macOS では、入力なしと英字モードの間、押したキーをアプリに渡さずに取り、決まったキーを作る（[MACOS.md](MACOS.md) §6.4）。
+- `open_word_register` を常時の列に割り当てたときも、入力中はエンジンに送り、返事の単語と読みを使う。Alt 付きのキーは TIP が自分で実行するので、入力中は欄が空で開く。
 - `open_menu` は `empty` の行からエンジンが返す。MS-IME プリセットでは Ctrl+F10 と Ctrl+変換。TIP は入力欄のスレッドで、キーのコールバックを抜けてからメニューを開く。
 - **Alt 付き（Ctrl なし）の行と、漢字・カタカナの行だけを TSF の PreservedKey に登録する。** Alt 付きの和音は PreservedKey にしか届かない（[windows.md](keybind/windows.md) §1.3）。
   ほかの行は `OnKeyDown` で照合する（局面の表に同じ和音があれば、そちらが先。§7.1）。
@@ -790,14 +791,16 @@ MS-IME では A は次の欄に入る（キーを 1 打ずつその場で処理�
 |---|---|---|
 | TIP → ブローカー | `{"op":"set_mode","mode":"katakana"}` | 入力モード（`hiragana`・`katakana`・`full_alnum`）。`mode_hiragana`・`mode_katakana`・`mode_full_alnum`（§7.5） |
 | TIP → ブローカー | `{"op":"open_admin"}` | 設定ウィンドウを開く。新規起動時は単語登録を表示する。すでに開いているときは現在の画面を保つ |
-| TIP → ブローカー | `{"op":"open_admin","pane":"words"}` | `open_word_register` は、すでに設定ウィンドウが開いていても単語登録を表示する |
+| TIP → ブローカー | `{"op":"open_word_register","word":"…","reading":"…"}` | 単語登録の窓を開く。単語と読みを渡す（空でもよい）。すでに開いていればその窓を手前に出し、内容は変えない。語と読みはログに書かない |
 | エンジン → ブローカー | `ready` に `"keymap":{…}` | 食べる表（§7.1） |
 | エンジン → ブローカー | `{"event":"keymap","keymap":{…}}` | 読み直したあとの表 |
 | ブローカー → エンジン | `{"op":"reload_keymap","sid":3,"seq":1}` | 設定ファイルを読み直す |
 | ブローカー → TIP | hello の返事に `"keymap":{…}` | ブローカーが持っている最新の表。無ければ項目ごと無い |
 | ブローカー → TIP | `{"event":"keymap","keymap":{…}}` | 表が変わった |
+| ブローカー → TIP | `{"event":"word_register_closed"}` | 単語登録の窓が閉じた（開けなかったときも）。開くのを頼んだ TIP に送る |
 | エンジン → TIP（返事） | `"phase"`、`"eat"` | §6.5 |
 | エンジン → TIP（返事） | `"global":"ime_toggle"` | このキーは TIP の担当するコマンドだった（または、英数の続きが終わってオフにする `ime_off`）。TIP が実行する（§6.5、§7.5）。`resolved_keys` の項目にも付く。down・up・`timeout` の返事に付き、単独と決まった無変換・変換のコマンドもこれで届く（§7.6） |
+| エンジン → TIP（返事） | `"word"`、`"reading"` | `global` が `open_word_register` のときの単語と読み。予測候補・変換中は注目している候補と空、読みを入力中は空と打った読み。入力がないときは両方空で、TIP が選択中の語を入れる。`resolved_keys` の項目にも付く |
 | エンジン → TIP（返事） | `"again":true` | down の返事だけ。この down が単独の親指キーを閉じ、`global` のコマンドが先に決まったので、この down は処理していない。TIP はコマンドのあとで決め直す（§7.6） |
 | エンジン → TIP（返事） | `"eat_pending":true`、`"resolved_keys":[{"seq":12,"eat":false}]` | LM 待ちで打鍵が保留されたとき、最初の返事に `eat_pending` を付ける。処理後、確定文字列を届ける返事に元の `seq` と最終結果を付ける |
 | 設定ウィンドウ → ブローカー | `{"op":"reload_keymap","seq":1}` | 保存したあとに送る |

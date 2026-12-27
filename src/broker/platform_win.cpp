@@ -631,12 +631,9 @@ public:
     }
 
     // The window starts its Python (admin_args in engine.json) with the environment it is given.
-    void OpenAdmin(bool words) override {
+    void OpenAdmin() override {
         if (config_.settings.empty()) return;
-        std::vector<std::string> args;
-        if (words) args.push_back("--words");
-        args.push_back(config_.file.u8string());
-        std::wstring command = CommandLine(config_.settings, args);
+        std::wstring command = CommandLine(config_.settings, {config_.file.u8string()});
         std::vector<wchar_t> environment = EngineEnvironment();
         std::wstring app = Wide(config_.app);
         STARTUPINFOW si = {};

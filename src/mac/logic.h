@@ -69,7 +69,7 @@ typedef NS_ENUM(NSInteger, YRPhase) {
 - (void)killEngine;  // engineExit: follows once its output has been read
 - (void)writeSession:(uint64_t)sid line:(NSString *)line;  // called inside a watcher call: deliver after it returns
 - (void)engineStopped:(NSString *)reason;  // given up: "exited" or "hang"
-- (void)openAdmin:(BOOL)words;
+- (void)openAdmin;
 - (void)log:(NSString *)line;
 @end
 

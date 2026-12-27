@@ -14,7 +14,7 @@
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
                         SelectionChanged="OnSelect">
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="WordsItem" Content="単語登録" Tag="words" Icon="Library"/>
+                <NavigationViewItem Content="単語登録" Tag="words" Icon="Library"/>
                 <NavigationViewItem Content="学習" Tag="learning" Icon="Clock"/>
                 <NavigationViewItem Content="設定" Tag="general" Icon="Setting"/>
                 <NavigationViewItem Content="キー" Tag="keys" Icon="Keyboard"/>

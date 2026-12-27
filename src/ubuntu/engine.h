@@ -58,7 +58,7 @@ public:
     void WriteClient(broker::ClientId client, const std::string& line) override;
     void NotifyStopped(broker::Stop reason) override;
     void ClearStopped() override {}
-    void OpenAdmin(bool words) override { OpenSettings(words ? "words" : nullptr); }
+    void OpenAdmin() override { OpenSettings(nullptr); }
     void Quit() override {}
 
 private:

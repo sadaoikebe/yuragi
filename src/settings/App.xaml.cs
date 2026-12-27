@@ -17,7 +17,7 @@ public partial class App : Application
 
     public App() => InitializeComponent();
 
-    protected override async void OnLaunched(LaunchActivatedEventArgs args)
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         var command = Environment.GetCommandLineArgs();
         if (command is [_, "--register", _])
@@ -29,8 +29,6 @@ public partial class App : Application
         var first = AppInstance.FindOrRegisterForKey("yuragi-settings");
         if (!first.IsCurrent)
         {
-            if (command is [_, "--words", _])
-                await first.RedirectActivationToAsync(AppInstance.GetCurrent().GetActivatedEventArgs());
             var window = Process.GetProcessById((int)first.ProcessId).MainWindowHandle;
             if (IsIconic(window)) ShowWindow(window, 9);  // SW_RESTORE
             SetForegroundWindow(window);
@@ -38,8 +36,6 @@ public partial class App : Application
             return;
         }
         Main = new MainWindow(new Service(command[^1]));
-        // Only a word registration request redirects its activation to the existing window.
-        first.Activated += (_, _) => Main.DispatcherQueue.TryEnqueue(Main.ShowWords);
         Main.Activate();
     }
 

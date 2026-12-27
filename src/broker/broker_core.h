@@ -62,9 +62,9 @@ public:
     virtual void WriteClient(ClientId client, const std::string& line) = 0;
     virtual void NotifyStopped(Stop reason) = 0;  // the one notice (DESIGN「通知」), once per stop
     virtual void ClearStopped() = 0;  // the stop the user was told about is over
-    virtual void OpenAdmin(bool words) = 0;
-    // Open the word registration window for this client; true when it is open
-    // (the window may already be showing). The word is not written to the log.
+    virtual void OpenAdmin() = 0;
+    // Open the word registration window; true when it is open (the window may
+    // already be showing). The word is not written to the log.
     virtual bool OpenWordRegister(const std::string& word, const std::string& reading) {
         (void)word;
         (void)reading;

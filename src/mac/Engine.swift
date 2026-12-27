@@ -282,7 +282,7 @@ final class Engine: NSObject, YRWatcherPlatform {
         }
     }
 
-    func openAdmin(_ words: Bool) { openSettings(pane: words ? "words" : nil) }
+    func openAdmin() { openSettings() }
 
     func log(_ line: String) { Log.write(line) }
 }
