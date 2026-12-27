@@ -183,6 +183,21 @@ class JisKeyTest(unittest.TestCase):
         edited = k.tap(VK_ESCAPE)
         self.assertEqual((edited["phase"], edited["caret"]), ("editing", 3))
 
+    def test_deleting_a_half_width_dakuten_keeps_the_remaining_kana_on_reconversion(self):
+        k = Keys(kana_session())
+        k.letters("l")  # い
+        k.down(VK_CONVERT)
+        k.tap("W")  # 変換 + W: が
+        k.up(VK_CONVERT)
+        k.tap(VK_NONCONVERT)
+        self.assertEqual(k.tap(VK_NONCONVERT)["composition"], "ｲｶﾞ")
+        k.tap(VK_HOME)
+        self.assertEqual(k.tap(ord("1"))["composition"], "１ｲｶﾞ")
+        self.assertEqual(k.tap(VK_SPACE)["composition"], "１ｲｶﾞ")
+        self.assertEqual(k.tap(VK_BACK)["composition"], "１ｲｶ")
+        self.assertEqual(k.tap(VK_SPACE)["composition"], "１ｲｶ")
+        self.assertEqual(k.tap(VK_RETURN)["commit"], "１ｲｶ")
+
     def test_width_changes_leave_the_input_uncommitted_and_keep_it_when_typing(self):
         k = Keys(kana_session())
         k.letters("jak")

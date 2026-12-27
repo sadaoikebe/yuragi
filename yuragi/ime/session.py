@@ -1142,7 +1142,12 @@ class ImeSession:
         selected = segment.selected
         text = selected.surface[:-1]
         if selected.surface == selected.reading:
-            tokens = self.tokens[segment.start:segment.end - 1]
+            tokens = self.tokens[segment.start:segment.end]
+            last = tokens[-1]
+            if isinstance(last, Literal) and len(last.text) > 1:
+                tokens = [*tokens[:-1], replace(last, text=last.text[:-1])]
+            else:
+                tokens = tokens[:-1]
         else:
             # There is no character-to-keystroke map for a converted spelling.
             # Keep the visible remainder as typed text, without stale readings.
