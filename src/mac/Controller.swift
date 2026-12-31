@@ -195,6 +195,8 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         var caret = NSRect.zero
         field.attributes(forCharacterIndex: 0, lineHeightRectangle: &caret)
         CandidateWindow.shared.notice(problem, at: caret)
+        // The OS may give keys to a field without activateServer first (MACOS.md §6.2).
+        PermissionWindow.shared.offer()
     }
 
     func keyUp(code: UInt16, vk: UInt32, t: UInt64) {
@@ -459,8 +461,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
             menu.addItem(item)
         }
         if !KeyTap.shared.running {
-            add("「入力監視」と「アクセシビリティ」の許可が要ります", nil)
-            add("許可の設定を開く", #selector(openPermission(_:)))
+            add("許可の設定方法を表示", #selector(openPermission(_:)))
         } else if Engine.shared.state == .down {
             add("もう一度試す", #selector(retry(_:)))
         } else if Engine.shared.state == .starting {
@@ -471,13 +472,7 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         return menu
     }
 
-    @objc func openPermission(_ sender: Any?) {
-        KeyTap.shared.start(ask: true)
-        let pane = CGPreflightListenEventAccess() ? "Privacy_Accessibility" : "Privacy_ListenEvent"
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
-            NSWorkspace.shared.open(url)
-        }
-    }
+    @objc func openPermission(_ sender: Any?) { PermissionWindow.shared.show() }
 
     @objc func openSettings(_ sender: Any?) { Engine.shared.openSettings() }
 
@@ -487,7 +482,8 @@ final class YuragiController: IMKInputController, EngineSession, KeyReceiver {
         if Log.debug { Log.write("activate sid \(sid) roman \(roman)") }
         noticed = false
         Engine.shared.start()
-        KeyTap.shared.start(ask: true)
+        KeyTap.shared.start()
+        PermissionWindow.shared.offer()
         KeyTap.shared.listen(self, input, active: true, kana: !roman)
         super.activateServer(sender)
     }

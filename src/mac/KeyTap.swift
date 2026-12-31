@@ -30,7 +30,6 @@ final class KeyTap {
     private var order = KeyOrder()
     private var outgoing: [KeyOrder.Event] = []  // keys the tap's thread found, until the main thread sends them
     private var tracked = false
-    private var asked = false
     private weak var owner: KeyReceiver?  // the input field that is active
     private var taken: Set<UInt16> = []  // the thumb keys the tap took, until their up
     private var hid: IOHIDManager?
@@ -144,27 +143,26 @@ final class KeyTap {
         }
     }
 
-    /// Starts the tap if both permissions are there. ask: request both once, together (the OS
-    /// shows its dialogs, and starts this process again when the user allows Input Monitoring).
-    func start(ask: Bool) {
-        if port != nil { return }
-        if !CGPreflightListenEventAccess() || !AXIsProcessTrusted() {
-            if !ask || asked { return }
-            asked = true
-            // The request alone does not always bring the OS's dialog; creating the tap does.
-            Log.write("asking for Input Monitoring and Accessibility: \(CGRequestListenEventAccess()) \(CGRequestPostEventAccess())")
-        }
+    private func makeTap() -> CFMachPort? {
         let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
-        func make(_ options: CGEventTapOptions) -> CFMachPort? {
-            CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: options,
-                              eventsOfInterest: mask, callback: { _, type, event, _ in
-                KeyTap.shared.seen(type, event) ? Unmanaged.passUnretained(event) : nil
-            }, userInfo: nil)
-        }
-        guard let port = make(.defaultTap), CGPreflightListenEventAccess(), AXIsProcessTrusted() else {
-            // Without both permissions there is no tap: the OS starts this process again once Input
-            // Monitoring is given, and they are looked at again when an input field is activated.
-            Log.write("event tap not usable yet")
+        return CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                 eventsOfInterest: mask, callback: { _, type, event, _ in
+            KeyTap.shared.seen(type, event) ? Unmanaged.passUnretained(event) : nil
+        }, userInfo: nil)
+    }
+
+    /// The user asked to set Input Monitoring (Permissions.swift). The request alone does not always
+    /// bring the OS's dialog; creating the tap does.
+    func askInputMonitoring() {
+        if !CGRequestListenEventAccess() { _ = makeTap() }
+    }
+
+    /// Starts the tap if both permissions are there. The OS starts this process again once Input
+    /// Monitoring is given; they are also looked at when an input field is activated.
+    func start() {
+        if port != nil || !CGPreflightListenEventAccess() || !AXIsProcessTrusted() { return }
+        guard let port = makeTap() else {
+            Log.write("event tap not made")
             return
         }
         self.port = port

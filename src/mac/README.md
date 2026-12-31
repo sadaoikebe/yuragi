@@ -6,9 +6,10 @@ InputMethodKit の入力プログラム（`Yuragi.app`）。方針は [docs/MACO
 | ファイル | 中身 |
 |---|---|
 | `main.swift` | 起動。`IMKServer` を作り、エンジンの見張りを始める |
-| `Controller.swift` | 入力欄ごとのコントローラ。InputMethodKit とのやりとり、要求、返事の反映、変換中の文字、確定、予測の問い合わせ、文書の左文脈、入力メニュー（「設定を開く」「もう一度試す」） |
+| `Controller.swift` | 入力欄ごとのコントローラ。InputMethodKit とのやりとり、要求、返事の反映、変換中の文字、確定、予測の問い合わせ、文書の左文脈、入力メニュー（「設定を開く」「もう一度試す」「許可の設定方法を表示」） |
 | `InputSession.swift` | アプリごとの特性、打鍵の処理先、判定待ちと表示の状態、イベント監視に入力なしを伝える時点（MACOS.md §6.4）。試験は `tests/InputSessionTests.swift` と `tests/session_cases.py` |
 | `Candidates.swift` | 候補窓と小さな表示。フォーカスもクリックも取らないパネル |
+| `Permissions.swift` | 許可の案内の窓。2 つの許可の状態と、macOS の版に合わせた手順を示し、システム設定の画面を開く（MACOS.md §6.2） |
 | `Engine.swift` | エンジンの子プロセスとその見張り、設定ウィンドウを開くこと。起動、行の読み書き、終了の検知、見張りのタイマー、返事を待つ。起動し直すか・止めるかの判断は `src/broker/broker_core`（DESIGN「見張り」） |
 | `Launch.swift` | `engine.json` から Python のプロセスを作る。エンジン（`args`）と、設定ウィンドウの処理（`admin_args`）。入力プログラムと設定ウィンドウの両方が使う |
 | `settings/` | 設定ウィンドウ（SwiftUI）。バンドルの中の別のアプリ（`Contents/Helpers/Yuragi Settings.app`）になる。`App.swift`（窓とサイドバー）、`Panes.swift`（一般・単語登録・学習・状態）、`KeyPane.swift`（キー）、`Model.swift`（表示するもの）、`Service.swift`（処理を頼む相手 `yuragi/ime/admin_service.py` との 1 行 1 JSON） |
@@ -36,7 +37,7 @@ src/mac/dev-uninstall.sh      # 消す。利用者のデータ（~/.yuragi-ime�
 ```
 
 - 先に `src/mac/dev-identity.sh` を 1 回動かす。簡易の署名のままだと、ビルドのたびに「入力監視」の許可が外れる（MACOS.md §6.2）。
-- 初回だけ、「入力監視」と「アクセシビリティ」の許可を求める表示で Yuragi を許可する。「入力監視」を許可すると OS が入力プログラムを起動し直す。
+- 初回だけ、許可の案内の窓の手順で、2 つの許可を与える。「入力監視」を許可すると OS が入力プログラムを起動し直す。
 - 初回だけ、システム設定 > キーボード > 入力ソース > 編集 > ＋ > 日本語 で「Yuragi」を追加する（MACOS.md §6.3）。入れ直しでは要らない。
 - エンジンの起動のしかたは `~/Library/Application Support/yuragi-ime/versions/dev/engine.json`（形は `src/broker/support.h`）。`DATA_DIR=<フォルダ> src/mac/dev-install.sh` で、エンジンのデータの場所を利用者のもの（`~/.yuragi-ime`）から変えられる。
 - JIS キーボードの動きを、JIS キーボードなしで確かめる: キーのイベントにキーボードの種類 42 を付けて（`CGEvent` の `keyboardEventKeyboardType`）、前面の入力欄へ送る（`CGEvent.post(tap: .cghidEventTap)`。「アクセシビリティ」の許可が要る）。英数 はキーコード 102、かな は 104。押下と解放を別々に送れば、同時打鍵になる。送る前に、送り先の窓が前面にあることを確かめる（前面でないと、キーはほかのアプリに入る）。
@@ -80,7 +81,7 @@ src/mac/dev-uninstall.sh      # 消す。利用者のデータ（~/.yuragi-ime�
 
 - 返事が `KEY_BUDGET_MS` に間に合わずに食べたあとで、エンジンが「食べない」と返したキーをアプリへ渡し直すこと。いまは記録して捨てる（MACOS.md §8）。
 - 「常時」のコマンドのうち、メニューを開くもの（`open_menu`）。
-- `send_*` は「アクセシビリティ」の許可がある間だけ働く。無い間は、最初の 1 回に OS の表示で許可を求め、押したキーをそのまま通す。エンジンが後から通すと決めたキーも、許可が無い間は送れず、捨てる。
+- `send_*` は「アクセシビリティ」の許可がある間だけ働く。無い間は、押したキーをそのまま通す。エンジンが後から通すと決めたキーも、許可が無い間は送れず、捨てる。
 - ほかの入力プログラム（標準の日本語入力など）を選んでいる間の「常時」のキー。OS の英字の配列（ABC など）を選んでいる間は、かな入力に入るキーだけが働く（MACOS.md §5.2）。
 - ログインしてから一度もゆらぎを選んでいない間の、かな入力に入るキー。入力プログラムがまだ起動していない。
 - JIS キーボードの実物での確認（MACOS.md §9.2）。JIS の動きの確かさは、キーボードの種類を付けた合成のキーまで。IME をオフにするコマンドのあとの決め直し（返事の `again`）は、`selectMode` の結果（`setValue`）が `handle` の中で届くことを前提にしている。
