@@ -11,13 +11,15 @@
 
 **インストール・更新**
 
-管理者ではない普段の PowerShell で、次の1行を実行します。
+1. 下の1行を、右端のボタンでコピーします。
+2. Windows キーを押して `powershell` と打ち、Enter を押します（管理者として開く必要はありません）。
+3. 開いた窓で右クリックして貼り付け、Enter を押します。
 
 ```powershell
 $f = "$env:TEMP\yuragi-setup.ps1"; Remove-Item $f -ErrorAction Ignore; iwr -UseBasicParsing https://github.com/sadaoikebe/yuragi/releases/latest/download/setup.ps1 -OutFile $f; if ($?) { powershell -ExecutionPolicy Bypass -File $f }
 ```
 
-途中で、管理者の確認が1回出ます。アプリは開いたままで構いません。
+途中で、ライセンスの確認と、管理者の確認が1回ずつ出ます。アプリは開いたままで構いません。
 
 **アンインストール**
 
